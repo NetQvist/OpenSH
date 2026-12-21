@@ -328,7 +328,10 @@ impl Helmsman {
 
     /// Takes the next waypoint after the one steered for (at index `self.next`): its speed
     /// holds from here on, its jump is rolled, and past the last the route ends as it says.
-    fn pass(&mut self, seed: u64, tick: Tick, id: UnitId, heading: f64) {
+    /// A last waypoint the coast rule gives up (`given_up`) ends a route that holds its
+    /// course stopped on her heading instead: she has come to the shore that holds her
+    /// destination, and the course she last held leads into the land (*ours*).
+    fn pass(&mut self, seed: u64, tick: Tick, id: UnitId, heading: f64, given_up: bool) {
         let count = self.route.waypoints.len();
         let wp = self.route.waypoints[self.next];
         if let Some(speed) = wp.speed {
@@ -349,6 +352,11 @@ impl Helmsman {
                 PathEnd::Stop => {
                     self.finished = true;
                     self.leg_speed = 0.0;
+                }
+                _ if given_up => {
+                    self.finished = true;
+                    self.leg_speed = 0.0;
+                    self.hold_course = Some(heading);
                 }
                 _ => {
                     self.finished = true;
@@ -590,8 +598,11 @@ fn start_dodge(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<Dodge
 /// fight (`dropped`), not under the AI U-boats' tactics, and not listing more than
 /// [`DODGE_LIST_SHARE`] of her deck edge's angle (a hard-over turn's outward heel on top
 /// could capsize her; the AI never capsizes its own ship), and not while collision
-/// avoidance steers her (`avoid::AvoidState::active`: the next tick ends her dodge, and
-/// [`dodge_orders`] gives back its wishes before the row goes).
+/// avoidance steers her clear of a hull, a barrier or the floor ahead
+/// (`avoid::AvoidState::steering_clear`: the next tick ends her dodge, and
+/// [`dodge_orders`] gives back its wishes before the row goes). A ship that only follows a
+/// coast under way dodges: avoidance judges her on her heading and takes the helm back only
+/// if the turn leads onto the floor.
 fn may_dodge(state: &SimState, id: UnitId, dropped: &[bool]) -> bool {
     let i = id.index();
     state
@@ -603,7 +614,7 @@ fn may_dodge(state: &SimState, id: UnitId, dropped: &[bool]) -> bool {
             .damage
             .list_share(id)
             .is_none_or(|share| share <= DODGE_LIST_SHARE)
-        && !state.avoid.active(id)
+        && !state.avoid.steering_clear(id)
         && !state.ai.boats.controls(id)
         && (state.ai.rows.get(i).is_some_and(Option::is_some)
             || state.convoy.steers(id)
@@ -745,6 +756,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         asw,
         convoy,
         detail,
+        avoid,
         ..
     } = state;
     for index in live.map(|id| id.index()) {
@@ -819,9 +831,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         };
         steer(h, id, *tick, *seed, body, situation, orders);
         // Sailing her waypoints at the route's speed she holds a fixed throttle for it; a
-        // dodge, a flight or an alerted merchant's flank speed are orders she carries out
-        // (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9).
-        if evade.is_none() && flank.is_none() && run.is_none() {
+        // dodge, a flight, an alerted merchant's flank speed and collision avoidance's stop
+        // or backing off (`avoid::AvoidState::braking`: she must take the way off in time)
+        // are orders she carries out (twoteam/behaviour_spec_two_team.md 1.13 (A)).
+        if evade.is_none() && flank.is_none() && run.is_none() && !avoid.braking(id) {
             fixed.push(id);
         }
     }
@@ -833,14 +846,23 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     state.scratch.ai = scratch;
 }
 
-/// What the coast rule knows of unit `id` ([`CoastCheck`], without the limit).
+/// What the coast rule knows of unit `id` ([`CoastCheck`], without the limit). Only a
+/// waypoint within the coast probe's reach (`avoid.coast_probe`) of her counts as on land:
+/// one farther off may lie past another stretch of coast than the one she follows, and the
+/// progress time covers it (*ours*).
 fn coast_check(state: &SimState, id: UnitId) -> CoastCheck {
     let coasting = state.avoid.coasting(id);
+    let reach = state
+        .tunables
+        .get(crate::tunables::Tunable::CoastProbe)
+        .max(0.0);
+    let here = state.bodies[id.index()].position;
     let on_land = coasting
         && state
             .ai
             .helmsman(id)
             .and_then(Helmsman::target)
+            .filter(|p| (p.x - here.x).hypot(p.z - here.z) <= reach)
             .is_some_and(|p| crate::avoid::too_shallow(state, id, p.x, p.z));
     CoastCheck {
         coasting,
@@ -1232,6 +1254,7 @@ fn steer(
     // Advance past every waypoint reached (bounded, so a degenerate loop cannot spin).
     let count = h.route.waypoints.len();
     let radius = h.route.arrival_radius.max(1.0);
+    let mut arrived = false;
     for _ in 0..=count {
         if h.finished || h.next >= count {
             break;
@@ -1243,15 +1266,17 @@ fn steer(
             break;
         }
         h.reached += 1;
-        h.pass(seed, tick, id, heading);
+        arrived = true;
+        h.pass(seed, tick, id, heading, false);
     }
     // Following a coast: a waypoint on land, or one she comes no nearer, is given up. A
-    // dodge or a run keeps no record (the time starts again after it).
-    if evade.is_some() || run.is_some() {
+    // dodge or a run keeps no record (the time starts again after it), and neither does a
+    // tick she reached a waypoint (`coast` was worked out for the one she reached).
+    if evade.is_some() || run.is_some() || arrived {
         h.best = None;
         h.coasted = false;
     } else if coast_rule(h, position, tick, coast) {
-        h.pass(seed, tick, id, heading);
+        h.pass(seed, tick, id, heading, true);
     }
 
     let course = if !h.finished && h.next < count {
@@ -1307,161 +1332,4 @@ fn steer(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bearings_follow_the_compass() {
-        assert!((bearing_of(DVec3::new(0.0, 0.0, -1.0)) - 0.0).abs() < 1e-12);
-        assert!(
-            (bearing_of(DVec3::new(1.0, 0.0, 0.0)) - std::f64::consts::FRAC_PI_2).abs() < 1e-12
-        );
-        assert!((bearing_of(DVec3::new(0.0, 0.0, 1.0)) - std::f64::consts::PI).abs() < 1e-12);
-        assert!((angle_diff(0.1, std::f64::consts::TAU - 0.1) - 0.2).abs() < 1e-12);
-    }
-
-    #[test]
-    fn telegraph_picks_nearest_fraction() {
-        let t = &Telegraph::STOCK;
-        assert_eq!(telegraph_for_speed(0.0, 10.0, t), EngineOrder::Stop);
-        assert_eq!(telegraph_for_speed(4.0, 10.0, t), EngineOrder::Slow);
-        assert_eq!(telegraph_for_speed(5.5, 10.0, t), EngineOrder::OneThird);
-        assert_eq!(telegraph_for_speed(20.0, 10.0, t), EngineOrder::Flank);
-        assert_eq!(telegraph_for_speed(5.0, 0.0, t), EngineOrder::Stop);
-        assert_eq!(telegraph_for_speed(f64::NAN, 10.0, t), EngineOrder::Stop);
-    }
-
-    #[test]
-    fn zigzag_cycles_through_legs() {
-        let z = ZigZag::standard();
-        assert!(z.offset_at(0.0) > 0.0);
-        assert!(z.offset_at(300.0) < 0.0);
-        assert!(z.offset_at(500.0) > 0.0);
-        assert_eq!(ZigZag { legs: Vec::new() }.offset_at(10.0), 0.0);
-    }
-
-    /// A helmsman bound for (0, −8000) then (5000, −8000) at 5 m/s.
-    fn coast_helmsman() -> Helmsman {
-        Helmsman::new(Route::new(
-            vec![
-                Waypoint::new(DVec3::new(0.0, 0.0, -8000.0), 5.0),
-                Waypoint::new(DVec3::new(5000.0, 0.0, -8000.0), 5.0),
-            ],
-            5.0,
-        ))
-    }
-
-    fn coast_check(coasting: bool, on_land: bool) -> CoastCheck {
-        CoastCheck {
-            coasting,
-            on_land,
-            limit: 1200 * u64::from(TICKS_PER_SECOND),
-        }
-    }
-
-    #[test]
-    fn coast_rule_gives_up_a_waypoint_she_comes_no_nearer() {
-        let mut h = coast_helmsman();
-        let at = DVec3::new(2000.0, 0.0, -1000.0);
-        let limit = coast_check(true, false).limit;
-        // Following a coast she comes no nearer: given up at the limit, not before.
-        assert!(!coast_rule(&mut h, at, Tick(0), coast_check(true, false)));
-        assert!(!coast_rule(
-            &mut h,
-            at,
-            Tick(limit - 1),
-            coast_check(true, false)
-        ));
-        assert!(coast_rule(
-            &mut h,
-            at,
-            Tick(limit),
-            coast_check(true, false)
-        ));
-        // Progress (an arrival radius nearer) starts the time again.
-        let mut h = coast_helmsman();
-        assert!(!coast_rule(&mut h, at, Tick(0), coast_check(true, false)));
-        let nearer = at + DVec3::new(0.0, 0.0, -300.0);
-        assert!(!coast_rule(
-            &mut h,
-            nearer,
-            Tick(limit - 10),
-            coast_check(true, false)
-        ));
-        assert!(!coast_rule(
-            &mut h,
-            nearer,
-            Tick(limit + 10),
-            coast_check(true, false)
-        ));
-        assert!(coast_rule(
-            &mut h,
-            nearer,
-            Tick(2 * limit),
-            coast_check(true, false)
-        ));
-        // Never following a coast, she keeps her waypoint however long.
-        let mut h = coast_helmsman();
-        assert!(!coast_rule(&mut h, at, Tick(0), coast_check(false, false)));
-        assert!(!coast_rule(
-            &mut h,
-            at,
-            Tick(10 * limit),
-            coast_check(false, false)
-        ));
-        // The time runs from when she began to follow a coast; once since is enough.
-        let began = 10 * limit + 1;
-        assert!(!coast_rule(
-            &mut h,
-            at,
-            Tick(began),
-            coast_check(true, false)
-        ));
-        assert!(!coast_rule(
-            &mut h,
-            at,
-            Tick(began + 1),
-            coast_check(false, false)
-        ));
-        assert!(coast_rule(
-            &mut h,
-            at,
-            Tick(began + limit),
-            coast_check(false, false)
-        ));
-    }
-
-    #[test]
-    fn coast_rule_gives_up_a_waypoint_on_land_at_once() {
-        let mut h = coast_helmsman();
-        let at = DVec3::new(0.0, 0.0, -1000.0);
-        assert!(!coast_rule(&mut h, at, Tick(0), coast_check(false, true)));
-        assert!(coast_rule(&mut h, at, Tick(1), coast_check(true, true)));
-        // A leg that orders no way keeps its waypoint.
-        h.leg_speed = 0.0;
-        assert!(!coast_rule(&mut h, at, Tick(2), coast_check(true, true)));
-    }
-
-    #[test]
-    fn passing_takes_the_next_waypoint_and_ends_the_route() {
-        let mut h = coast_helmsman();
-        h.best = Some(100.0);
-        h.pass(1, Tick(0), UnitId(0), 0.5);
-        assert_eq!((h.next, h.finished, h.best), (1, false, None));
-        assert_eq!(h.target(), Some(DVec3::new(5000.0, 0.0, -8000.0)));
-        h.pass(1, Tick(0), UnitId(0), 0.5);
-        assert!(h.finished && h.target().is_none());
-        assert_eq!(h.hold_course, Some(0.5));
-        assert_eq!(h.reached, 0, "passing is no arrival");
-    }
-
-    #[test]
-    fn rolls_are_deterministic_and_spread() {
-        let a = roll_percent(7, Tick(10), UnitId(1), 2);
-        assert_eq!(a, roll_percent(7, Tick(10), UnitId(1), 2));
-        let distinct: std::collections::BTreeSet<u8> = (0..200)
-            .map(|t| roll_percent(7, Tick(t), UnitId(1), 2))
-            .collect();
-        assert!(distinct.len() > 50);
-    }
-}
+mod tests;

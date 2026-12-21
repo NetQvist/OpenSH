@@ -196,11 +196,10 @@ against a full rebuild (under 0.8 of it; measured 0.5-0.75) and still / ×256 re
   the pixels again); the harbour builder drops
   the built library pieces after each area; `Map2` (233 MB) is read in chunks into one
   land bit per sample (29 MB).
-- wgpu uses `MemoryHints::MemoryUsage` (8–64 MB device blocks instead of 128–256 MB):
-  reserved GPU memory fell from 738 to 495 MB. The blocks are 8–16 MB
-  (`MemoryHints::Manual`; host and staging 4–8 MB): a new block costs about 0.1 ms per MB
-  when allocated, and 32–64 MB blocks stalled scene upload steps 3–6 ms (`rendering/gpu.md`,
-  the `SceneUpload` row). Reserved memory with the smaller blocks not yet measured.
+- wgpu allocates 8–16 MB device blocks (`MemoryHints::Manual`; host and staging 4–8 MB;
+  `rendering/gpu.md`, "GPU memory"): a new block costs about 0.1 ms per MB when allocated,
+  so scene upload steps stall only briefly (`rendering/frame.md`, the `SceneUpload` row).
+  Reserved GPU memory with these blocks is not yet measured.
 
 **Open.** With the heap and wgpu's allocator flat, private bytes still creep by about
 10–15 MB a minute in the window (before and after these changes): memory outside both,

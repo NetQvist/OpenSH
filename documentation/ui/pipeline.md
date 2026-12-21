@@ -38,7 +38,9 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
 - Textures: a 32-bit TGA whose header declares no alpha bits still uses its fourth byte
   as alpha (`assets::decode_tga`; GWX `BarBkgrTransp.tga` and OAE `BkgrDepthRudder.tga`, all
   texels alpha 0, are the transparent backings of the dial bar; read as opaque they drew
-  black boxes behind the GWX dials and log).
+  black boxes behind the GWX dials and log). A 16-bit colour (pixel or colour-map entry)
+  is opaque whatever its alpha bit says (`opensh-formats::tga`, `Header::sixteen_bit_colour`;
+  real-data test `real_textures16_decode_opaque`).
 - Check boxes whose `CheckBoxWidth` is the item's width are pictures over the whole item
   (GWX `Dials switch` 910x198: the four dial faces incl. the rudder's `Hauptruder` and the
   compass ring; `Icons switch` 942x130: the log's icon plate; slot 2, the normal unchecked

@@ -325,7 +325,9 @@ batches.
 
 Saving is never refused: at any moment of a mission or patrol the player can save, in the
 middle of an engagement or in a mission's opening too. Only a game with no boat to save, or a patrol that is over, has nothing to save
-(`saves::capture`). There is no quick-save key; the in-game menu's Save is the way to save.
+(`saves::capture`). A crash, a freeze and a lost graphics device save the running patrol to
+`emergency.patrol` before the program ends (`game/diagnostics.md`, "Emergency save").
+There is no quick-save key; the in-game menu's Save is the way to save.
 Loading is always allowed.
 
 ### Size and speed

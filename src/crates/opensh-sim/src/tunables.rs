@@ -177,6 +177,19 @@ impl Tunable {
     }
 }
 
+/// Keys of tunables that are gone: an override file or a save that still sets one loads,
+/// the key skipped with a warning.
+const REMOVED: [&str; 1] = ["sensors.periscope_raise_factor"];
+
+/// Whether `key` names a removed tunable ([`REMOVED`]); warns once per key read.
+fn removed(key: &str) -> bool {
+    let gone = REMOVED.contains(&key.trim());
+    if gone {
+        tracing::warn!("tunable {key} no longer exists; its value is ignored");
+    }
+    gone
+}
+
 /// Why an override was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum TunableError {
@@ -258,7 +271,7 @@ impl Tunables {
 
     /// Reads an override file: one `key = value` per line, `#` starts a comment, blank
     /// lines are skipped. Unknown keys, values out of bounds and a key given twice are
-    /// refused.
+    /// refused; a removed tunable's key is skipped ([`REMOVED`]).
     pub fn parse(text: &str) -> Result<Tunables, TunableError> {
         let mut out = Tunables::default();
         for (n, raw) in text.lines().enumerate() {
@@ -271,6 +284,9 @@ impl Tunables {
                 text: line.into(),
             })?;
             let (key, value) = (key.trim(), value.trim());
+            if removed(key) {
+                continue;
+            }
             let id = Tunable::by_key(key).ok_or_else(|| TunableError::Unknown(key.into()))?;
             if out.overrides.iter().any(|(t, _)| *t == id) {
                 return Err(TunableError::Twice(id.def().key));
@@ -337,11 +353,15 @@ impl Serialize for Tunables {
 }
 
 impl<'de> Deserialize<'de> for Tunables {
-    /// A map of key to value; unknown keys and values out of bounds are refused.
+    /// A map of key to value; unknown keys and values out of bounds are refused, a removed
+    /// tunable's key is skipped ([`REMOVED`]).
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let map = std::collections::BTreeMap::<String, f64>::deserialize(d)?;
         let mut out = Tunables::default();
         for (key, v) in map {
+            if removed(&key) {
+                continue;
+            }
             let id = Tunable::by_key(&key)
                 .ok_or_else(|| serde::de::Error::custom(TunableError::Unknown(key)))?;
             out.set(id, v).map_err(serde::de::Error::custom)?;
@@ -371,6 +391,30 @@ mod tests {
         assert!(listing().contains("sensors.ping_betrayal_reach = 1.5"));
         // The masts move over the data's time: no raise factor to tune.
         assert!(!listing().contains("periscope_raise_factor"));
+    }
+
+    #[test]
+    fn a_removed_tunable_is_skipped_not_refused() {
+        let t = Tunables::parse(
+            "sensors.periscope_raise_factor = 1.3
+sensors.corridor_margin = 80
+",
+        )
+        .unwrap();
+        assert_eq!(t.overrides().count(), 1);
+        assert!(matches!(
+            Tunables::parse("sensors.no_such_thing = 1\n"),
+            Err(TunableError::Unknown(_))
+        ));
+        // A save's map that still holds it loads.
+        let json = r#"{"sensors.periscope_raise_factor": 1.3, "sensors.corridor_margin": 80.0}"#;
+        let parsed = opensh_save::parse_value(json).unwrap();
+        let mut t = Tunables::default();
+        opensh_save::json::load_into(&mut t, &parsed).unwrap();
+        assert_eq!(
+            t.overrides().collect::<Vec<_>>(),
+            [(Tunable::CorridorMargin, 80.0)]
+        );
     }
 
     #[test]

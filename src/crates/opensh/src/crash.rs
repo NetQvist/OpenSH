@@ -11,8 +11,9 @@
 //!   ([`Watch`]). Time without frames (the menus waiting for input, a minimized window) is
 //!   no freeze.
 //! - [`set_emergency_save`] holds what writes the emergency patrol save of the running game
-//!   (`crate::saves::emergency_save`); both reports try it, unless the simulation thread is
-//!   the one that failed.
+//!   (`crate::saves::emergency_save`; cleared when the game ends); both reports try it,
+//!   unless the simulation thread is the one that failed, and so does a lost graphics
+//!   device ([`emergency_save_now`]).
 //!
 //! Reports go only to the user's settings folder, never into the data or a game install.
 
@@ -227,6 +228,13 @@ fn emergency(thread: &str) -> Option<Result<PathBuf, String>> {
         }
     };
     saver.as_ref().map(|save| save())
+}
+
+/// Writes the emergency patrol save of the running game now, outside a report (a lost
+/// graphics device: the simulation thread is unharmed): its path, or why it failed; `None`
+/// without a game to save.
+pub fn emergency_save_now() -> Option<Result<PathBuf, String>> {
+    emergency(std::thread::current().name().unwrap_or("unnamed"))
 }
 
 /// Which report.

@@ -86,7 +86,7 @@ planes on the water: 3.7 MW on 20 t for 2 kt), would otherwise overshoot it furt
 tick until the speed ran to infinity. A computer-controlled ship's throttle follows one of
 three laws (the station reading a *guess*;
 `physics::SpeedLaw`): carrying out an order (an escort's or an evading ship's speed order,
-a crew order), the share its present speed needs plus one unit of throttle per m/s of error
+a crew order, collision avoidance's stop or backing off, `AvoidState::braking`), the share its present speed needs plus one unit of throttle per m/s of error
 (`SHIP_SPEED_GAIN`); sailing its waypoints with no order (`ai.rs`), the fixed share of its
 mission speed with no error term, so it gathers way by its power alone; keeping station in
 a group within the rejoin distance (`convoy::station_throttle`), one unit per m/s of its

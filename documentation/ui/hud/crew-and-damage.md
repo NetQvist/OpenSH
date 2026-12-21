@@ -204,8 +204,8 @@ overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10)
 cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
 `[ICON_FLk]`) are not bound; the team box shows the men only; hover states of the big
 overlays follow the small icons only. The crew counts (`TOTAL CREW`, string 81, and `Min
-Max Crt`) stay hidden at sea as on the stock crew screens (the boat's crew limits,
-`[SUBMARINEn]` `NrMin*` / `NrMax*`, are read by the barracks only); per-type leader seats
+Max Crt`) stay hidden at sea (the boat's crew limits, `[SUBMARINEn]` `NrMin*` / `NrMax*`,
+are read by the barracks only); per-type leader seats
 are the layout's template; the six squares show no tooltip (the page's items name no
 `ToolTipBox`). Against the eight stock boats' crew screens: a campaign start places the
 men differently from the single missions.

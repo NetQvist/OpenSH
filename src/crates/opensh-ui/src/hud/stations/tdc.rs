@@ -276,7 +276,10 @@ pub(super) fn multiply_filter(
         .color
         .unwrap_or(opensh_formats::menu::Rgba::WHITE)
         .to_bytes();
-    (header.alpha_bits() == 0).then(|| (std::sync::Arc::new(image), node, tint))
+    // A 16-bit picture decodes opaque whatever its alpha bit says
+    // (`tga::Header::sixteen_bit_colour`).
+    (header.alpha_bits() == 0 || header.sixteen_bit_colour())
+        .then(|| (std::sync::Arc::new(image), node, tint))
 }
 
 /// The mission orders page.

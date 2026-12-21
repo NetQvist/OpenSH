@@ -85,9 +85,8 @@ What the periscope stations show besides the 3D view while the scope rises and g
   periscope depth, calm): black, the glow from the top, under water with the bow and
   bubbles, the surface broken, the lens clearing; lowered, under water, darkening from the
   bottom, black. The head rises at the data's 0.5 m/s (5 m in 10 s), and our boat settles
-  at about 12 m on the gauge, so the surface breaks later than the observed look's 2.4 s
-  (black 0.4 s; lowered: under water 1.4 s, darkening 2.8–3.2 s, black 3.4 s); the
-  sequence's own timings at this rate are still to be rendered. Differences left against
+  at about 12 m on the gauge; the sequence's timings at this rate are still to be rendered
+  against the targets in the open values' cover row. Differences left against
   the intended look: our water is darker and bluer than the intended green-blue, the own bow
   is lit pale grey where it should be a dark shape, the sky at the crossing is overexposed
   white, and the reticle's `10` labels and bearing strip keep the layout's green where they

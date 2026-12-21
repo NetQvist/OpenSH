@@ -1,6 +1,6 @@
 //! Save of the collision avoidance memory (`sim.avoid`): per unit the wanted and the
-//! last ordered course and speed and the active flag, and the coast routing's side, last
-//! wanted course, backing flag and dead end. Nothing is left out.
+//! last ordered course and speed, the active flag and whether it was judged dodging, and the
+//! coast routing's side, last judged course, backing flag and dead end. Nothing is left out.
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
@@ -20,6 +20,7 @@ mod tests {
                 course: Some(0.1),
                 speed: Some(3.0),
                 active: true,
+                dodging: true,
             },
         ];
         a.coast = vec![

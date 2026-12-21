@@ -63,8 +63,7 @@ impl ApplicationHandler for Shell {
             }
             WindowEvent::RedrawRequested => {
                 if let Err(e) = self.redraw(event_loop) {
-                    self.error = Some(e);
-                    event_loop.exit();
+                    self.redraw_failed(event_loop, e);
                 }
             }
             event if self.mode == Mode::Menu => self.menu_window_event(event_loop, event),
@@ -200,5 +199,34 @@ impl Shell {
             GameSignal::NetSpectator => self.net_spectator_key(),
             GameSignal::None => {}
         }
+    }
+}
+
+impl Shell {
+    /// Ends the run after a failed redraw. A lost graphics device leaves the simulation
+    /// thread unharmed, so the running patrol is saved first (`crash::emergency_save_now`)
+    /// and the log names the save next to the loss.
+    pub(in crate::window) fn redraw_failed(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        e: anyhow::Error,
+    ) {
+        let lost = e.chain().any(|c| {
+            matches!(
+                c.downcast_ref::<opensh_render::RenderError>(),
+                Some(opensh_render::RenderError::DeviceLost(_))
+            )
+        });
+        if lost {
+            match crate::crash::emergency_save_now() {
+                Some(Ok(path)) => {
+                    tracing::error!("{e:#}; the patrol was saved to {}", path.display());
+                }
+                Some(Err(why)) => tracing::error!("{e:#}; the patrol was not saved: {why}"),
+                None => tracing::error!("{e:#}"),
+            }
+        }
+        self.error = Some(e);
+        event_loop.exit();
     }
 }

@@ -507,9 +507,9 @@ pub fn picture_for(vfs: &Vfs, mission: Option<&str>) -> Option<String> {
         .find(|p| vfs.exists(p))
 }
 
-/// Loads a loading picture as an opaque texture: the 16-bit pictures carry a one-bit
-/// alpha channel that is clear everywhere (stock `SingleMissions.tga`, `museum.tga`), so
-/// alpha is ignored (ours). `None` (logged) when it does not load.
+/// Loads a loading picture as an opaque texture: `tga::decode` already gives a 16-bit
+/// picture opaque (its one alpha bit is ignored), and the alpha of any 24- or 32-bit
+/// loading picture is ignored too (ours). `None` (logged) when it does not load.
 pub fn load_picture(ui: &mut Ui, path: &str, default_route: &str) -> Option<Picture> {
     let image = ui
         .vfs

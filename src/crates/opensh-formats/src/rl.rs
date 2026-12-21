@@ -10,24 +10,39 @@ use crate::reader::Reader;
 
 /// Decodes an `.RL` stream (8-bit counts).
 pub fn decode_rl(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {
-    decode(bytes, |r| r.u8().map(|b| i32::from(b as i8)))
+    decode(bytes, RL_EXPANSION, |r| r.u8().map(|b| i32::from(b as i8)))
 }
 
 /// Decodes an `.RL2` stream (16-bit little-endian counts).
 pub fn decode_rl2(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {
-    decode(bytes, |r| r.u16().map(|b| i32::from(b as i16)))
+    decode(bytes, RL2_EXPANSION, |r| {
+        r.u16().map(|b| i32::from(b as i16))
+    })
 }
 
 /// Largest pre-allocation taken from the (untrusted) header count.
 const MAX_PREALLOC: usize = 1 << 28;
+/// Most output bytes per input byte of `.RL`: a 2-byte run token gives at most 127.
+const RL_EXPANSION: usize = 64;
+/// Most output bytes per input byte of `.RL2`: a 3-byte run token gives at most 32 767.
+const RL2_EXPANSION: usize = 10_923;
+
+/// The pre-allocation for `count` declared bytes from `remaining` input bytes that expand
+/// at most `expansion` times: the header count is not trusted beyond what the data can give.
+fn reserve(count: usize, remaining: usize, expansion: usize) -> usize {
+    count
+        .min(MAX_PREALLOC)
+        .min(remaining.saturating_mul(expansion))
+}
 
 fn decode(
     bytes: &[u8],
+    expansion: usize,
     token: impl Fn(&mut Reader<'_>) -> Result<i32, FormatError>,
 ) -> Result<Vec<u8>, FormatError> {
     let mut r = Reader::new(bytes, 0);
     let count = r.u32()? as usize;
-    let mut out = Vec::with_capacity(count.min(MAX_PREALLOC));
+    let mut out = Vec::with_capacity(reserve(count, r.remaining(), expansion));
     while out.len() < count {
         let at = r.offset();
         let n = token(&mut r)?;
@@ -101,6 +116,24 @@ mod tests {
         assert_eq!(out.len(), 303);
         assert!(out[..300].iter().all(|&b| b == 1));
         assert_eq!(out[300..], [5, 6, 9]);
+    }
+
+    #[test]
+    fn rle_reservation_follows_the_data_not_the_header() {
+        // A few bytes declaring 4 GiB reserve no more than they can expand to.
+        assert_eq!(reserve(u32::MAX as usize, 2, RL_EXPANSION), 128);
+        assert_eq!(reserve(u32::MAX as usize, 3, RL2_EXPANSION), 32_769);
+        assert_eq!(reserve(1000, 2, RL_EXPANSION), 128);
+        assert_eq!(reserve(100, 2, RL_EXPANSION), 100);
+        assert_eq!(reserve(usize::MAX, usize::MAX, RL2_EXPANSION), MAX_PREALLOC);
+        // The longest runs still decode.
+        assert_eq!(
+            decode_rl(&with_count(127, &[0x7f, 3])).unwrap(),
+            vec![3; 127]
+        );
+        let run = decode_rl2(&with_count(32_767, &[0xff, 0x7f, 4])).unwrap();
+        assert_eq!(run, vec![4; 32_767]);
+        assert!(decode_rl(&with_count(u32::MAX, &[0x7f, 3])).is_err());
     }
 
     #[test]

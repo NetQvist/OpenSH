@@ -42,7 +42,7 @@ The data says only which patch a type carries.
   (as a harbour area, `Renderer::step_scene_upload`). The GPU holds the kit once (28 tree
   and bush models in stock).
 - Leaves: the kit's leaf textures keep no alpha (16-bit pictures, which decode opaque:
-  their one alpha bit is ignored, `notes/formats/tga.md`, "Alpha bits") but stand on a flat
+  their one alpha bit is ignored, `ui/pipeline.md`, "Textures") but stand on a flat
   background colour. A cut-out material whose texture's alpha carries nothing (a 16-bit
   picture, or an alpha the same in every pixel and under half, which would cut it away
   whole) gets a copy cut out by that colour (the colour of most corners, at least two,

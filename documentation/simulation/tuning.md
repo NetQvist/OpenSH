@@ -54,11 +54,13 @@ are read from the data (`instructions/code-conventions.md`, Layering).
   the first tick): only the values a run changes; empty by default, which is every default.
 - **Override file** (`--tune <file>`, the scenario file's `tune` line; headless only, the window
   never reads one): one `key = value` per line, `#` starts a comment. An unknown key, a value
-  that is not a number or lies outside the bounds, and a key given twice stop the start.
+  that is not a number or lies outside the bounds, and a key given twice stop the start. The
+  key of a tunable that was removed (`sensors.periscope_raise_factor`) is skipped with a
+  warning, here and in a save (`tunables::REMOVED`).
 - `opensh --list-tunables` prints the registry: key, default, bounds, unit, marker, meaning.
 - **Saved** in the sim save's `tunables` member (key → value) only when not empty, so a replay
   or a patrol save of a tuned run reproduces it; a save without the member has no overrides, one
-  with an unknown key or a value out of bounds is refused. A run's trace header lists them
+  with an unknown key (other than a removed one) or a value out of bounds is refused. A run's trace header lists them
   (`../game/running.md`, "Trace").
 
 | Key | Default | Bounds | Unit | Marker | Read by |

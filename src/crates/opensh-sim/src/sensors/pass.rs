@@ -193,7 +193,8 @@ fn visual_terms(
     });
     let night_visibility = state.tuning.night_visibility;
     let moonlit = moonlit(state);
-    // The burning searchlights light what lies within their reach (`beamlight`).
+    // The burning searchlights light what lies inside their forward beams: within the
+    // half-angle of each axis and its reach (`beamlight`).
     let beams = crate::searchlight::beams(state);
     // What each target shows, whoever looks (nothing, removed or out of play).
     shown.fill(n, None, play.iter().copied(), |id| {

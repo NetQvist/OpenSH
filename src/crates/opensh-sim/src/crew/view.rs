@@ -96,13 +96,18 @@ pub struct MemberFile {
     pub advancement: f64,
 }
 
+/// Slack on the fatigue limit, so a man exactly at it counts though the product rounds
+/// above (0.8 × 0.9 is a hair over 0.72 in floating point).
+const LIMIT_TOLERANCE: f64 = 1e-9;
+
 /// Whether a man needs rest: alive, and his morale below his rank's `MoraleMin` ×
 /// [`NEEDS_REST_MORALE`] or his fatigue at [`NEEDS_REST_FATIGUE`] of its `FatigueMax`.
 /// Every rank can be marked: the limit is a morale value, compared with his morale.
 pub fn needs_rest(m: &CrewMember, rank: &RankParams) -> bool {
     m.health != Health::Dead
         && (m.morale < rank.morale_min * NEEDS_REST_MORALE
-            || (rank.fatigue_max > 0.0 && m.fatigue >= rank.fatigue_max * NEEDS_REST_FATIGUE))
+            || (rank.fatigue_max > 0.0
+                && m.fatigue >= rank.fatigue_max * NEEDS_REST_FATIGUE - LIMIT_TOLERANCE))
 }
 
 /// The share `v / max`, 0..1 (0 without a maximum).
@@ -244,7 +249,7 @@ mod tests {
             let mut m = CrewMember::new("", t, grade, &r);
             m.fatigue = 0.71;
             assert!(!needs_rest(&m, &r), "{t:?}");
-            m.fatigue = 0.725;
+            m.fatigue = 0.72;
             assert!(needs_rest(&m, &r), "{t:?}");
             // The dead need none.
             m.health = Health::Dead;

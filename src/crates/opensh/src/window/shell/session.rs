@@ -109,13 +109,17 @@ impl Shell {
     /// with it (the simulation thread is stopped and joined, the sea thread too, the
     /// mission's GPU resources are freed); what outlives missions is reset: the HUD
     /// (kept loaded for the next mission, its state fresh) and the sound (every mission
-    /// sound stopped, the menu track playing: [`GameAudio::stop_mission`]). Every way out
+    /// sound stopped, the menu track playing: [`GameAudio::stop_mission`]), and the crash
+    /// reports' emergency save and fidelity (no game). Every way out
     /// of a mission comes through here (Exit To Menu, the boat lost, another mission
     /// started, the career patrol over, a failed load).
     pub(in crate::window) fn leave_game(&mut self) {
         let Some(mut g) = self.game.take() else {
             return;
         };
+        // No game left for a crash report to save or name.
+        crate::crash::set_emergency_save(None);
+        crate::crash::set_fidelity("none");
         // A multiplayer battle: its results from the state before it goes (`net.rs`).
         self.net_left_game(&g);
         // A drag held to the end gives the cursor back.

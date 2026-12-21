@@ -127,8 +127,7 @@ impl Shell {
             // vertical sync paces the frames as in a visible window.
             event_loop.set_control_flow(ControlFlow::Poll);
             if let Err(e) = self.redraw(event_loop) {
-                self.error = Some(e);
-                event_loop.exit();
+                self.redraw_failed(event_loop, e);
             }
             return;
         }

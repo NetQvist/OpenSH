@@ -19,7 +19,8 @@
   set"), handed to the map when a mission loads; the HUD's tool buttons are not affected.
 - Night filter on the navigation map: `map_view`'s `night_filter` (`NightFilter`) is set at
   night when the page's `… night filter` picture has no alpha (stock and OAE: an opaque
-  24-bit lamp glow over the whole chart); the page then leaves the item undrawn and the
+  24-bit lamp glow over the whole chart; a 16-bit picture counts as opaque, its alpha bit
+  ignored); the page then leaves the item undrawn and the
   game multiplies its chart image by it (`MapState::draw_night_filter`: the picture
   stretched bilinearly over the item's rectangle, times the item's colour, the factors
   cached per canvas size), over the chart and border and under the page's items. The

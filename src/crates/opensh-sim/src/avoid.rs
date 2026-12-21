@@ -22,7 +22,8 @@
 //! its end (or through the gap between two nets), then takes its course again.
 //!
 //! Shoals (`Shoal`): with a sea floor (`seabed`), a ship (or a surfaced boat) also keeps
-//! off water shallower than its keel plus [`SHOAL_MARGIN`]: a velocity whose track from the
+//! off water shallower than its keel as it lies now (settled and trimmed by flooding) plus
+//! [`SHOAL_MARGIN`]: a velocity whose track from the
 //! bow over [`SHOAL_LOOK_AHEAD`] meets such water is unsafe; one exempt from the floor
 //! (it started in a harbour the 1 km relief makes too shallow) avoids only water shallower
 //! than where it is. So a
@@ -35,8 +36,9 @@
 //! a brake: any safe course under way beats it, and a ship with no safe course ahead backs
 //! off astern along her own track (going on astern a hull length past the first clear turn,
 //! so she does not shuttle) before she turns away, and keeps out of the dead end while she
-//! remembers it ([`DeadEnd`]). The helmsman (`ai`) takes the next
-//! waypoint when the one steered for lies on land or she makes no progress towards it for a
+//! remembers it ([`DeadEnd`]). A dodging ship is judged on her heading, by the coast routing
+//! as by the choice. The helmsman (`ai`) takes the next waypoint when the one steered for
+//! lies on land within [`COAST_PROBE`] of her or she makes no progress towards it for a
 //! while (`ai::COAST_PROGRESS_TIME`).
 
 mod save;
@@ -141,6 +143,9 @@ struct Row {
     course: Option<f64>,
     speed: Option<f64>,
     active: bool,
+    /// The last check judged her dodging a torpedo, on her heading: a dodge that starts or
+    /// ends is judged again at once.
+    dodging: bool,
 }
 
 /// One unit's coast routing memory.
@@ -150,7 +155,8 @@ struct Coast {
     /// The side she rounds the land on (+1 starboard, −1 port); 0 while the floor does not
     /// block her wanted course.
     side: f64,
-    /// Her wanted course at the last check (rad).
+    /// The course she was judged on at the last check (rad): the wanted course, her
+    /// heading while she dodges.
     course: f64,
     /// She is backing off astern.
     astern: bool,
@@ -194,6 +200,22 @@ impl AvoidState {
     /// True while unit `id` backs off astern from a coast.
     pub fn backing(&self, id: UnitId) -> bool {
         self.coast.get(id.index()).is_some_and(|c| c.astern)
+    }
+
+    /// True while avoidance has unit `id` stop or back off astern (the helmsman's throttle
+    /// then answers the order, `ai`, so she brakes in time).
+    pub fn braking(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.active && r.speed.is_some_and(|s| s <= 0.0))
+    }
+
+    /// True while unit `id` steers clear of another hull, a net or a minefield, or stops or
+    /// backs off from the floor: avoidance is active and she is not just rounding the land
+    /// under way ([`AvoidState::coasting`]). A ship that only follows a coast still dodges
+    /// torpedoes (`ai`); avoidance then judges her on her heading.
+    pub fn steering_clear(&self, id: UnitId) -> bool {
+        self.active(id) && (!self.coasting(id) || self.braking(id))
     }
 
     /// The course and speed unit `id`'s helmsman last ordered (what avoidance and
@@ -406,13 +428,21 @@ impl<'a> Shoal<'a> {
             return None;
         }
         let body = &state.bodies[me.id.index()];
+        // Her keel as she lies now, as the floor contact takes it (`seabed`): a flooded ship
+        // settles and trims, so the deepest station at her trim counts, never less than
+        // her class's draught.
         let (keel, steer) = match &state.class_of(me.id).params {
-            ClassParams::Ship(p) => (p.hull.draught, HullSteer::of_ship(p)),
+            ClassParams::Ship(p) => (
+                body.depth().max(0.0) + p.hull.draught,
+                HullSteer::of_ship(p),
+            ),
             ClassParams::Submarine(p) if crate::physics::SubmarineParams::surfaced(body) => {
                 (p.keel_depth(body), HullSteer::of_boat(p))
             }
             _ => return None,
         };
+        let keel =
+            keel + crate::seabed::STATIONS[2] * 2.0 * me.half_length * body.pitch.sin().abs();
         let at = body.speed.max(SHOAL_TURN_SPEED);
         let turn = SHOAL_TURN_SHARE * steer.steady_rate(SHIP_MAX_RUDDER, at).abs() / at;
         let f = body.forward();
@@ -671,15 +701,15 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         }
         let row = state.avoid.rows[i];
         let helm = state.physics.helm(me.id);
+        let heading = state.bodies[i].heading;
         // A ship dodging a torpedo turns hard over, not on the course wanted before: she is
-        // judged on her present heading (*ours*: her turn's circle is not predicted).
+        // judged on her present heading (*ours*: her turn's circle is not predicted), by the
+        // coast routing as by the choice.
         let dodging = state.ai.dodging(me.id).is_some();
-        let want_course = row
-            .want_course
-            .or(helm.ordered_course)
-            .unwrap_or(state.bodies[i].heading);
+        let want_course = row.want_course.or(helm.ordered_course).unwrap_or(heading);
+        let judged = if dodging { heading } else { want_course };
         let want_speed = row.want_speed.or(helm.ordered_speed);
-        if (tick + i as u64).is_multiple_of(INTERVAL) {
+        if (tick + i as u64).is_multiple_of(INTERVAL) || dodging != row.dodging {
             neighbours(state, hulls, me, near, others);
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
             let reach = speed.max(me.velocity.length()) * LOOK_AHEAD + NEIGHBOUR_MARGIN;
@@ -692,7 +722,6 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             };
             let shoal = Shoal::of(state, me, slack);
             let floor = |c: f64, v: f64| shoal.as_ref().map_or(f64::INFINITY, |s| s.margin(c, v));
-            let heading = state.bodies[i].heading;
             // Far enough from the dead end she backed out of, she may head that way again.
             if coast
                 .dead_end
@@ -708,10 +737,8 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             // the dead end) she rounds the land on one side, chosen when it first blocks or
             // when the wanted course jumps.
             let plan = match &shoal {
-                Some(s)
-                    if s.margin(want_course, speed) < 0.0 || barred(bar, want_course, speed) =>
-                {
-                    let jumped = crate::physics::model::angle_diff(want_course, coast.course).abs()
+                Some(s) if s.margin(judged, speed) < 0.0 || barred(bar, judged, speed) => {
+                    let jumped = crate::physics::model::angle_diff(judged, coast.course).abs()
                         > COAST_REPICK;
                     if coast.side == 0.0 || jumped {
                         let goal = state
@@ -719,7 +746,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
                             .helmsman(me.id)
                             .and_then(crate::ai::Helmsman::target)
                             .map(|p| DVec2::new(p.x, p.z));
-                        coast.side = s.pick_side(want_course, goal, probe);
+                        coast.side = s.pick_side(judged, goal, probe);
                     }
                     let astern = want_speed
                         .map(|_| ASTERN_SHARE * speed)
@@ -739,15 +766,18 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
                     CoastPlan::default()
                 }
             };
-            coast.course = want_course;
+            coast.course = judged;
             let wish = Wish {
                 heading,
-                course: if dodging { heading } else { want_course },
+                course: judged,
                 speed: want_speed,
                 at: speed,
             };
-            // Once avoidance steers a dodging ship, her dodge ends the next tick and gives
-            // back its wishes (`ai::may_dodge` refuses while `active`), which this notes.
+            // Once avoidance steers a dodging ship clear of a hull, a barrier or the floor
+            // ahead, her dodge ends the next tick and gives back its wishes (`ai::may_dodge`
+            // refuses while `steering_clear`), which this notes. Rounding the land under way
+            // she goes on dodging, and avoidance takes the helm only while her heading is
+            // unsafe.
             let next = choose(me, others, walls, &floor, wish, plan);
             let coasting = plan.side != 0.0;
             let astern = coasting && next.is_some_and(|(_, s)| s < 0.0);
@@ -766,6 +796,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             coast.astern = astern;
             state.avoid.coast[i] = coast;
             let row = &mut state.avoid.rows[i];
+            row.dodging = dodging;
             match next {
                 Some((c, s)) => {
                     row.active = true;
@@ -776,10 +807,14 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
                     row.active = false;
                     row.course = None;
                     row.speed = None;
-                    extra.push(Order {
-                        unit: me.id,
-                        command: Command::Course(want_course),
-                    });
+                    // A dodging ship keeps her rudder: the dodge gives the course back when
+                    // it ends.
+                    if !dodging {
+                        extra.push(Order {
+                            unit: me.id,
+                            command: Command::Course(want_course),
+                        });
+                    }
                     if let Some(s) = want_speed {
                         extra.push(Order {
                             unit: me.id,
@@ -1197,6 +1232,68 @@ mod tests {
             return shore((250.0 - x.abs()).min(z + 2500.0));
         }
         -10.0
+    }
+
+    #[test]
+    fn rounding_the_land_under_way_is_no_steering_clear() {
+        let mut a = AvoidState::default();
+        let active = |speed| Row {
+            active: true,
+            course: Some(1.0),
+            speed: Some(speed),
+            ..Row::default()
+        };
+        a.rows = vec![active(5.0), active(5.0), active(0.0), active(-1.5)];
+        let coasting = Coast {
+            side: 1.0,
+            ..Coast::default()
+        };
+        a.coast = vec![Coast::default(), coasting, coasting, coasting];
+        let clear: Vec<_> = (0..4).map(|i| a.steering_clear(UnitId(i))).collect();
+        // Clear of a hull; following a coast under way (she may dodge); stopped; backing off.
+        assert_eq!(clear, [true, false, true, true]);
+        let braking: Vec<_> = (0..4).map(|i| a.braking(UnitId(i))).collect();
+        assert_eq!(braking, [false, false, true, true]);
+    }
+
+    /// Water 12 m deep everywhere.
+    fn twelve_metres(_: f64, _: f64) -> f64 {
+        12.0
+    }
+
+    #[test]
+    fn a_flooded_ship_keeps_off_water_her_level_hull_could_cross() {
+        let mut state = SimState::new(1);
+        let class = state.add_class(crate::state::UnitClass {
+            name: "cargo".into(),
+            model: String::new(),
+            params: ClassParams::Ship(crate::physics::ShipParams {
+                hull: crate::physics::HullDims {
+                    length: 140.0,
+                    beam: 19.0,
+                    draught: 8.5,
+                },
+                ..crate::physics::ShipParams::default()
+            }),
+        });
+        let id = state.spawn(
+            "cargo",
+            UnitKind::Ship,
+            crate::state::Side::Allies,
+            class,
+            false,
+            crate::state::Body::default(),
+        );
+        state.set_seabed(Some(std::sync::Arc::new(Chart(twelve_metres))));
+        // Level, her 8.5 m keel and the metre's margin clear 12 m of water.
+        assert!(!too_shallow(&state, id, 0.0, -500.0));
+        // Down by the head 3° her bow draws 8.5 + 56 sin 3° ≈ 11.4 m: too deep with the margin.
+        state.bodies[id.index()].pitch = -3f64.to_radians();
+        assert!(too_shallow(&state, id, 0.0, -500.0));
+        // Level but settled 2.6 m.
+        state.bodies[id.index()].pitch = 0.0;
+        state.bodies[id.index()].position.y = -2.6;
+        assert!(too_shallow(&state, id, 0.0, -500.0));
     }
 
     #[test]

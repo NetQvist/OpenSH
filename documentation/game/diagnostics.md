@@ -46,9 +46,12 @@ panic output). `main.rs` installs them before the window opens.
   (`crash::start_watchdog`, once a second) writes the report when one frame has run for 15 s
   (*ours*, `crash::FREEZE_AFTER`), once per frozen frame (`crash::Watch`). Time without
   frames (the menus waiting for input, a minimized window, a load) is no freeze.
-- **Emergency save**: both reports first write `emergency.patrol` in the saves folder
+- **Emergency save**: both reports, and a lost graphics device (`rendering/gpu.md`, "Errors
+  and device loss"), first write `emergency.patrol` in the saves folder
   through the simulation thread's capture, the same path as the pause menu's Save
   (`saves::emergency_save`, at most 3 s wait, *ours*): the simulation and the campaign
   traffic, without the window's parts (maps, log, notepad, view), which the failing main
   thread may hold half changed. None when the simulation thread is the one that failed,
-  has stopped, or no game can be saved; the report says which.
+  has stopped, or no game can be saved; the report says which. The saver is set when a game
+  starts to run and cleared when it ends (`leave_game`), with the fidelity: a report from
+  the menus after a game says there was no game to save and names the fidelity "none".

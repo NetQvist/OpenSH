@@ -40,9 +40,12 @@ allocations by resource label (both `None` where the backend has no report);
   out of memory there is an uncaptured error, logged.
 - **Device loss.** A loss callback records why the device was lost (a driver reset, the GPU
   removed, the device destroyed; `Renderer::device_lost`). From then on
-  `render_to_surface` and `render_image` return `RenderError::DeviceLost` with the reason,
-  and the program shuts down with it in the log and on the console. The device and its
-  resources are not re-created. Losing the window surface (outdated, lost) is not a device
+  `render_to_surface` and `render_image` return `RenderError::DeviceLost` with the reason.
+  The simulation thread is unharmed, so the shell first writes the emergency patrol save of
+  a running game (`crash::emergency_save_now`, the crash reports' save, `game/diagnostics.md`,
+  "Emergency save") and logs its path, or why it failed, next to the reason
+  (`window/shell/events.rs`, `Shell::redraw_failed`); then the program shuts down with the
+  loss in the log and on the console. The device and its resources are not re-created. Losing the window surface (outdated, lost) is not a device
   loss: the surface is reconfigured and the frame skipped (`surface.rs`).
 
 ## GPU timing

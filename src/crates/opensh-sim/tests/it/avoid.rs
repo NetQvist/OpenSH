@@ -2,7 +2,7 @@
 //! including a 40° turn, without a collision; coast routing on synthetic sea floors (a
 //! peninsula, an island, a lagoon, a narrow inlet): an AI ship reaches or gives up her
 //! waypoint, never stops for good, never shuttles ahead and astern (nor back into an inlet
-//! she backed out of), never grounds.
+//! she backed out of), never grounds; a route ending on land ends stopped at its shore.
 
 use std::sync::Arc;
 
@@ -313,6 +313,9 @@ struct CoastRun {
     contacts: usize,
     /// Seconds she backed off astern.
     astern: f64,
+    /// Her route has ended, and her speed at the end (m/s).
+    finished: bool,
+    end_speed: f64,
 }
 
 /// The cargo ship spawned at `at` heading `heading`° at `speed` m/s on `chart`, sailing the
@@ -382,6 +385,8 @@ fn coast_run(
     let h = state.ai.helmsman(id).unwrap();
     run.reached = h.reached;
     run.next = h.next;
+    run.finished = h.finished;
+    run.end_speed = state.bodies[id.index()].speed;
     run.contacts = events
         .iter()
         .filter(|e| matches!(e.kind, SimEventKind::SeabedContact { unit, .. } if unit == id))
@@ -441,6 +446,25 @@ fn coast_a_waypoint_on_land_is_given_up() {
         "{run:?}"
     );
     assert_eq!((run.reached, run.next), (1, 2), "{run:?}");
+}
+
+/// A route that holds its course at its end, its last waypoint on an island: given up once
+/// the shore blocks her, the route ends there and she stops, rather than hold the course
+/// into the land and run along the shore for good.
+#[test]
+fn coast_a_held_route_ending_on_land_ends_stopped() {
+    let run = coast_run(
+        island,
+        DVec3::ZERO,
+        0.0,
+        10.0 * KNOT,
+        &[DVec3::new(0.0, 0.0, -3000.0)],
+        30.0,
+    );
+    assert_eq!(run.contacts, 0, "{run:?}");
+    assert!(run.shallowest > 9.0, "{run:?}");
+    assert!(run.finished, "{run:?}");
+    assert!(run.end_speed.abs() < 0.3, "{run:?}");
 }
 
 /// A waypoint in a lagoon closed by a ring of land: she follows the ring, comes no nearer
