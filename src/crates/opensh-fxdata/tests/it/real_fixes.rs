@@ -1,8 +1,8 @@
-//! Real-data group `real_fixes`: the presentation faults OpenSH must never have that the
-//! data's effects decide (`documentation/game/fixes.md`, the rows naming these tests): the
-//! ships' fires (flames and smoke) are carried by the wind, and the bow spray of every hull
-//! with a speed window grows with speed and is not full at the window's low end. How the
-//! renderer applies both is held by `opensh-render`'s own tests
+//! Real-data group `real_fixes`: the presentation faults OpenSH must never have that the data's
+//! effects decide (`documentation/game/fixes-world-and-interface.md`, the rows naming these
+//! tests): the ships' fires (flames and smoke) are carried by the wind, and the bow spray of
+//! every hull with a speed window grows with speed and is not full at the window's low end. How
+//! the renderer applies both is held by `opensh-render`'s own tests
 //! (`effects::data_effect::tests::a_ship_fire_drifts_with_the_wind_whichever_way_it_blows`,
 //! `effects::hull_spray::tests::the_bow_spray_is_faint_at_the_low_end_of_its_window_and_full_at_the_top`).
 //! `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (each set

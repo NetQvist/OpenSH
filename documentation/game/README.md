@@ -43,6 +43,9 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `interiors.md` | Interiors in the game. | changing interior stations. |
 | `data-profile.md` | Data profile (stock/OAE/GWX detection). | behaviour differs per data set. |
 | `data-checker.md` | The data checker (`opensh-inspect check`): rules, levels, exit codes, the shipped sets' counts. | checking a data set or a mod, or adding a check rule. |
-| `fixes.md` | Faults OpenSH fixes in every data set with no switch: each with its sets and the test that holds it. | fixing a fault (add its row), or checking whether OpenSH guards against one. |
+| `fixes.md` | Faults OpenSH fixes in every data set with no switch: the rule, the columns and the files of rows below. | fixing a fault, or checking whether OpenSH guards against one. |
+| `fixes-crew-combat.md` | Fixed faults' rows, each with its sets and its test: crew and career, combat and sensors. | fixing such a fault (add its row). |
+| `fixes-world-and-interface.md` | Fixed faults' rows: world and campaign, mission logic, presentation and sound, interface, data reading. | fixing such a fault (add its row). |
+| `fixes-saves-multiplayer.md` | Fixed faults' rows: saves and robustness, multiplayer. | fixing such a fault (add its row). |
 | `weapons-screen.md` | Weapons screen. | changing the weapons/loadout page. |
 | `open-points.md` | Open points. | looking for unfinished game work. |

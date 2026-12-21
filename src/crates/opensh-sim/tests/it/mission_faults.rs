@@ -1,7 +1,7 @@
 //! Mission-logic faults OpenSH rules out, on small synthetic missions authored here (not
 //! copied from the data): time triggers whose time falls on the next day, events naming
 //! triggers the file does not define, and messages held while the boat cannot listen
-//! (`documentation/simulation/mission-script.md`; `documentation/game/fixes.md`, "Mission
+//! (`documentation/simulation/mission-script.md`; `documentation/game/fixes-world-and-interface.md`, "Mission
 //! logic").
 
 use opensh_sim::data::DataError;

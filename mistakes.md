@@ -360,3 +360,17 @@ has the history. With no open entries, the section just says _None._
   hull's own ways of answering (way and turn; a boat's sway and heave too).
 - Prevention / migrated to: when a rule makes something repeat per tick, run the real-data
   tests of that area on all three sets before handing over, and count the repeats per event.
+
+### 2026-12-21 — a rate test lost its premise to the escorts closing in
+- What happened: `real_gunfire_slow_escort_rates` failed on OAE for several rounds (a 101.6 mm
+  mount 3 rounds against a floor of 9, a 37 mm twin 113 against 120) and was carried as a
+  known failure.
+- Cause: the test sets the escort stopped broadside, but an escort that sees a surfaced boat
+  closes on her; her turns took mounts out of their arcs for most of the run, and the floor
+  assumes a mount fires from its first round to its last.
+- Fix: the test holds the escort on her station every tick (position, heading, speed), as
+  `engage` in the same file holds its ship; the measured rates in `simulation/guns-numbers.md`
+  were taken again.
+- Prevention / migrated to: a measurement test that needs a unit still holds it there every
+  tick rather than ordering it; read a failing floor against the unit's motion before
+  calling it a fitted bound.

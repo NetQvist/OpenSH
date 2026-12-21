@@ -173,6 +173,12 @@ fn escort_run(label: &str, vfs: &Vfs, class: &opensh_sim::state::UnitClass) -> E
     for _ in 0..(SECONDS * f64::from(opensh_sim::TICKS_PER_SECOND)) as u64 {
         let first = events.len();
         step(&mut state, &[], &mut events);
+        // Hold the escort stopped broadside on its station: an escort that sees a surfaced
+        // boat closes on her, and her turns would take mounts out of their arcs.
+        let body = &mut state.bodies[ship.index()];
+        body.position = DVec3::new(0.0, 0.0, -900.0);
+        body.heading = std::f64::consts::FRAC_PI_2;
+        body.speed = 0.0;
         let t = state.tick.seconds();
         end = t;
         for e in &events[first..] {

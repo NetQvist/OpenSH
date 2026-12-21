@@ -67,7 +67,7 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
     has no other). S each; `opensh`, `opensh-sim`.
 
 ## Open checks and known failures
-- **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day before the spent units' release (not re-measured): spent torpedoes, wrecks at rest, formations whose members are all gone and released ships' and removed land sites' searchlights now give back their rows; lifeboats expire on their own (`simulation/performance.md`, "Long patrols"). The snapshot holds only the units in play (an id index, the removed units' burning oil as its own list), so a publish follows the units in play. Open: re-measure with the soak.
+- **Long-patrol soaks** (`opensh::stress_soak stress_soak_career_patrol`, `opensh::real_memory real_memory_slow_open_sea_soak_heap_slope`, real data; `simulation/performance-long-patrols.md`, "Patrols of any length"): the goal, a patrol of 60 or more simulated days in each set and start year with the heap's slope under 1 MB a day, has not run yet (run one or two at a time). Measured so far: the 16-day open-sea runs hold the bound (stock +0.44, OAE +0.36 MB a day); the career runs (stock 1940 4.8 days, OAE 1943 lost in combat at 46.7 h) show the heap following the traffic. Open: the stock 1940 boat foundered at her berth as the patrol ended (114.7 h, flooding forward, no enemy action); its cause is not yet known.
 - **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
 - **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); open: whether the packs' tower files are y-up on the 1080 canvas.
 - **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) is to be checked in play with one Flooding Recovery time for a room of known size.
@@ -127,6 +127,10 @@ Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S
 ## Out of scope until asked for
 The mission editor and video playback (intro, tutorials, the start-up logo
 screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
+Not planned for now (`roadmap.md`): co-op crew stations and a co-op career, map aids (map
+notes, a bearing log, a plotting assistant), input and visual accessibility beyond the
+interface scale (hold or toggle, per-view sensitivity, colour-safe contacts), the academy's
+teaching overlays.
 
 ## OAE (on top of the shared gaps)
 - Career: Far East (Monsun) relies on the data only.

@@ -1,12 +1,13 @@
-//! Real-data group `real_fixes`: one regression test per player-visible combat and crew
-//! fault OpenSH must never have (`documentation/game/fixes.md`, the rows naming these
-//! tests). Every test runs the built-in slice (or its escort version) of each configured
-//! set: the gun crews firing at will spare friendly and neutral units and are offered a
-//! surfaced enemy boat; the aft torpedo room's men and the damage-control team take their
-//! rooms' hits; medal hit points hold through a long run; the wounded go to the bunks while
-//! fatigue is held; a sinking ship's screws stop and the hydrophone loses her; lock and
-//! engage on a lapsed contact do nothing. `#[ignore]`; roots from `OPENSH_DATA`,
-//! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (each set skipped if unset). Run from `src/` with
+//! Real-data group `real_fixes`: one regression test per player-visible combat and crew fault
+//! OpenSH must never have (the rows naming these tests in the files that
+//! `documentation/game/fixes.md` lists). Every test runs the built-in slice (or its escort
+//! version) of each configured set: the gun crews firing at will spare friendly and neutral
+//! units and are offered a surfaced enemy boat; the aft torpedo room's men and the
+//! damage-control team take their rooms' hits; medal hit points hold through a long run; the
+//! wounded go to the bunks while fatigue is held; a sinking ship's screws stop and the
+//! hydrophone loses her; lock and engage on a lapsed contact do nothing. `#[ignore]`; roots
+//! from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (each set skipped if unset). Run
+//! from `src/` with
 //! `cargo test -p opensh-sim --profile realtest --test it -- --ignored real_fixes --nocapture`.
 
 use std::sync::atomic::{AtomicBool, Ordering};

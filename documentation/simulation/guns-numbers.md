@@ -56,7 +56,9 @@ ship gun bow-on at 900 m from a stopped surfaced boat, 90 s): an elite crew stri
 every round (11 of 11), a green one with none of 7.
 
 Escort rates of fire (`real_gunfire_slow_escort_rates`: every escort class, cfg `UnitType` 3–4,
-its 1942-06 fit, stopped broadside 900 m from the stopped, surfaced boat, 120 s; every
+its 1942-06 fit, held stopped broadside 900 m from the stopped, surfaced boat (an escort
+that sees a surfaced boat closes on her, and her turns would take mounts out of their arcs),
+120 s; every
 mount stays within its data's ceiling, fires at least the full loads the slowest (green)
 crew would fire between its first and last round, and props fire nothing).
 `real_gunfire_open_fire_distances` checks each set's `Sim.cfg` triples and that a
@@ -64,11 +66,11 @@ destroyer's light flak fires 300 m inside `[AI AA guns] Max fire range` and not 
 it while the main guns fire at both (stock also at 1.5 km: main guns only).
 
 With the crew table (default veteran crews, pause up to 0.4 of `Max fire
-wait`): per mount stock 4.7-inch singles 11–12 rounds a minute, 4-inch twins 16–18; OAE
-4-inch twins 21–25, 4.7-inch twins 17.5, 5-inch singles 6; 20 mm stock 75–248, OAE 243–365,
-GWX 143–235; 2-pdr quadruples 107–224; 40 mm twins 61–124. Whole ships: stock 185–1077
-rounds a minute (8.7 rounds/s, up to 48 in one second); OAE 18–1151 (6.7, up to 37); GWX
-5–1802 (7.0, up to 66). `real_gunfire_open_fire_distances` with the boat stopped: stock and
+wait`): per mount stock 4.7-inch singles 11–12 rounds a minute, 4-inch twins 16–17; OAE
+4-inch twins 22–25, 4.7-inch twins 16–17, 5-inch singles 5–6; 20 mm stock 141–219, OAE
+168–379, GWX 146–243; 2-pdr quadruples 186–227; 40 mm twins 107–128. Whole ships: stock
+202–704 rounds a minute (8.4 rounds/s, up to 28 in one second); OAE 36–1170 (9.9, up to
+41); GWX 15–1068 (9.2, up to 41). `real_gunfire_open_fire_distances` with the boat stopped: stock and
 OAE escorts see her and fire as at 6 kn (fewer rounds); the GWX destroyer does not see a
 stopped boat at 3.2 or 3.9 km and fires nothing (ships fire only at what their lookouts
 hold).

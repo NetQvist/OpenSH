@@ -122,8 +122,8 @@
   headless stills of a campaign start off Lorient from the bridge and outside
   (`tools/local/game/land_harbour_*.jpg`, frame times printed).
 - Faults OpenSH must never have, one test each, named after the rule it holds
-  (`fixes.md` names each in its row): `tests/it/real_fixes.rs` (`#[ignore]`, every set
-  present) in three crates. `opensh-sim`: gun crews at fire at will spare friendly and
+  (the files that `fixes.md` lists name each in its row): `tests/it/real_fixes.rs`
+  (`#[ignore]`, every set present) in three crates. `opensh-sim`: gun crews at fire at will spare friendly and
   neutral units, the deck gun is offered a surfaced enemy boat, the aft torpedo room's
   men and the damage-control team take their room's hits, medal hit points last, the
   wounded go to the bunks while fatigue is held, a sinking ship's stopped screws fall

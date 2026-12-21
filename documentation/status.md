@@ -21,6 +21,13 @@ the look and the feel in playtests, and keeps the simulation fast
 - Forbidden-name checker run by hand before commits (no hosted CI, no hooks);
   `tools/doc_check.py` for the documentation's own consistency; `tools/test.py` for the test
   tiers (`building.md`).
+- The data checker for every set and for mods (`opensh-inspect check`,
+  `game/data-checker.md`).
+- Every fault OpenSH fixes, with the test that holds it (`game/fixes.md`).
+- Long-patrol soaks in every set and start year against a bound on the heap's growth (1 MB
+  a simulated day, `simulation/performance-long-patrols.md`): 16-day open-sea runs hold it
+  (stock +0.44, OAE +0.36 MB a day); career runs of 2 to 5 days show the heap following the
+  traffic; the 60-day runs have not run yet.
 - Research data (stock, OAE, GWX).
 
 ### Data formats
@@ -48,6 +55,10 @@ the look and the feel in playtests, and keeps the simulation fast
   fires, loss modes, crush depth, repairs where men are), sensors (visual, hydrophone, sonar,
   radar, warning receivers, decoys), escorts, aircraft, crew (rosters, fatigue, orders),
   hazards (mines, nets, survivors), supplies (oxygen, fuel, food, torpedoes).
+- Outcomes independent of time compression and frame rate (`game/threads.md`); OpenSH's own
+  extras beside the packs' options (`simulation/fidelity.md`), among them a mission's weather
+  as written, transit compression above the data's maximum, convoys rerouting after attacks,
+  air cover growing after sightings and escort groups sharing contacts.
 - Per-data-set tuning from the mod packs' data and patch settings:
   repair speed, collision damage, diesel overload, periscope blur and auto-lower, snorkel
   wind limits, night visibility and the moon's light by phase (`simulation/sensor-factors.md`),
@@ -70,8 +81,14 @@ the look and the feel in playtests, and keeps the simulation fast
   academy with exam scoring, museum, career start, mission objectives, triggers and events
   with the debriefing, free camera, periscope, UZO, binoculars, TDC, navigation and attack
   maps, crew screen and walk-around rooms, playable escorts, the console.
-- Saves (`saves.md`): patrol saves restore the whole simulation field by field (never refused, no
-  quick-save key); career saves.
+- Options: interface scale (HUD, menus, the message log's text, `game/accessibility.md`); the
+  Mod options page (layer order, conflicts, named mod sets) and the Advanced realism page
+  (`game/front-end.md`).
+- Saves (`saves.md`, `game/saving.md`): patrol saves restore the whole simulation field by
+  field (never refused; a fingerprint of every data layer); career saves; rotating autosaves,
+  quick save and quick load (no key until the player binds one) and ironman careers.
+- Replays (`game/replays.md`): seek, "take command here" and the after-action map.
+- Hot reload of changed data files while paused (debug mode, `game/debug.md`).
 
 ### Audio (`audio/README.md`)
 - Sound table, own mixer, 3D sound, underwater and inside-hull filters, music playlists with
@@ -84,5 +101,8 @@ the look and the feel in playtests, and keeps the simulation fast
   open questions at the end).
 - Constants that only a playtest can settle: `open-values.md`, priority A first.
 - Later phases, designed for but not built: video playback, mission editor (`roadmap.md`).
+- Not planned for now (`roadmap.md`): co-op crew stations and a co-op career, map aids (with
+  the plotting assistant), more input and visual accessibility, the academy's teaching
+  overlays.
 - Mod-pack behaviour not yet followed: the OAE and GWX sections of `missing.md` list the follow-ups.
 - OAE and GWX gaps (their launcher's other settings, optional mod folders): `missing.md`.

@@ -50,6 +50,8 @@ Co-op (LAN up to 8, online up to 4) with scripted and generated missions.
   missions and generated battles, hash checks with resync, chat, results and ranking,
   unlimited torpedoes, the data's `net_*` key commands and the loading screen's
   synchronising lines.
+- Not planned for now: co-op crew stations (several players on one boat) and a co-op
+  career.
 
 ### Mission editor
 A separate editor.
@@ -65,4 +67,8 @@ A separate editor.
 ### Other later items
 Campaign editing tools, mod management beyond the "Mod options" page (layer order,
 conflicts and named sets are there, `game/front-end.md`),
-localisation beyond the data's languages, accessibility options.
+localisation beyond the data's languages.
+
+Not planned for now: map aids (map notes, a bearing log, a plotting assistant), input and
+visual accessibility beyond the interface and text scale (`game/accessibility.md`): hold or
+toggle, per-view sensitivity, colour-safe contacts; teaching overlays in the naval academy.

@@ -169,7 +169,7 @@ Game over!"): every client runs the ticks the host allowed and its battle ends t
 ## Robustness
 
 What a peer sends can never hang, crash or reach outside the battle (`opensh-net`
-`codec`, `game/fixes.md`, "Multiplayer"):
+`codec`, `game/fixes-saves-multiplayer.md`, "Multiplayer"):
 
 - A frame's length word over 64 MiB (`codec::MAX_FRAME`) is refused by both readers; a
   string's length word past the message's end, a cut message, a bad tag or trailing bytes

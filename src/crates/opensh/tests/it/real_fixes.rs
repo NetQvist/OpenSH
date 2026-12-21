@@ -1,13 +1,13 @@
-//! Real-data group `real_fixes`: one regression test per player-visible interface fault
-//! OpenSH must never have (`documentation/game/fixes.md`, the rows naming these tests),
-//! each run through the game's own paths on every configured set: the contact dialog's
-//! "Engage", the gun lock on an aircraft, an escort's pings, the lookouts after a load, the
-//! TDC with an empty tube, the sound room's aspect word, the shallow-water look-ahead, a
-//! click inside one frame, the rooms' reactions to a collision and a grounding, the dive
-//! bell of an ignored crash dive and the external camera's contacts. `#[ignore]`; roots
-//! from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (each set skipped if unset).
-//! Run from `src/` with `cargo test -p opensh --profile realtest --test it -- --ignored
-//! real_fixes --nocapture`.
+//! Real-data group `real_fixes`: one regression test per player-visible interface fault OpenSH
+//! must never have (the rows naming these tests in the files that `documentation/game/fixes.md`
+//! lists), each run through the game's own paths on every configured set: the contact dialog's
+//! "Engage", the gun lock on an aircraft, an escort's pings, the lookouts after a load, the TDC
+//! with an empty tube, the sound room's aspect word, the shallow-water look-ahead, a click
+//! inside one frame, the rooms' reactions to a collision and a grounding, the dive bell of an
+//! ignored crash dive and the external camera's contacts. `#[ignore]`; roots from
+//! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (each set skipped if unset). Run from
+//! `src/` with `cargo test -p opensh --profile realtest --test it -- --ignored real_fixes
+//! --nocapture`.
 
 use std::sync::Arc;
 

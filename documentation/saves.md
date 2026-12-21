@@ -275,7 +275,7 @@ VIIC/41 of 1943 chosen; the danger rule). Each
 compares every table after loading and again after running on. The `real_save_faults`
 groups of both crates (`opensh-sim/tests/it/real_save_faults.rs`,
 `opensh/tests/it/real_save_faults.rs`) hold one test per load fault OpenSH guards against
-(`game/fixes.md`, "Saves and robustness"): ships keeping their orders, pending AI orders,
+(`game/fixes-saves-multiplayer.md`, "Saves and robustness"): ships keeping their orders, pending AI orders,
 an aircraft saved mid-stick, a ship out of the fight, a lapsed contact, a battery firing and
 a lit searchlight, the player's credit for a ship sunk after the load, other boats'
 torpedoes running with crew reports waiting (the state hash and the save text after ten

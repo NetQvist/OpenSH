@@ -1,5 +1,5 @@
 //! Patrol saves of the game over real data, one test per load fault OpenSH guards against
-//! (`documentation/game/fixes.md`, "Saves and robustness"; `documentation/saves.md`): shore
+//! (`documentation/game/fixes-saves-multiplayer.md`, "Saves and robustness"; `documentation/saves.md`): shore
 //! batteries and searchlights in action, the player's credit for a ship hit before the
 //! save, the other boats' torpedoes running with crew reports waiting, a contact prompt
 //! answered after its unit left, and the next patrol's orders after a patrol ended at a

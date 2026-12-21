@@ -1,5 +1,5 @@
 //! Patrol saves over real data, one test per load fault OpenSH guards against
-//! (`documentation/game/fixes.md`, "Saves and robustness"; `documentation/saves.md`). Each
+//! (`documentation/game/fixes-saves-multiplayer.md`, "Saves and robustness"; `documentation/saves.md`). Each
 //! test brings a scenario to the moment the fault would strike, saves it to text, restores it
 //! into the same scenario rebuilt, and holds two things: the restored state equals the one
 //! that goes on and its save is the same text; after both run on, they are still one state
