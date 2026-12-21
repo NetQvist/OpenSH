@@ -110,6 +110,38 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     t
 }
 
+/// The packs' hydrophone block (`opensh_sim::tuning::Tuning::hydrophone_block_depth`):
+/// `[SENSORS] HydrophoneBlockDepth`, the depth by boat type as [`parse_type_depths`] reads it
+/// (empty: none). The older on/off key `HydrophoneDeafOnSnorkel` (a user's profile file)
+/// still loads: true turns the block on (with the new key's depths, else
+/// `opensh_sim::sensors::acoustic::BLOCK_DEPTHS`), false turns it off; noted in the log.
+fn hydrophone_block(t: &mut Tuning, settings: &ProfileSettings) {
+    if let Some(r) = settings.get_list("SENSORS", "HydrophoneBlockDepth") {
+        t.hydrophone_block_depth = parse_type_depths(&r.value);
+        if t.hydrophone_block_depth.is_none() && !r.value.is_empty() {
+            tracing::warn!(
+                "profile HydrophoneBlockDepth: needs II, VII, IX and XXI: {:?}",
+                r.value
+            );
+        }
+        log_value("HydrophoneBlockDepth", &r);
+    }
+    if let Some(r) = settings.get_bool("SENSORS", "HydrophoneDeafOnSnorkel") {
+        log_value("HydrophoneDeafOnSnorkel", &r);
+        tracing::info!(
+            "profile HydrophoneDeafOnSnorkel is the older key of HydrophoneBlockDepth: the \
+             hydrophone block {}",
+            if r.value { "on" } else { "off" }
+        );
+        t.hydrophone_block_depth = if r.value {
+            t.hydrophone_block_depth
+                .or(Some(opensh_sim::sensors::acoustic::BLOCK_DEPTHS))
+        } else {
+            None
+        };
+    }
+}
+
 /// The packs' depth by boat type from `[SENSORS] PackTypeDepth` entries `<type>:<metres>`
 /// (`II`, `VII`, `IX`, `XXI`, any case, any order; `opensh_sim::tuning::Tuning::
 /// pack_type_depth`): `None` unless all four types are given with a depth above 0.
@@ -188,10 +220,7 @@ fn tuning_sensors(
         log_value("DisturbanceTime", &r);
         t.disturbance_time = r.value.max(0.0);
     }
-    if let Some(r) = settings.get_bool("SENSORS", "HydrophoneDeafOnSnorkel") {
-        log_value("HydrophoneDeafOnSnorkel", &r);
-        t.hydrophone_deaf_on_snorkel = r.value;
-    }
+    hydrophone_block(t, settings);
     if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.periscope_lower_speed_kn)

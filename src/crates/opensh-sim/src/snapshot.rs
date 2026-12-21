@@ -497,6 +497,9 @@ pub struct PlayerView {
     /// What the hydrophone hears this tick by the acoustic model, held or not (the sound
     /// station's headphones; `sensors::acoustic::HydrophoneSignal`).
     pub hydrophone: Vec<sensors::acoustic::HydrophoneSignal>,
+    /// The hydrophone is blocked (`AcousticState::hydrophone_blocked`): the sound man's
+    /// follow order ends.
+    pub hydrophone_blocked: bool,
     /// The boat's radar (`None` without one).
     pub radar: Option<sensors::radar::RadarView>,
     /// The radar warning receiver (`None` without one): what it hears, no bearing.
@@ -585,6 +588,7 @@ impl Default for PlayerView {
             sound_contacts: Vec::new(),
             sighted: Vec::new(),
             hydrophone: Vec::new(),
+            hydrophone_blocked: false,
             radar: None,
             radar_warning: None,
             decoys: None,
@@ -999,6 +1003,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         sound_contacts: sensors::acoustic::sound_contacts(state, id),
         sighted: crate::tdc::sight::plain_sight(state, id),
         hydrophone: state.sensors.acoustic.heard_by(id, state.player()),
+        hydrophone_blocked: state.sensors.acoustic.hydrophone_blocked(id, state.tick),
         radar: sensors::radar::view(state, id),
         radar_warning: sensors::warning::view(state, id),
         decoys: sensors::decoy::view(state, id),

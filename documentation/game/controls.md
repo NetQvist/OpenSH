@@ -78,7 +78,10 @@ followed he takes the nearest one within 25 km heard in the last 30 s (4919) or 
 degrees changed or the speed changed by more than 1 kn since the look before, and 4921 "…
 lost on Bearing …" once it was not heard for 30 s, after which the next look takes a new
 one (`open-values.md`). The nearest for
-a report order is the nearest held contact. The order is not saved.
+a report order is the nearest held contact. A hydrophone block (the packs' rule,
+`simulation/sensors-periscopes-acoustic.md`, Hydrophone block) ends the following at once
+without a line, and a follow order given while blocked gets 4913 / 4923 (*ours*). The order is
+not saved.
 **The packs' officer keys** (`[KEYS] Aliases` of the profiles, onto OpenSH's own command names
 `Raise_radio_aerial` / `Lower_radio_aerial`, `Open_hatches` / `Close_hatches`, `Raise_flag` /
 `Lower_flag`, `Crew_on_deck` / `Crew_off_deck`): OAE's file comments its officer commands'

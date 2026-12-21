@@ -71,7 +71,8 @@ fn real_profile_tuning_oae() {
         // The data's tuning file: 60 s.
         assert_eq!(t.disturbance_time, 60.0);
         assert_eq!(t.equipment_repair_factor, 60.0);
-        assert!(t.hydrophone_deaf_on_snorkel && t.torpedo.wave_depth_failure);
+        assert_eq!(t.hydrophone_block_depth, Some([7.7, 9.0, 9.5, 8.5]));
+        assert!(t.torpedo.wave_depth_failure);
         // The packs' patch settings file (data): Val3..Val8 and Val24.
         let p = &t.torpedo.failure_periods;
         assert_eq!(p.len(), 3);
@@ -182,7 +183,7 @@ fn real_profile_tuning_gwx() {
         assert_eq!(t.pack_type_depth, Some([12.0, 13.0, 13.6, 16.0]));
         assert!(t.attention.fog_change_near_surface);
         assert!(!t.torpedo.wave_depth_failure);
-        assert!(!t.hydrophone_deaf_on_snorkel && !t.silent_depth_creep);
+        assert!(t.hydrophone_block_depth.is_none() && !t.silent_depth_creep);
         assert!(t.storm_reload.is_some());
         assert_pack_reload_rules(&t, ProfileId::Gwx);
         assert_eq!(t.night_visibility, 0.5);

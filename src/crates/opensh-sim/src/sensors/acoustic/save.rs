@@ -4,9 +4,10 @@
 //! sonar tracks, each sonar's tracks of the decoys and the echo it follows (a save without
 //! them loads with none), the water disturbances, the enemy impairment's ring of
 //! detonations, count of empty fire calls and blinding (`impairment`; a save without it loads
-//! empty), the last ping and ping-report ticks, the sound reports, the manual pings and what
+//! empty), the last ping and ping-report ticks, the sound reports, the manual pings, what
 //! the player's hydrophone hears this tick (`heard`; a save without it loads as nothing
-//! heard).
+//! heard) and each player boat's hydrophone block, the last tick its cause held (`blocks`; a
+//! save without it loads with none).
 //!
 //! Left out: the constants (`config`: from the data), the sets (`hydrophones`,
 //! `sonars`: made at spawn and fitted again by the scenario's equipping) and their sweeping
@@ -66,6 +67,7 @@ mod tests {
             hours: 2.0,
             message: 0,
         };
+        a.note_block(UnitId(0), Tick(95), true);
         a.impairment.record_charge(Tick(90), &charge);
         a.impairment.fire_call(false, &rule, Tick(91));
         a.impairment.fire_call(false, &rule, Tick(92));
@@ -73,6 +75,27 @@ mod tests {
         let mut b = AcousticState::default();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.impairment, a.impairment);
+        assert_eq!(b.blocks, a.blocks);
+        assert!(b.hydrophone_blocked(UnitId(0), Tick(95 + 199)));
+    }
+
+    #[test]
+    fn a_save_without_the_hydrophone_block_loads_with_none() {
+        use opensh_save::json;
+        let mut a = AcousticState::default();
+        a.note_block(UnitId(0), Tick(10), true);
+        a.last_ping = vec![Some(Tick(4))];
+        let mut value = json::to_value(&a);
+        if let opensh_save::Value::Object(map) = &mut value {
+            assert!(map.remove("blocks").is_some());
+        }
+        let parsed = opensh_save::parse_value(&json::to_text(&value)).unwrap();
+        let mut b = AcousticState::default();
+        b.note_block(UnitId(0), Tick(10), true);
+        json::load_into(&mut b, &parsed).unwrap();
+        assert!(b.blocks.is_empty());
+        assert!(!b.hydrophone_blocked(UnitId(0), Tick(11)));
+        assert_eq!(b.last_ping, a.last_ping, "the old members still load");
     }
 
     #[test]

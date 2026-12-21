@@ -237,3 +237,105 @@ fn the_enemy_impairment_leaves_the_boats_hydrophone_alone() {
     assert!(stock.iter().any(|h| !h.is_empty()), "something is heard");
     assert_eq!(convoy(near, oae, 120), stock);
 }
+
+/// The packs' hydrophone block (`documentation/simulation/sensors-periscopes-acoustic.md`,
+/// "Hydrophone block"), stepped: with block depths deeper than her keel the player's boat
+/// hears nothing of a merchant 3 km off; once the cause ends she stays deaf 10 game seconds
+/// more (still deaf at 9 s, hearing at 10 s). An AI boat beside her is never blocked and
+/// gains the merchant all the while.
+#[test]
+fn the_block_deafens_the_players_hydrophone_ten_game_seconds_past_its_cause() {
+    use opensh_sim::sensors::acoustic::BLOCK_DEPTHS;
+    let mut state = SimState::new(5);
+    let sub = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            unit_type: 102,
+            ..ShipParams::default()
+        }),
+    });
+    let boat_at = |x: f64| Body {
+        position: DVec3::new(x, -20.0, 0.0),
+        heading: std::f64::consts::FRAC_PI_2,
+        ..Body::default()
+    };
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        sub,
+        true,
+        boat_at(0.0),
+    );
+    let ai = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        sub,
+        false,
+        boat_at(50.0),
+    );
+    let merchant = state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -3000.0),
+            heading: std::f64::consts::FRAC_PI_2,
+            speed: 8.0 * KNOT,
+            ..Body::default()
+        },
+    );
+    let mut events = Vec::new();
+    // One tick: whether the boat's hydrophone hears the merchant.
+    let mut tick = |state: &mut SimState| {
+        state.bodies[merchant.index()].speed = 8.0 * KNOT;
+        for b in [boat, ai] {
+            state.bodies[b.index()].position.y = -20.0;
+            state.bodies[b.index()].speed = 0.0;
+        }
+        step(state, &[], &mut events);
+        state
+            .sensors
+            .acoustic
+            .heard()
+            .iter()
+            .any(|s| s.target == merchant)
+    };
+    // Unblocked she hears it at once.
+    assert!(tick(&mut state), "heard without a block");
+    // Blocked (her keel shallower than the depths) for 60 s: nothing; the AI boat gains it.
+    state.tuning.hydrophone_block_depth = Some([40.0; 4]);
+    for k in 0..60 * 20 {
+        assert!(!tick(&mut state), "heard while blocked at tick {k}");
+    }
+    assert!(
+        state
+            .sensors
+            .acoustic
+            .hydrophone_fix(ai, merchant)
+            .is_some(),
+        "the AI boat is never blocked"
+    );
+    // The cause ends (her keel deeper than every type's depth, on the motors): deaf for
+    // 10 game seconds more.
+    state.tuning.hydrophone_block_depth = Some(BLOCK_DEPTHS);
+    let heard: Vec<bool> = (0..15 * 20).map(|_| tick(&mut state)).collect();
+    let first = heard.iter().position(|&h| h).expect("heard again");
+    assert!(heard[..9 * 20].iter().all(|&h| !h), "still deaf 9 s after");
+    assert_eq!(first + 1, 10 * 20, "hearing at 10 s: tick {first}");
+    assert!(heard[first..].iter().all(|&h| h));
+}

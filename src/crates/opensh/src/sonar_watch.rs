@@ -10,7 +10,10 @@
 //! he reports it again ("now on bearing", 4920) only when its bearing in whole degrees
 //! changed or its speed changed by more than [`SPEED_CHANGE_KN`] since the look before;
 //! not heard for [`RENEWED_SECONDS`] or gone, it is lost (4921) and the next look takes a
-//! new one. The order is not saved (a loaded patrol starts on the normal sweep).
+//! new one. A blocked hydrophone (`PlayerView::hydrophone_blocked`, the packs' block)
+//! ends the following at once without a line, and a follow order given while it is blocked
+//! gets "No sound contact!" (*ours*). The order is not saved (a loaded patrol starts on the
+//! normal sweep).
 
 use std::collections::HashMap;
 
@@ -64,6 +67,11 @@ pub struct SonarWatch {
     look_speed: Option<f64>,
 }
 
+/// The player's hydrophone is blocked (`PlayerView::hydrophone_blocked`).
+fn blocked(snap: &Snapshot) -> bool {
+    snap.player.as_ref().is_some_and(|p| p.hydrophone_blocked)
+}
+
 /// A bearing in whole degrees, cut off (twoteam/crew_reports_spec_two_team.md 3.2 (A)).
 fn whole(bearing: f64) -> i64 {
     opensh_core::angle::compass_degrees(bearing).floor() as i64
@@ -89,6 +97,11 @@ impl SonarWatch {
                 Some(contact) => HydrophoneReport::Nearest { contact, warship },
                 None => HydrophoneReport::NoContact { warship },
             },
+            SonarOrder::Follow { warship } if blocked(snap) => {
+                self.mode = None;
+                self.follow = None;
+                HydrophoneReport::NoContact { warship }
+            }
             SonarOrder::Follow { warship } => {
                 self.mode = Some(warship);
                 self.follow = None;
@@ -152,6 +165,11 @@ impl SonarWatch {
     /// Follows contacts on a new snapshot: the sound man's report, if any.
     pub fn observe(&mut self, snap: &Snapshot) -> Option<Report> {
         self.note_heard(snap);
+        if blocked(snap) {
+            self.mode = None;
+            self.follow = None;
+            return None;
+        }
         let warship = self.mode?;
         let now = snap.tick.seconds();
         if now < self.next_look {
@@ -337,6 +355,35 @@ mod tests {
             s.order(SonarOrder::Sweep, &first),
             Report::Hydrophone(HydrophoneReport::Sweeping)
         );
+        assert_eq!(s.following(), None);
+    }
+
+    #[test]
+    fn a_hydrophone_block_ends_the_following() {
+        let w = contact(2, ContactClass::Warship, 200.0, RangeClass::Long);
+        let mut s = SonarWatch::default();
+        assert_eq!(
+            s.order(SonarOrder::Follow { warship: true }, &snap(0, vec![w])),
+            Report::Hydrophone(HydrophoneReport::Following(w, SpeedChange::Constant))
+        );
+        let blocked = |t: u64| {
+            let mut b = snap(t, vec![w]);
+            if let Some(p) = b.player.as_mut() {
+                p.hydrophone_blocked = true;
+            }
+            b
+        };
+        // Blocked: the order ends at once, without a line, and the next looks say nothing.
+        assert_eq!(s.observe(&blocked(3)), None);
+        assert_eq!(s.following(), None);
+        assert_eq!(s.observe(&snap(10, vec![w])), None);
+        assert_eq!(s.observe(&snap(20, vec![w])), None);
+        // A follow order while blocked: no contact.
+        assert_eq!(
+            s.order(SonarOrder::Follow { warship: false }, &blocked(25)),
+            Report::Hydrophone(HydrophoneReport::NoContact { warship: false })
+        );
+        assert_eq!(s.observe(&snap(40, vec![w])), None);
         assert_eq!(s.following(), None);
     }
 }

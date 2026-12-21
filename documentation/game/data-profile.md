@@ -28,7 +28,10 @@ file next to the settings file. From the data set:
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the
   depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
-  `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`, `PackTypeDepth`
+  `[SENSORS] HydrophoneBlockDepth` (the player's hydrophone block by boat type,
+  `II:7.7,VII:9,IX:9.5,XXI:8.5` in OAE, *reference*, empty in stock, none in GWX; the older
+  key `HydrophoneDeafOnSnorkel` still loads, true with OAE's depths), `RandomSonar`,
+  `RandomThermocline`, `PackTypeDepth`
   (the packs' depth per boat type, `II:12,VII:13,IX:13.6,XXI:16` in OAE and GWX,
   *reference*: the player's radar off below it and after a load, the fog warning's gate);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,

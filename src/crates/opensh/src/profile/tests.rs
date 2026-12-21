@@ -17,7 +17,19 @@ fn tuning_from_the_built_in_profiles() {
     let oae = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Oae), &limits);
     // The repair factor, failure periods and storm reload depth come from the pack's
     // the patch settings file (data; `real_profile_tuning`), not from the built-in profile.
-    assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
+    assert_eq!(oae.hydrophone_block_depth, Some([7.7, 9.0, 9.5, 8.5]));
+    assert!(oae.torpedo.wave_depth_failure);
+    // The older on/off key of a user's profile file still turns the block on or off.
+    let older = |text: &str, id| {
+        let mut s = ProfileSettings::built_in(id);
+        s.add_user_layer(dir.join("user.ini"), text.as_bytes());
+        load_tuning(&vfs, &s, &limits).hydrophone_block_depth
+    };
+    let on = "[SENSORS]\nHydrophoneDeafOnSnorkel=true\n";
+    let off = "[SENSORS]\nHydrophoneDeafOnSnorkel=false\n";
+    let blocks = opensh_sim::sensors::acoustic::BLOCK_DEPTHS;
+    assert_eq!(older(on, ProfileId::Stock), Some(blocks));
+    assert_eq!(older(off, ProfileId::Oae), None);
     assert!(oae.dive_waits_for_transfer && !stock.dive_waits_for_transfer);
     assert!(oae.silent_depth_creep && oae.silent_creep_depth == 100.0);
     assert!((oae.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-12);

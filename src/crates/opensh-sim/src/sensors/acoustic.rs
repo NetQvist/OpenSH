@@ -8,6 +8,7 @@
 //! machinery is the visual one (`super::Track`): progress at 1/t while detectable, the
 //! contact kept for a decay time afterwards, a tracking bonus after a loss.
 
+mod block;
 mod config;
 mod detection;
 mod model;
@@ -30,6 +31,9 @@ use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKin
 use crate::time::{DT, Tick};
 use crate::tunables::Tunable;
 
+pub use block::{
+    BLOCK_DEPTHS, BLOCK_LINGER, BLOCK_THROTTLE, blocks_hydrophone, hydrophone_block_cause,
+};
 pub use config::*;
 pub use detection::*;
 pub use model::*;
@@ -423,6 +427,10 @@ pub struct AcousticState {
     /// What the other player boats' hydrophones hear this tick (multiplayer),
     /// by boat; empty in single play.
     heard_others: Vec<(UnitId, HydrophoneSignal)>,
+    /// Per player boat: the last tick the cause of her hydrophone block held
+    /// ([`hydrophone_block_cause`]; the block lasts [`BLOCK_LINGER`] past it). Saved: a save
+    /// without it loads with none.
+    blocks: BTreeMap<u32, Tick>,
 }
 
 impl AcousticState {
@@ -454,6 +462,7 @@ impl AcousticState {
         }
         self.reports.retain(|&(a, b), _| a != id.0 && b != id.0);
         self.pings.retain(|&(a, b), _| a != id.0 && b != id.0);
+        self.blocks.remove(&id.0);
         self.decoy_echoes.drop_listener(id.0, Tick(0), false, 0.0);
     }
 

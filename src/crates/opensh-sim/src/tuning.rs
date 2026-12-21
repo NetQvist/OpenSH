@@ -345,8 +345,12 @@ pub struct Tuning {
     pub repair_estimate_step: Option<f64>,
     /// Torpedo failures.
     pub torpedo: TorpedoTuning,
-    /// The player's hydrophone hears nothing while the diesels run on the snorkel.
-    pub hydrophone_deaf_on_snorkel: bool,
+    /// The packs' hydrophone block by boat type (m, keel; II, VII, IX, XXI, the crew layout's
+    /// type; profile `[SENSORS] HydrophoneBlockDepth`, *reference*; `None`: no block, stock
+    /// and GWX): the player's hydrophone hears nothing while her keel is shallower than her
+    /// type's depth or the diesels drive her, and a while after
+    /// (`sensors::acoustic::hydrophone_block_cause`).
+    pub hydrophone_block_depth: Option<[f64; 4]>,
     /// Tube reloads stop near the surface above the boat's own storm wind (`None`: never).
     pub storm_reload: Option<StormReload>,
     /// The periscopes are lowered (and stay down) above this speed through the water (m/s;
@@ -458,7 +462,7 @@ impl Default for Tuning {
             realistic_repair_factor: repair::REALISTIC_REPAIR,
             repair_estimate_step: None,
             torpedo: TorpedoTuning::default(),
-            hydrophone_deaf_on_snorkel: false,
+            hydrophone_block_depth: None,
             storm_reload: None,
             periscope_max_speed: None,
             periscope_blur_speed: None,

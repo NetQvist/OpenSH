@@ -169,10 +169,12 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         sea_state: 0.0,
         ..env
     };
-    // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
+    // The data set's tuning (`tuning`): disturbance time; the player boats' hydrophone block
+    // (`hydrophone_block_cause`, noted this tick before the precompute).
     let disturbance_time = super::disturbance_time(state);
+    let blocks = &state.sensors.acoustic;
     buf.deaf.fill(n, false, play.iter().copied(), |id| {
-        state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
+        !gone(id) && blocks.hydrophone_blocked(id, tick)
     });
     let seed = state.seed;
     fill_targets(state, buf, env.sea_state, &play, gone);
@@ -356,6 +358,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // Spent detonations leave the impairment's ring; a blinding that ran out ends.
     let tick = state.tick;
     state.sensors.acoustic.impairment.expire(tick);
+    // The player boats' hydrophone block: this tick's cause, before anyone listens.
+    super::block::note_blocks(state);
     let h = hearing(state, &mut buf);
     // Only the units in play make a target (every other row is `None`), in id order.
     near.index.rebuild(h.play.iter().filter_map(|&id| {

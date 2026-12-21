@@ -9,7 +9,9 @@
 //!   bearing and the picked type; its `Next type` and `Accept` give their page orders;
 //! - the sound: in the slice, submerged, the headphones play the merchant the hydrophone
 //!   hears; turned to its bearing it is louder than turned away (the headphones' gain and
-//!   the rendered mix).
+//!   the rendered mix);
+//! - the hydrophone block: OAE reads its block depths by boat type (profile `[SENSORS]
+//!   HydrophoneBlockDepth`), stock and GWX have none.
 
 use opensh::hydrophone::{CAMERA_HYDROPHONE, DIAL_BEARING, Grip, HydrophoneStation};
 use opensh::keymap::{HydrophoneTurn, KeyOp, Resolved, command_resolved};
@@ -269,5 +271,22 @@ fn real_hydrophone_turning_raises_the_sound() {
         );
         assert!(gains[0] > 4.0 * gains[1], "{label}: {gains:?} at {times:?}");
         assert!(on > off, "{label}: rms {on:.0} on, {off:.0} away");
+    });
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE / OPENSH_DATA_GWX"]
+fn real_hydrophone_block_depths() {
+    use opensh::profile::{CompressionLimits, load_tuning};
+    use opensh_app::profile::{self, ProfileId, ProfileSettings};
+    par_sets(|label, vfs: &Vfs| {
+        let p = profile::detect(vfs);
+        let settings = ProfileSettings::built_in(p.id);
+        let limits = CompressionLimits::load(vfs, &settings);
+        let depths = load_tuning(vfs, &settings, &limits).hydrophone_block_depth;
+        println!("{label}: hydrophone block depths {depths:?}");
+        // II, VII, IX, XXI (m, keel; *reference*): only OAE blocks the player's hydrophone.
+        let want = (p.id == ProfileId::Oae).then_some([7.7, 9.0, 9.5, 8.5]);
+        assert_eq!(depths, want, "{label}");
     });
 }
