@@ -104,6 +104,11 @@ impl ModelBuilder<'_> {
         for child in children {
             self.add_subtree(scene, path, child, Some(index), None);
         }
+        // A node of a gun with a crew manager: the crew figures placed on it; a gun root:
+        // its manager.
+        if let Some(m) = anim::gun_crew_manager(self, scene, path, id, index) {
+            self.model.ext_managers.push(m);
+        }
         Some(index)
     }
 

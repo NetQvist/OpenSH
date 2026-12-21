@@ -292,6 +292,9 @@ pub struct Model {
     /// Every `ExtAnimCtl` of the model: the clip it names and its value range, bound or
     /// not (the gun crews' clips live in the crew library: `crate::tower_crew`).
     pub ext_drivers: Vec<(String, Driver)>,
+    /// The guns' crew managers (`MngExtAnim`; [`anim::ExtAnimManager`]), one per gun root
+    /// that carries one, with the crew figures the gun's file places added below it.
+    pub ext_managers: Vec<anim::ExtAnimManager>,
     /// The node of the model piece that carries the unit's sinking-effects entry (the
     /// `.zon`'s `SinkingEffects` controller; the hull piece): its bounding box sets the
     /// debris spacing and start (`twoteam/behaviour_spec_two_team.md` 7.1 (A)). `None`:
@@ -644,7 +647,7 @@ impl<'a> ModelBuilder<'a> {
 }
 
 /// The clip name and value range of an `ExtAnimCtl` controller (`notes/formats/controllers/dat-motion.md`).
-fn driver_of(c: &opensh_formats::scene::Controller) -> Option<(String, Driver)> {
+pub(crate) fn driver_of(c: &opensh_formats::scene::Controller) -> Option<(String, Driver)> {
     let body = controllers::decode(c).ok()?;
     let tree = body.tree()?;
     let name = tree.get("AnimName").and_then(Value::as_str)?.trim();

@@ -11,6 +11,9 @@
 //! normals per stored position, the rest shape last), and [`MeshMorph::pose_at`] gives the
 //! two frames and the weight to blend at a clip time. Blending happens on the GPU
 //! (`opensh_render::morph`); [`MeshMorph::sample`] is the CPU reference.
+//!
+//! Ship gun crews ([`gun_crews`]): the figures a gun's file places on its crew dummies play
+//! the clips the gun's `MngExtAnim` lists, at the clip time of the gun's elevation.
 
 use std::sync::Arc;
 
@@ -19,10 +22,14 @@ use opensh_core::bounds::Aabb;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, ControllerBody, MorphTrack, TrackKeys};
 use opensh_formats::scene::{Mesh, Scene};
+use opensh_vfs::Vfs;
 
+use crate::anim::{
+    Clip, ClipBinding, Driver, ExtAnimLink, ExtAnimManager, binding_key, variant_key_matches,
+};
 use crate::crew::face::decode_morph;
 use crate::frame;
-use crate::model::{angle_weighted_normals, build_mesh};
+use crate::model::{AssetCache, MeshAsset, Model, angle_weighted_normals, build_mesh};
 
 /// The controller class that marks a node whose mesh morphs.
 pub const MESH_ANIMATION_CLASS: &str = "MeshAnimation";
@@ -437,6 +444,175 @@ pub struct PartMorph {
     pub own: Option<Arc<MeshMorph>>,
 }
 
+/// A ship gun's crew figure playing its clip at the gun's elevation: one link of a gun's
+/// `MngExtAnim` ([`ExtAnimManager`]) with the clip resolved and bound under the figure's
+/// dummy. The body plays the clip's morph, the headgear (the clip's node tracks) moves
+/// rigidly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GunCrew {
+    /// The gun's root node (the manager's).
+    pub gun: usize,
+    /// The dummy whose `ExtAnimCtl` names the clip (the figure hangs below it).
+    pub node: usize,
+    /// The manager's range: the gun's elevation (degrees) the clip follows.
+    pub range: Driver,
+    /// The `ExtAnimCtl`'s range, spread over the clip.
+    pub driver: Driver,
+    /// The clip.
+    pub clip: Arc<Clip>,
+    /// The morphing parts the clip's morph tracks drive (index into `Model::morphs`), each
+    /// with the morph decoded on the part's mesh.
+    pub bodies: Vec<(usize, Arc<MeshMorph>)>,
+    /// The clip's node tracks bound below [`Self::node`], if any found its node.
+    pub binding: Option<ClipBinding>,
+}
+
+impl GunCrew {
+    /// Clip time at the gun's elevation `degrees` ([`ExtAnimManager::clip_time`]): the
+    /// clip's first key at the bottom of the range, its last key at the top.
+    pub fn time_at(&self, degrees: f32) -> f64 {
+        ExtAnimManager::clip_time(self.range, self.driver, degrees, self.clip.duration())
+    }
+
+    /// Whether the figure moves at all (a body or a bound node track).
+    pub fn moves(&self) -> bool {
+        !self.bodies.is_empty() || self.binding.is_some()
+    }
+}
+
+/// The gun crews of `model` ([`GunCrew`]): every link of every gun's manager whose clip is
+/// found (in the files of the figures placed under its dummy, the gun's file, then the
+/// `.anm` files) and drives a figure below the dummy, by its morph tracks (matched to the
+/// morphing parts by the angle-bracket rule, [`crate::anim::binding_key`]) or its node
+/// tracks. A body shown by an earlier crew's mesh gets a mesh of its own, so each gun's
+/// figures pose apart. Links whose clip drives nothing are left out (their figures keep
+/// their stored shape).
+pub fn gun_crews(vfs: &Vfs, cache: &mut AssetCache, model: &mut Model) -> Vec<GunCrew> {
+    let mut out = Vec::new();
+    let mut claimed: Vec<*const MeshAsset> = Vec::new();
+    for manager in model.ext_managers.clone() {
+        for link in &manager.links {
+            let Some(clip) = find_clip(vfs, cache, link) else {
+                tracing::debug!("gun crew clip {} not found", link.clip);
+                continue;
+            };
+            let mut bodies = Vec::new();
+            for track in &clip.morphs {
+                let key = binding_key(&track.node);
+                let under = |pm: &PartMorph| model.is_descendant(pm.node, link.node);
+                let name = |pm: &PartMorph| binding_key(&model.nodes[pm.node].name);
+                let Some(part) = model
+                    .morphs
+                    .iter()
+                    .position(|pm| under(pm) && name(pm).eq_ignore_ascii_case(key))
+                    .or_else(|| {
+                        model
+                            .morphs
+                            .iter()
+                            .position(|pm| under(pm) && variant_key_matches(key, name(pm)))
+                    })
+                else {
+                    continue;
+                };
+                let Some(morph) = clip_body(vfs, cache, &clip, &track.node, &model.morphs[part])
+                else {
+                    tracing::debug!("{}: its morph does not fit the gun crew figure", clip.name);
+                    continue;
+                };
+                own_mesh(model, part, &mut claimed);
+                bodies.push((part, morph));
+            }
+            let binding =
+                ClipBinding::new_with_variants(model, clip.clone(), link.node, Some(link.driver));
+            let crew = GunCrew {
+                gun: manager.node,
+                node: link.node,
+                range: manager.range,
+                driver: link.driver,
+                clip,
+                bodies,
+                binding,
+            };
+            if crew.moves() {
+                out.push(crew);
+            }
+        }
+    }
+    out
+}
+
+/// The clip of `link`: in its source files in order, then in the first library file
+/// holding a clip of that name (a variant crew library places its own figures but plays
+/// the clips of the base one), then in the `.anm` files.
+fn find_clip(vfs: &Vfs, cache: &mut AssetCache, link: &ExtAnimLink) -> Option<Arc<Clip>> {
+    let in_file = |cache: &mut AssetCache, file: &str| {
+        cache.clips(vfs, file).ok().and_then(|clips| {
+            clips
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&link.clip))
+                .cloned()
+        })
+    };
+    for source in &link.sources {
+        if let Some(c) = in_file(cache, source) {
+            return Some(c);
+        }
+    }
+    let library = crate::unit::library_index(vfs, cache);
+    if let Some(c) = library
+        .clip_file(&link.clip)
+        .and_then(|file| in_file(cache, file))
+    {
+        return Some(c);
+    }
+    cache.anm_clip(vfs, &link.clip)
+}
+
+/// The morph of `clip`'s track on `node` decoded on the morphing part `pm` (cached by clip,
+/// node and mesh size, as the tower crews' clips).
+fn clip_body(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    clip: &Clip,
+    node: &str,
+    pm: &PartMorph,
+) -> Option<Arc<MeshMorph>> {
+    let base = pm.base.clone();
+    let key = format!("{}|{}|{}|{}", clip.source, clip.name, node, base.count());
+    let decoded = (!cache.has_morph(&key))
+        .then(|| crate::crew::face::clip_morph(vfs, cache, clip, node, &base.raw.positions))
+        .flatten();
+    let data = cache.morph_data(key, || {
+        let d = decoded?;
+        let keys = d.keys.iter().map(|&(t, f)| (t, f as u32)).collect();
+        base.data(keys, &d.frames)
+    })?;
+    Some(Arc::new(base.with(&clip.name, data)))
+}
+
+/// Gives morphing part `part` a mesh of its own if an earlier crew's body already shows its
+/// mesh (the same library figure placed on several mounts shares one built mesh); the part
+/// list follows.
+fn own_mesh(model: &mut Model, part: usize, claimed: &mut Vec<*const MeshAsset>) {
+    let pm = &model.morphs[part];
+    let ptr = Arc::as_ptr(&pm.mesh);
+    if !claimed.contains(&ptr) {
+        claimed.push(ptr);
+        return;
+    }
+    let (node, old) = (pm.node, pm.mesh.clone());
+    let fresh = Arc::new((*old).clone());
+    claimed.push(Arc::as_ptr(&fresh));
+    for p in model
+        .parts
+        .iter_mut()
+        .filter(|p| p.node == node && Arc::ptr_eq(&p.mesh, &old))
+    {
+        p.mesh = fresh.clone();
+    }
+    model.morphs[part].mesh = fresh;
+}
+
 /// The morph track of a scene that targets mesh record `mesh` (the `.dat` layout: no
 /// `AnimationObject`, the track's target is the mesh; `anm.md`, "Mesh morphs in `.dat`
 /// files").
@@ -550,6 +726,129 @@ mod tests {
                 .is_none()
         );
         assert!(base.morph("t", vec![], &[]).is_none());
+    }
+
+    /// A gun crew figure on `quad` whose clip lifts it over 0.4 s in three frames.
+    fn gun_crew() -> (GunCrew, Vec<Vec<[f32; 3]>>) {
+        use opensh_formats::controllers::MorphKey;
+        let raw = quad();
+        let base = MorphBase::new(&raw, &[0], 0, None).expect("base");
+        let lift =
+            |z: f32| -> Vec<[f32; 3]> { raw.positions.iter().map(|p| [p[0], p[1], z]).collect() };
+        let frames = vec![lift(0.0), lift(0.02), lift(0.05)];
+        let keys = vec![(0.0, 0), (0.2, 1), (0.4, 2)];
+        let morph = Arc::new(
+            base.morph("P_40mm_00", keys.clone(), &frames)
+                .expect("morph"),
+        );
+        let range = Driver {
+            min: -5.0,
+            max: 75.0,
+        };
+        let clip = Arc::new(Clip {
+            name: "P_40mm_00".into(),
+            source: "crew.dat".into(),
+            tracks: Vec::new(),
+            morphs: vec![crate::anim::MorphClipTrack {
+                node: "<P_40mm_AXA00>".into(),
+                flags: crate::anim::TrackFlags::default(),
+                keys: keys
+                    .iter()
+                    .map(|&(time, frame)| MorphKey {
+                        time,
+                        frame: frame as u16,
+                    })
+                    .collect(),
+                frame_count: Some(3),
+                vertex_count: Some(4),
+            }],
+            unresolved: Vec::new(),
+        });
+        let crew = GunCrew {
+            gun: 0,
+            node: 1,
+            range,
+            driver: range,
+            clip,
+            bodies: vec![(0, morph)],
+            binding: None,
+        };
+        (crew, frames)
+    }
+
+    #[test]
+    fn a_gun_crew_poses_its_clips_ends_at_the_ends_of_the_range() {
+        let (crew, frames) = gun_crew();
+        let morph = &crew.bodies[0].1;
+        let low = morph.pose_at(crew.time_at(-5.0));
+        let high = morph.pose_at(crew.time_at(75.0));
+        assert_eq!(
+            low,
+            MorphPose::frame(morph.data.keys[0].1),
+            "first key at −5°"
+        );
+        assert_eq!(
+            high,
+            MorphPose::frame(morph.data.keys.last().expect("keys").1),
+            "last key at 75°"
+        );
+        // The shapes are the first and last stored frames (engine z is the stored −z).
+        for (pose, frame) in [(low, &frames[0]), (high, &frames[2])] {
+            let (pos, _) = morph.sample(pose);
+            for (v, &r) in pos.iter().zip(morph.remap.iter()) {
+                let want = frame::point(frame[r as usize]);
+                assert!((*v - want).length() < 1e-4, "{v} vs {want}");
+            }
+        }
+        // Halfway up the range: the middle key.
+        let mid = morph.pose_at(crew.time_at(35.0));
+        assert!(mid.a == 1 && mid.weight.abs() < 1e-5, "{mid:?}");
+        assert!(crew.moves());
+    }
+
+    #[test]
+    fn a_body_shown_by_an_earlier_crew_gets_its_own_mesh() {
+        use crate::model::{ModelNode, Part};
+        let raw = quad();
+        let base = Arc::new(MorphBase::new(&raw, &[0], 0, None).expect("base"));
+        let mesh = Arc::new(build_mesh(&raw, &[0], 0, None));
+        let node = |name: &str| ModelNode {
+            name: name.into(),
+            parent: None,
+            local: glam::Mat4::IDENTITY,
+        };
+        let mut model = Model {
+            nodes: vec![node("<P_3iS_AXA00>"), node("<P_3iS_AXA00>")],
+            ..Model::default()
+        };
+        for n in 0..2 {
+            model.parts.push(Part {
+                name: model.nodes[n].name.clone(),
+                node: n,
+                transform: glam::Mat4::IDENTITY,
+                mesh: mesh.clone(),
+            });
+            model.morphs.push(PartMorph {
+                node: n,
+                mesh: mesh.clone(),
+                base: base.clone(),
+                own: None,
+            });
+        }
+        let mut claimed = Vec::new();
+        own_mesh(&mut model, 0, &mut claimed);
+        own_mesh(&mut model, 1, &mut claimed);
+        assert!(
+            Arc::ptr_eq(&model.morphs[0].mesh, &mesh),
+            "the first keeps it"
+        );
+        assert!(
+            !Arc::ptr_eq(&model.morphs[1].mesh, &mesh),
+            "the second has its own"
+        );
+        assert!(Arc::ptr_eq(&model.parts[1].mesh, &model.morphs[1].mesh));
+        assert!(Arc::ptr_eq(&model.parts[0].mesh, &mesh));
+        assert_eq!(*model.morphs[1].mesh, *mesh, "the same geometry");
     }
 
     #[test]

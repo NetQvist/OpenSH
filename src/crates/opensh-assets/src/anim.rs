@@ -42,7 +42,7 @@ use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{
     self, ControllerBody, MorphFrames, MorphKey, Track, TrackKeys, TransformTrack,
 };
-use opensh_formats::scene::Scene;
+use opensh_formats::scene::{Instance, Scene};
 
 use crate::frame;
 use crate::model::Model;
@@ -370,6 +370,237 @@ impl Driver {
     }
 }
 
+/// Controller class on a ship gun's root that ties the gun's crew clips to its elevation
+/// (`notes/formats/controllers/dat-motion.md`, `MngExtAnim`).
+pub const MANAGER_CLASS: &str = "MngExtAnim";
+
+/// One `ExtAnimCtl` in a gun's subtree whose clip the gun's [`ExtAnimManager`] lists: a crew
+/// figure's dummy and the clip it plays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtAnimLink {
+    /// The model node carrying the `ExtAnimCtl` (the crew figure hangs below it).
+    pub node: usize,
+    /// The clip's name (`AnimName`).
+    pub clip: String,
+    /// The `ExtAnimCtl`'s value range, mapped onto the clip.
+    pub driver: Driver,
+    /// Files searched for the clip, in order: the files of the figures placed under
+    /// [`Self::node`], then the gun's own file (the `.anm` files after them).
+    pub sources: Vec<String>,
+}
+
+/// A gun's `MngExtAnim` as built into a model: the controlling value's range, the group,
+/// the clip list, and the `ExtAnimCtl`s of the gun's subtree that play a listed clip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtAnimManager {
+    /// The gun's root node (the controller's target).
+    pub node: usize,
+    /// `MinValue..MaxValue`: the gun's elevation range (degrees) the crew clips follow.
+    pub range: Driver,
+    /// `AnimGroup` (the gun's crew group name; empty if absent).
+    pub group: String,
+    /// `AnimList`: the clips the gun's elevation drives (empty: none).
+    pub clips: Vec<String>,
+    /// The linked `ExtAnimCtl`s (one per crew figure's dummy).
+    pub links: Vec<ExtAnimLink>,
+}
+
+impl ExtAnimManager {
+    /// Clip time of a linked clip of length `duration` (s) at the gun's elevation `degrees`:
+    /// the elevation held within the manager's range, then spread over the link's range
+    /// (time 0 at its `MinValue`, the clip's end at its `MaxValue`).
+    pub fn clip_time(range: Driver, link: Driver, degrees: f32, duration: f64) -> f64 {
+        let (lo, hi) = (range.min.min(range.max), range.min.max(range.max));
+        let value = if degrees.is_finite() {
+            degrees.clamp(lo, hi)
+        } else {
+            range.min
+        };
+        let span = f64::from(link.max) - f64::from(link.min);
+        if span == 0.0 || !duration.is_finite() {
+            return 0.0;
+        }
+        ((f64::from(value) - f64::from(link.min)) / span).clamp(0.0, 1.0) * duration.max(0.0)
+    }
+}
+
+/// The range, group and clip list of a `MngExtAnim` body (`MinValue`, `MaxValue`,
+/// `AnimGroup`, `AnimList`); `None` without a range. Blank list entries are dropped.
+pub fn manager_from_tree(
+    tree: &controllers::PropertyTree,
+) -> Option<(Driver, String, Vec<String>)> {
+    let value = |key: &str| tree.get(key).and_then(controllers::Value::as_f32);
+    let range = Driver {
+        min: value("MinValue")?,
+        max: value("MaxValue")?,
+    };
+    let group = tree
+        .get("AnimGroup")
+        .and_then(controllers::Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let clips = tree
+        .get("AnimList")
+        .and_then(controllers::Value::as_strings)
+        .map(|names| {
+            names
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((range, group, clips))
+}
+
+/// Whether scene node `id` is `root` or below it (by the scene's parent links).
+fn scene_inside(scene: &Scene, id: ObjectId, root: ObjectId) -> bool {
+    let mut at = Some(id);
+    for _ in 0..scene.nodes.len() + 1 {
+        match at {
+            Some(i) if i == root => return true,
+            Some(i) => at = scene.node(i).map(|n| n.parent).filter(|p| !p.is_none()),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Whether scene node `id` is inside a gun whose `MngExtAnim` lists clips (the node itself
+/// or an ancestor carries one), and that gun is in the model being built.
+fn in_crew_gun(b: &crate::ModelBuilder<'_>, scene: &Scene, path: &str, id: ObjectId) -> bool {
+    if !scene.controllers.iter().any(|c| c.class == MANAGER_CLASS) {
+        return false;
+    }
+    let mut at = Some(id);
+    for _ in 0..scene.nodes.len() + 1 {
+        let Some(i) = at else {
+            return false;
+        };
+        let listed = scene
+            .controllers_of(i)
+            .filter(|c| c.class == MANAGER_CLASS)
+            .filter_map(|c| controllers::decode(c).ok())
+            .any(|body| {
+                body.tree()
+                    .and_then(manager_from_tree)
+                    .is_some_and(|(_, _, clips)| !clips.is_empty())
+            });
+        if listed {
+            return b.node_from(path, i).is_some();
+        }
+        at = scene.node(i).map(|n| n.parent).filter(|p| !p.is_none());
+    }
+    false
+}
+
+/// The library file and node a placement (record type 11) of a gun's file targets: by the
+/// target's name, else by its id; `None` if no library file has it.
+fn placed_target(
+    library: &crate::unit::LibraryIndex,
+    inst: &Instance,
+) -> Option<(String, ObjectId)> {
+    library
+        .name_of(inst.target)
+        .and_then(|n| library.find(n))
+        .cloned()
+        .or_else(|| {
+            library
+                .file_of(inst.target)
+                .map(|f| (f.to_string(), inst.target))
+        })
+}
+
+/// Called by the model builder once scene node `id` of file `path` (model node `index`)
+/// and its subtree are in. If the node lies in a gun whose `MngExtAnim` lists clips, the
+/// figures the file places on it (record type 11: the crew library's figures on the crew
+/// dummies) are added below it, right after its own children, so they stay inside every
+/// node range of the gun that holds the dummy (the training and elevating parts). If the
+/// node carries a `MngExtAnim`, the manager is returned with its links (every `ExtAnimCtl`
+/// of the gun's subtree that names a listed clip); a manager without a list has no links.
+pub(crate) fn gun_crew_manager(
+    b: &mut crate::ModelBuilder<'_>,
+    scene: &Scene,
+    path: &str,
+    id: ObjectId,
+    index: usize,
+) -> Option<ExtAnimManager> {
+    let placements: Vec<Instance> = scene
+        .instances
+        .iter()
+        .filter(|i| i.parent == id)
+        .cloned()
+        .collect();
+    if !placements.is_empty() && in_crew_gun(b, scene, path, id) {
+        let library = crate::unit::library_index(b.vfs(), b.cache());
+        for inst in placements {
+            let Some((file, node)) = placed_target(&library, &inst) else {
+                tracing::debug!(
+                    "{path}: placed gun crew {} not in data/Library",
+                    inst.target
+                );
+                continue;
+            };
+            let local = frame::local_transform(inst.translation, inst.rotation);
+            if let Err(e) = b.place_node(&file, node, index, local) {
+                tracing::debug!("{path}: placing gun crew from {file}: {e}");
+            }
+        }
+    }
+    let c = scene
+        .controllers_of(id)
+        .find(|c| c.class == MANAGER_CLASS)?;
+    let body = controllers::decode(c).ok()?;
+    let (range, group, clips) = manager_from_tree(body.tree()?)?;
+    let mut manager = ExtAnimManager {
+        node: index,
+        range,
+        group,
+        clips,
+        links: Vec::new(),
+    };
+    if manager.clips.is_empty() {
+        return Some(manager);
+    }
+    let library =
+        (!scene.instances.is_empty()).then(|| crate::unit::library_index(b.vfs(), b.cache()));
+    for ctl in scene
+        .controllers
+        .iter()
+        .filter(|c| c.class == DRIVER_CLASS && scene_inside(scene, c.target, id))
+    {
+        let Some((clip, driver)) = crate::model::driver_of(ctl) else {
+            continue;
+        };
+        if !manager.clips.iter().any(|n| n.eq_ignore_ascii_case(&clip)) {
+            continue;
+        }
+        let Some(node) = b.node_from(path, ctl.target) else {
+            continue;
+        };
+        // The files of the figures placed on the dummy, then the gun's own file.
+        let mut sources: Vec<String> = Vec::new();
+        for inst in scene.instances.iter().filter(|i| i.parent == ctl.target) {
+            if let Some((file, _)) = library.as_ref().and_then(|l| placed_target(l, inst))
+                && !sources.contains(&file)
+            {
+                sources.push(file);
+            }
+        }
+        if !sources.iter().any(|s| s == path) {
+            sources.push(path.to_string());
+        }
+        manager.links.push(ExtAnimLink {
+            node,
+            clip,
+            driver,
+            sources,
+        });
+    }
+    Some(manager)
+}
+
 /// A clip bound to the nodes of a [`Model`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipBinding {
@@ -394,15 +625,46 @@ impl ClipBinding {
         root: usize,
         driver: Option<Driver>,
     ) -> Option<Self> {
+        Self::bind(model, clip, root, driver, false)
+    }
+
+    /// As [`ClipBinding::new`], a track without a node of its own name also taking a node
+    /// of a variant figure set ([`variant_key_matches`]): a crew library's variant places
+    /// `<P_3iS_AXA00_BR>` where the clip drives `<P_3iS_AXA00>`.
+    pub fn new_with_variants(
+        model: &Model,
+        clip: Arc<Clip>,
+        root: usize,
+        driver: Option<Driver>,
+    ) -> Option<Self> {
+        Self::bind(model, clip, root, driver, true)
+    }
+
+    fn bind(
+        model: &Model,
+        clip: Arc<Clip>,
+        root: usize,
+        driver: Option<Driver>,
+        variants: bool,
+    ) -> Option<Self> {
         let below: Vec<usize> = (root..model.nodes.len())
             .filter(|&i| model.is_descendant(i, root))
             .collect();
         let find = |name: &str| {
             let key = binding_key(name);
-            below
-                .iter()
-                .copied()
-                .find(|&i| binding_key(&model.nodes[i].name).eq_ignore_ascii_case(key))
+            let names = || {
+                below
+                    .iter()
+                    .map(|&i| (i, binding_key(&model.nodes[i].name)))
+            };
+            names()
+                .find(|(_, n)| n.eq_ignore_ascii_case(key))
+                .or_else(|| {
+                    names()
+                        .filter(|_| variants)
+                        .find(|(_, n)| variant_key_matches(key, n))
+                })
+                .map(|(i, _)| i)
         };
         let targets: Vec<Option<usize>> = clip.tracks.iter().map(|t| find(&t.node)).collect();
         if targets.iter().all(Option::is_none) {
@@ -544,6 +806,19 @@ pub fn binding_key(name: &str) -> &str {
         (Some(a), Some(b)) if a < b => n[a + 1..b].trim(),
         _ => n,
     }
+}
+
+/// Whether a node keyed `node` ([`binding_key`]) belongs to a variant figure set of the one
+/// a track keyed `track` drives: the key followed by `_` and a non-empty suffix of letters
+/// and digits (`P_3iS_AXA00` → `P_3iS_AXA00_BR`; *our reading* of the crew libraries'
+/// names). The plain key itself is not a variant.
+pub fn variant_key_matches(track: &str, node: &str) -> bool {
+    node.len() > track.len() + 1
+        && node.is_char_boundary(track.len())
+        && node[..track.len()].eq_ignore_ascii_case(track)
+        && node[track.len()..]
+            .strip_prefix('_')
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// Every clip (`AnimationObject`) of a parsed `.anm` or `.dat` file, in file order. Bodies
@@ -1064,3 +1339,131 @@ mod curve_tests {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod gun_crew_tests {
+    //! The gun crews' manager (`MngExtAnim`): reading its body, the elevation spread over a
+    //! linked clip, and the variant figure names.
+    use super::*;
+    use crate::model::ModelNode;
+    use opensh_formats::controllers::{Property, PropertyTree, Value};
+
+    fn tree(props: Vec<(&str, Value)>) -> PropertyTree {
+        PropertyTree {
+            class: MANAGER_CLASS.into(),
+            properties: props
+                .into_iter()
+                .map(|(name, value)| Property {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_manager_reads_range_group_and_list() {
+        let t = tree(vec![
+            ("MinValue", Value::Float(-5.0)),
+            ("MaxValue", Value::Float(75.0)),
+            ("AnimGroup", Value::Str("40mmDouble".into())),
+            (
+                "AnimList",
+                Value::Array(vec![
+                    Value::Str("P_40mm_00".into()),
+                    Value::Str(" ".into()),
+                    Value::Str("P_40mm_01".into()),
+                ]),
+            ),
+        ]);
+        let (range, group, clips) = manager_from_tree(&t).expect("manager");
+        assert_eq!(
+            range,
+            Driver {
+                min: -5.0,
+                max: 75.0
+            }
+        );
+        assert_eq!(group, "40mmDouble");
+        assert_eq!(clips, ["P_40mm_00", "P_40mm_01"], "blank entries dropped");
+        // A manager without a list (the damaged deck guns' models) links nothing.
+        let bare = tree(vec![
+            ("MinValue", Value::Float(-5.0)),
+            ("MaxValue", Value::Float(65.0)),
+            ("AnimName", Value::Empty),
+        ]);
+        let (_, group, clips) = manager_from_tree(&bare).expect("manager");
+        assert!(group.is_empty() && clips.is_empty());
+        assert!(manager_from_tree(&tree(vec![])).is_none(), "no range");
+    }
+
+    #[test]
+    fn the_elevation_spreads_over_the_linked_clip() {
+        let range = Driver {
+            min: -5.0,
+            max: 75.0,
+        };
+        let t = |deg: f32| ExtAnimManager::clip_time(range, range, deg, 0.4);
+        assert_eq!(t(-5.0), 0.0, "the bottom of the range: the first key");
+        assert!((t(75.0) - 0.4).abs() < 1e-12, "the top: the last key");
+        assert!((t(35.0) - 0.2).abs() < 1e-12, "halfway");
+        assert_eq!(t(-20.0), 0.0, "held at the bottom");
+        assert!((t(90.0) - 0.4).abs() < 1e-12, "held at the top");
+        assert_eq!(t(f32::NAN), 0.0);
+        // The manager's range holds the value before the link's range maps it.
+        let narrow = Driver {
+            min: 0.0,
+            max: 40.0,
+        };
+        let held = ExtAnimManager::clip_time(narrow, range, 75.0, 0.4);
+        assert!((held - 0.45 / 0.8 * 0.4).abs() < 1e-12, "{held}");
+        assert_eq!(
+            ExtAnimManager::clip_time(range, Driver { min: 5.0, max: 5.0 }, 10.0, 0.4),
+            0.0,
+            "an empty range"
+        );
+    }
+
+    #[test]
+    fn variant_figure_names() {
+        assert!(variant_key_matches("P_3iS_AXA00", "P_3iS_AXA00_BR"));
+        assert!(variant_key_matches("P_3iS_AXA00", "p_3is_axa00_br2"));
+        assert!(!variant_key_matches("P_3iS_AXA00", "P_3iS_AXA00"));
+        assert!(!variant_key_matches("P_3iS_AXA00", "P_3iS_AXA00_"));
+        assert!(!variant_key_matches("P_3iS_AXA0", "P_3iS_AXA00_BR"));
+        assert!(!variant_key_matches("P_3iS_AXA00", "P_3iS_AXA00_B R"));
+    }
+
+    #[test]
+    fn a_variant_figure_binds_only_without_its_own_name() {
+        let node = |name: &str, parent| ModelNode {
+            name: name.into(),
+            parent,
+            local: Mat4::IDENTITY,
+        };
+        let variant = Model {
+            nodes: vec![
+                node("Dummy01_P_3iS_AXA00", None),
+                node("DMY_3iS_AXA00_BR", Some(0)),
+                node("<P_3iS_c_AXA00_BR>", Some(1)),
+            ],
+            ..Model::default()
+        };
+        let clip = Arc::new(Clip {
+            name: "P_3iS_00".into(),
+            source: "crew.dat".into(),
+            tracks: vec![NodeTrack::new("<P_3iS_c_AXA00>")],
+            morphs: Vec::new(),
+            unresolved: Vec::new(),
+        });
+        assert!(ClipBinding::new(&variant, clip.clone(), 0, None).is_none());
+        let b = ClipBinding::new_with_variants(&variant, clip.clone(), 0, None).expect("bound");
+        assert_eq!(b.targets, [Some(2)]);
+        // The figure's own name wins over a variant.
+        let mut both = variant;
+        both.nodes.push(node("<P_3iS_c_AXA00>", Some(1)));
+        let b = ClipBinding::new_with_variants(&both, clip, 0, None).expect("bound");
+        assert_eq!(b.targets, [Some(3)]);
+    }
+}

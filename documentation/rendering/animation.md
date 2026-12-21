@@ -8,7 +8,8 @@ instance map), `opensh-viewer/src/anim.rs` (playback). Frame conversion only in
 
 Status: **v1** — node transform clips play (gun traverse and elevation). Crew figures
 (below) play their station's idle loop, including the body's vertex morph (decoded and baked).
-Gun crews follow their gun's lay through `Driver::time_for`. Meshes with their own morph
+Gun crews follow their gun's lay through `Driver::time_for`; the ships' gun crews follow
+their gun's elevation through its crew manager (`MngExtAnim`). Meshes with their own morph
 (flags, pennants, sails, harbour figures), the boat's raised flag and OAE's crew on deck
 morph on the GPU ("Vertex morphs").
 
@@ -23,6 +24,7 @@ morph on the GPU ("Vertex morphs").
 | `ScalarTrack { target, flags, keys }` | A kind-0 track: one value over time on a light node (`scalar_tracks_from_scene`; `value_at(t)` with the track's curve). |
 | `ClipBinding { clip, root, targets, adjust, driver }` | A clip bound to a `Model`: per track the model node it drives (`None` if not found), a left correction that keeps the model's stored rest transform exact (identity where the pivot rule holds), and the `ExtAnimCtl` value range. |
 | `Driver { min, max }` | `ExtAnimCtl` `MinValue..MaxValue`: `time_for(value, clip)` maps the controlling value (elevation, bearing) linearly onto the clip (Likely). |
+| `ExtAnimManager { node, range, group, clips, links }`, `ExtAnimLink { node, clip, driver, sources }` | A gun's crew manager (`MngExtAnim` on the gun root, `Model::ext_managers`): its `MinValue..MaxValue` range, `AnimGroup`, `AnimList` (the clips it drives), and per crew dummy of the gun whose `ExtAnimCtl` names a listed clip the link: that dummy, the clip, the dummy's range and the files to look for the clip in. `clip_time` holds the elevation in the manager's range, then spreads it over the link's range onto the clip. |
 | `Pose` | Local and model-space transforms of every model node: `new`/`reset` (rest), `apply(binding, t)`, `apply_from(binding, t, start)` (a clip that started with the model in pose `start`), `compose`, `world()`, `part_transforms(model)`. |
 | `Wrap::{Loop, Clamp}` | What the caller does past the end; the tracks carry no loop flag. |
 
@@ -119,11 +121,12 @@ cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Subma
 ## Vertex morphs (`opensh_assets::morph`, `opensh_render` morph pass)
 
 Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
-(`morph::is_morph_class`). Six drivers:
+(`morph::is_morph_class`). Seven drivers:
 
 - **Own loop**: the morph track of the mesh's own file (target = the mesh record), looped
   on game time from a phase by the node (*ours*: a ship's flags do not wave in step):
-  nation flags, pennants, sails, harbour figures, oarsmen and gun crews of ship libraries.
+  nation flags, pennants, sails, harbour figures and oarsmen. A figure whose clip no gun's
+  crew manager lists keeps this loop.
   OAE's victory pennants on the player's tower likewise (`PennantModels::pose_morphs`).
   The placed harbour and settlement pieces (figures, flags, birds) likewise: the harbour
   build (`opensh_app::harbour`) keeps each morphing library part's built mesh, shared by all
@@ -155,6 +158,23 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
   kick as the deck figures take it, `world::guns::CREW_KICK_DEGREES`), mapped by the
   model's `ExtAnimCtl` naming the clip (`Model::ext_drivers`; 20 mm: −5..75°); without
   that gun or driver, the clip's start (*ours*).
+- **Ship gun crews** (`opensh_assets::morph::gun_crews`, `opensh::world::morphs`): a
+  gun root with a crew manager (`MngExtAnim`) and a clip list gets the crew figures its file
+  places (scene instances under the gun's nodes, resolved by the library index) built into
+  its subtree, each right after its dummy's own nodes, so the training and elevating parts
+  that hold the dummy move them with the mount. Each crew dummy whose
+  `ExtAnimCtl` names a listed clip binds that clip to the figures below it: the body's
+  morph track (in place of the body's own loop) and the headgear's transform track. The clip is looked for in the dummy's
+  placed files, the gun's file, then any library file holding a clip of that name (the
+  library index), then the `.anm` files. A track binds its own figure name first; a figure
+  of a variant file whose name is the track's plus an alphanumeric suffix (`_BR`) binds
+  when the track's own name is not there (*our reading*). The clip time is the elevation of
+  the gun's mount (`GunAims`, with each round's kick, `world::guns::CREW_KICK_DEGREES`),
+  held in the manager's range (*data*: the gun libraries' `MngExtAnim`, −5..75° in all sets) and spread over the dummy's range onto
+  the clip: −5° gives the first key, 75° the last. A gun without a laid mount poses at 0° (*ours*).
+  A body placed on several mounts of one model gets a mesh of its own per mount; across the
+  units of a class the last unit posed wins, as for every morph. The headgear moves its
+  instances per unit (`MorphRigs::pose_gun_crew_instances`, after the gun's own pose).
 
 | Item | Purpose |
 |------|---------|
@@ -162,6 +182,7 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
 | `MorphData`, `MorphFrame` | Decoded frames: positions quantised to 16 bits per axis over each frame's bounds, normals octahedron-encoded (2 × i8), the stored mesh appended as the rest frame. Keys thinned to `MAX_MORPH_RATE` 30/s (*ours*; GWX flags store 50–125/s). Cached in `AssetCache` by source (64 MB LRU), so a mesh shared by many nodes decodes once. |
 | `MeshMorph`, `MorphPose` | A morph with its remap; `pose_at`, `looped`, `rest`; `sample` is the CPU reference. |
 | `PartMorph` | Per `Model::morphs` entry: node, mesh, base, own morph. |
+| `GunCrew` | A ship gun crew: gun root, crew dummy, the manager's and the dummy's ranges, the clip, the bodies it morphs and the headgear binding; `time_at(degrees)`. |
 | `Renderer::share_morph`, `bind_morph`, `pose_morph`, `apply_morphs` | The GPU side: the frames are uploaded once per `MorphData` (reference counted), bound to scene meshes with a vertex map; `apply_morphs` runs one compute pass (`morph.wgsl`) that blends two frames into each posed mesh's vertices (its range of the shared vertex buffer, bound by offset; `renderer/morph.rs`), before the frame. A pose already written dispatches nothing. Without compute shaders the meshes keep the stored shape. |
 | `opensh::world::morphs::MorphRigs`, `World::pose_morphs` | Per loaded model its rigs; each frame the drawn units within `MORPH_RANGE` 2500 m (*ours*) are posed from game time (the player's boat last, so its flag and crew win on shared meshes). Harbour areas keep rigs per library file (`opensh::land`, `Land::pose_morphs`). |
 
@@ -223,7 +244,11 @@ five storage buffers per stage.
   GWX's type VIIC officer at 0.32 of the half-width, the stock type VIIC officer at 0.38),
   and on the stock boats none of them in front of the UZO's head.
 - Unit: morph remap, octahedron normals, poses blending with the rest last, key thinning
-  (`morph`); deck-figure replay drawn always or only now, head tracks, the wave order
+  (`morph`); a ship gun crew posed at −5° and 75° shows the clip's first and last keys, a body
+  shown by an earlier crew gets its own mesh (`morph`); the manager's body, the elevation
+  spread and held, variant figure names binding only without their own name
+  (`anim::gun_crew_tests`); the headgear at −5° and 75°, the round's kick and a crew clip
+  replacing the figure's own loop (`opensh` `world::morphs`); deck-figure replay drawn always or only now, head tracks, the wave order
   starting a wave drawn always or only now (`deck_crew`); tower figure names
   (`tower_crew`); a placed library file's morphing part becomes one node and one morph of
   its model, shared by its placements (`opensh_app::harbour`);
@@ -243,10 +268,15 @@ five storage buffers per stage.
   printed with their name and target: in stock six `WaterTower01` instances of Bordeaux and
   Brest name a node no data file has), and every morphing or
   figure part of each placed piece and of each playable boat is listed with the source the
-  loader resolves for it (own loop, fitting, deck clip, tower clip). Parts without one are
+  loader resolves for it (own loop, fitting, deck clip, tower clip, gun crew clip). Parts without one are
   printed as rest with location, piece and node: a morph node without a track, a mesh with
   a track in its file but no morph controller on its node, or a figure-named mesh (`<P_…>`,
-  `Body…`) without a morph controller.
+  `Body…`) without a morph controller. `real_placed_figures_gun_crews`: every gun crew
+  manager of the model folders, its gun built alone, binds at least one figure, or is
+  printed with its data cause: no clip list (the player's damaged deck guns), no
+  `ExtAnimCtl` naming a listed clip, or no figure placed under the linked dummies (a
+  placement whose target no library file has). Counts printed per set (managers binding /
+  all, figures): stock 16 / 18, 30; OAE 106 / 112, 272; GWX 58 / 72, 141.
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
   finitely and start at rest, the VIIC deck gun turns 180° about the vertical at half its
@@ -260,7 +290,7 @@ five storage buffers per stage.
 - The step curve on scalar and vector tracks is the earlier key held.
 - Morphs on the CPU without compute shaders.
 - Morphs of the harbour pieces in the viewer's coast view (the game poses them).
-- `MngExtAnim` semantics; crews of other boats; the graphs' timer conditions.
+- Crews of other boats; the graphs' timer conditions.
 - Decorations on the rank patches (the rosters give none).
 
 Crew figures (rosters, sockets, idle clips, reactions, faces, movement): `animation-crew.md`.

@@ -38,6 +38,8 @@ pub(super) fn load_model(
     let system = opensh_assets::torpedo_system(vfs, cache, path);
     let tube_doors = opensh_assets::tube_doors(vfs, cache, path, &model, &system);
     opensh_assets::shade_shutters_as_hull(&mut model, &tube_doors);
+    // The ship guns' crew figures (each body on a mesh of its own, before the import).
+    let gun_crews = opensh_assets::morph::gun_crews(vfs, cache, &mut model);
     // Equal meshes (a hull's repeated fittings, equipment other classes mount too) are
     // converted and uploaded once; the meshes the morph pass writes stay the model's own.
     let mut importer = SceneImporter::sharing_geometry();
@@ -61,6 +63,7 @@ pub(super) fn load_model(
         morphs::MorphRigs::of(&model, fitting_rigs.rigs(), deck, &importer, &placed.parts);
     let towers = opensh_assets::tower_crew::tower_crews(vfs, cache, &model);
     morph_rigs.add_tower_crews(&model, towers, &importer);
+    morph_rigs.add_gun_crews(&model, gun_crews, &importer, &placed.parts);
     let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
     let sinking_entry = opensh_fxdata::sinking::has_sinking_effects(vfs, path);

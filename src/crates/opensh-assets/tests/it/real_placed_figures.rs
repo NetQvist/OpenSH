@@ -9,13 +9,20 @@
 //!
 //! Motion sources: the file's own morph track on the part's mesh (`PartMorph::own`), a
 //! fitting's hold loop (`fittings::fitting_rigs`), a deck figure's clip body
-//! (`deck_crew::deck_figures`) and a tower gun crew's clip (`tower_crew::tower_crews`).
-//! The last three exist on unit models only; a placed piece can only have its own track.
+//! (`deck_crew::deck_figures`), a tower gun crew's clip (`tower_crew::tower_crews`) and a
+//! ship gun crew's clip (`morph::gun_crews`, the figures a gun's file places on its crew
+//! dummies). Fittings, deck figures and tower crews exist on unit models only; a placed
+//! piece has its own track or a gun crew's clip.
 //!
 //! Rest kinds printed: a morph node (`MeshAnimation`/`SynchroMesh`) without a track; a mesh
 //! whose file carries a morph track on it while its node has no morph controller (the
 //! loader builds no morph for it); a mesh named like a figure (`<P_…>`, `Body…`) with no
 //! morph controller.
+//!
+//! `real_placed_figures_gun_crews`: every gun crew manager (`MngExtAnim`) of the model
+//! folders, its gun built alone: the figures it binds, or why it binds none (no clip list,
+//! no `ExtAnimCtl` of the gun names a listed clip, no figure placed under the linked
+//! dummies). A manager with a list, a link and a placed figure must bind one.
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_placed_figures -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
@@ -47,6 +54,8 @@ enum Source {
     Deck,
     /// A tower gun crew's clip.
     Tower,
+    /// A ship gun crew's clip at its gun's elevation.
+    Gun,
     /// A morph node without any source.
     Rest,
     /// The file has a morph track on the mesh, but the node has no morph controller.
@@ -59,7 +68,7 @@ impl Source {
     fn moves(self) -> bool {
         matches!(
             self,
-            Source::Own | Source::Fitting | Source::Deck | Source::Tower
+            Source::Own | Source::Fitting | Source::Deck | Source::Tower | Source::Gun
         )
     }
 
@@ -69,6 +78,7 @@ impl Source {
             Source::Fitting => "fitting",
             Source::Deck => "deck clip",
             Source::Tower => "tower clip",
+            Source::Gun => "gun crew clip",
             Source::Rest => "morph node without a track",
             Source::TrackIgnored => "track on the mesh, node without a morph controller",
             Source::StaticFigure => "figure-named mesh without a morph controller",
@@ -76,9 +86,11 @@ impl Source {
     }
 }
 
-/// A library file built once: its model, scene and node ids → model nodes.
+/// A library file built once: its model, scene, node ids → model nodes, and the morphing
+/// parts its guns' crews drive.
 struct Kit {
     model: Model,
+    gun_parts: HashSet<usize>,
     scene: Arc<Scene>,
     nodes: HashMap<ObjectId, usize>,
     ids: HashMap<usize, ObjectId>,
@@ -95,8 +107,11 @@ fn build_kit(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Option<Kit> {
         .filter_map(|n| Some((n.id, b.node_from(path, n.id)?)))
         .collect();
     let ids = nodes.iter().map(|(&id, &n)| (n, id)).collect();
+    let mut model = b.finish();
+    let gun_parts = gun_crew_parts(vfs, cache, &mut model);
     Some(Kit {
-        model: b.finish(),
+        model,
+        gun_parts,
         scene,
         nodes,
         ids,
@@ -118,9 +133,16 @@ fn piece_parts(kit: &Kit, piece: usize) -> Vec<(String, Source)> {
     let m = &kit.model;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for pm in m.morphs.iter().filter(|pm| m.is_descendant(pm.node, piece)) {
+    for (i, pm) in m
+        .morphs
+        .iter()
+        .enumerate()
+        .filter(|(_, pm)| m.is_descendant(pm.node, piece))
+    {
         if seen.insert(pm.node) {
-            let source = if pm.own.is_some() {
+            let source = if kit.gun_parts.contains(&i) {
+                Source::Gun
+            } else if pm.own.is_some() {
                 Source::Own
             } else {
                 Source::Rest
@@ -148,6 +170,14 @@ fn piece_parts(kit: &Kit, piece: usize) -> Vec<(String, Source)> {
         }
     }
     out
+}
+
+/// The morphing parts of `model` its guns' crews drive (`morph::gun_crews`).
+fn gun_crew_parts(vfs: &Vfs, cache: &mut AssetCache, model: &mut Model) -> HashSet<usize> {
+    opensh_assets::morph::gun_crews(vfs, cache, model)
+        .iter()
+        .flat_map(|c| c.bodies.iter().map(|b| b.0))
+        .collect()
 }
 
 fn stem(path: &str) -> &str {
@@ -329,11 +359,12 @@ fn real_placed_figures_motion_sources() {
         };
         for path in playable_boats(vfs) {
             let boat = stem(&path).to_string();
-            let model = load_unit(vfs, &mut cache, &path, &options)
+            let mut model = load_unit(vfs, &mut cache, &path, &options)
                 .unwrap_or_else(|e| panic!("{set} {boat}: {e}"));
             let fittings = opensh_assets::fittings::fitting_rigs(vfs, &mut cache, &model);
             let deck = opensh_assets::deck_crew::deck_figures(vfs, &mut cache, &model);
             let towers = opensh_assets::tower_crew::tower_crews(vfs, &mut cache, &model);
+            let guns = gun_crew_parts(vfs, &mut cache, &mut model);
             let mut seen = HashSet::new();
             let mut parts: Vec<(String, Source)> = Vec::new();
             for (i, pm) in model.morphs.iter().enumerate() {
@@ -348,6 +379,8 @@ fn real_placed_figures_motion_sources() {
                     Source::Fitting
                 } else if towers.iter().any(|t| t.part == i) {
                     Source::Tower
+                } else if guns.contains(&i) {
+                    Source::Gun
                 } else if pm.own.is_some() {
                     Source::Own
                 } else {
@@ -413,4 +446,141 @@ fn real_placed_figures_motion_sources() {
         );
         assert!(s.locations > 0 && s.placed > 0, "{set}: nothing placed");
     }
+}
+
+/// The model folders searched for gun crew managers.
+const MODEL_FOLDERS: [&str; 5] = [
+    "data/Library",
+    "data/Sea",
+    "data/Submarine",
+    "data/Air",
+    "data/Land",
+];
+
+/// Why a gun crew manager binds no figure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Unbound {
+    /// The manager lists no clip.
+    NoList,
+    /// No `ExtAnimCtl` of the gun names a listed clip.
+    NoLink,
+    /// No crew figure is placed under the linked dummies (no placement, or its figure is in
+    /// no library file).
+    NoFigure,
+    /// Linked and placed, yet nothing bound: a fault of ours.
+    Fault,
+}
+
+impl Unbound {
+    fn label(self) -> &'static str {
+        match self {
+            Unbound::NoList => "no clip list",
+            Unbound::NoLink => "no ExtAnimCtl of the gun names a listed clip",
+            Unbound::NoFigure => "no crew figure placed under the linked dummies",
+            Unbound::Fault => "linked and placed, but nothing bound",
+        }
+    }
+}
+
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_placed_figures_gun_crews() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let _ = opensh_assets::unit::library_index(vfs, &mut cache);
+        let mut files: Vec<String> = MODEL_FOLDERS
+            .iter()
+            .flat_map(|dir| vfs.files_in(dir))
+            .filter(|e| e.extension() == "dat")
+            .map(|e| e.path.clone())
+            .collect();
+        files.sort();
+        files.dedup();
+        let (mut managers, mut bound, mut figures, mut bodies, mut headgear) = (0, 0, 0, 0, 0);
+        let mut unbound: BTreeMap<Unbound, Vec<String>> = BTreeMap::new();
+        for path in &files {
+            let has = vfs
+                .read(path)
+                .is_ok_and(|b| b.windows(10).any(|w| w == b"MngExtAnim"));
+            if !has {
+                continue;
+            }
+            let Ok(scene) = cache.scene_once(vfs, path) else {
+                continue;
+            };
+            let guns: Vec<ObjectId> = scene
+                .controllers
+                .iter()
+                .filter(|c| c.class == opensh_assets::anim::MANAGER_CLASS)
+                .map(|c| c.target)
+                .collect();
+            for gun in guns {
+                managers += 1;
+                let name = format!("{}/{}", stem(path), scene.name(gun).unwrap_or("?"));
+                let mut b = ModelBuilder::new(vfs, &mut cache);
+                b.set_geometry_only(true);
+                b.add_node(path, gun, Mat4::IDENTITY)
+                    .unwrap_or_else(|e| panic!("{set} {name}: {e}"));
+                let mut model = b.finish();
+                let manager = model
+                    .ext_managers
+                    .iter()
+                    .find(|m| m.node == 0)
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{set} {name}: the manager is not read"));
+                let crews = opensh_assets::morph::gun_crews(vfs, &mut cache, &mut model);
+                if !crews.is_empty() {
+                    bound += 1;
+                    figures += crews.len();
+                    bodies += crews.iter().map(|c| c.bodies.len()).sum::<usize>();
+                    headgear += crews.iter().filter(|c| c.binding.is_some()).count();
+                    // Where the gun's and the dummy's ranges agree (all of the data's), the
+                    // range's ends are the clip's first and last keys.
+                    for c in crews.iter().filter(|c| c.driver == c.range) {
+                        let (lo, hi) = (c.time_at(c.range.min), c.time_at(c.range.max));
+                        assert!(
+                            lo == 0.0 && (hi - c.clip.duration()).abs() < 1e-9,
+                            "{set} {name}: the range does not span the clip {}",
+                            c.clip.name
+                        );
+                    }
+                    continue;
+                }
+                let placed = model.morphs.iter().any(|pm| {
+                    manager
+                        .links
+                        .iter()
+                        .any(|l| model.is_descendant(pm.node, l.node))
+                });
+                let why = if manager.clips.is_empty() {
+                    Unbound::NoList
+                } else if manager.links.is_empty() {
+                    Unbound::NoLink
+                } else if !placed {
+                    Unbound::NoFigure
+                } else {
+                    Unbound::Fault
+                };
+                unbound.entry(why).or_default().push(name);
+            }
+        }
+        println!(
+            "{set}: {managers} gun crew managers, {bound} bind {figures} figures ({bodies} \
+             bodies, {headgear} with headgear)"
+        );
+        for (why, guns) in &unbound {
+            println!(
+                "{set}   {} {}: {}",
+                guns.len(),
+                why.label(),
+                guns.join(", ")
+            );
+        }
+        assert!(bound > 0, "{set}: no gun crew binds");
+        assert!(
+            !unbound.contains_key(&Unbound::Fault),
+            "{set}: {:?}",
+            unbound.get(&Unbound::Fault)
+        );
+    });
 }

@@ -159,6 +159,9 @@ pub struct LibraryIndex {
     /// Material id → the first file (in path order) that has a material of that id with a
     /// texture.
     material_file: HashMap<ObjectId, u32>,
+    /// ASCII-lower-case clip (`AnimationObject`) name → the first file (in path order)
+    /// holding a clip of that name.
+    clip_file: HashMap<String, u32>,
 }
 
 impl LibraryIndex {
@@ -171,6 +174,7 @@ impl LibraryIndex {
         let mut by_name: HashMap<String, Vec<(u32, ObjectId, bool)>> = HashMap::new();
         let mut file_of = HashMap::new();
         let mut material_file = HashMap::new();
+        let mut clip_file = HashMap::new();
         let files: Vec<String> = builder
             .vfs()
             .files_in("data/Library")
@@ -198,6 +202,16 @@ impl LibraryIndex {
                         .push((file, node.id, root));
                 }
             }
+            for c in scene
+                .controllers
+                .iter()
+                .filter(|c| c.class == controllers::ANIMATION_OBJECT_CLASS)
+            {
+                if let Ok(controllers::ControllerBody::AnimationObject(a)) = controllers::decode(c)
+                {
+                    clip_file.entry(a.name.to_ascii_lowercase()).or_insert(file);
+                }
+            }
             for root in scene.roots() {
                 if let Some(name) = scene.name(root.id) {
                     roots
@@ -213,6 +227,7 @@ impl LibraryIndex {
             by_name,
             file_of,
             material_file,
+            clip_file,
         }
     }
 
@@ -237,6 +252,14 @@ impl LibraryIndex {
     /// The first library file (in path order) that has node `id`.
     pub fn file_of(&self, id: ObjectId) -> Option<&str> {
         self.file_of.get(&id).map(|&f| &*self.files[f as usize])
+    }
+
+    /// The first library file (in path order) holding a clip named `name` (ASCII case
+    /// ignored): a gun crew's clip shared by several crew libraries.
+    pub fn clip_file(&self, name: &str) -> Option<&str> {
+        self.clip_file
+            .get(&name.to_ascii_lowercase())
+            .map(|&f| &*self.files[f as usize])
     }
 
     /// The name of library node `id` (controller links into the library, e.g. smoke).
