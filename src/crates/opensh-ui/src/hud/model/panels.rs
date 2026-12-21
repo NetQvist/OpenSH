@@ -1,3 +1,5 @@
+use crate::screens::career_desk::ManView;
+
 /// A torpedo tube's lamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TubeLamp {
@@ -300,7 +302,50 @@ pub struct CompartmentModel {
     /// Places in the box: the ones beyond the crew show the empty silhouette
     /// ([`LOOK_EMPTY`]); 0 shows none.
     pub capacity: usize,
+    /// Per figure: his fatigue, 0..1 of his rank's ceiling (his file's endurance is the
+    /// rest); empty: not known.
+    pub fatigue: Vec<f32>,
+    /// Per figure: wounded (the figure's and the seat's red frame, [`crew_look`]).
+    pub wounded: Vec<bool>,
+    /// Per figure: he needs rest (the page's red mark at his figure's top right; the
+    /// simulation's `needs_rest` rule).
+    pub needs_rest: Vec<bool>,
+    /// Per figure: his file, the barracks' view model (shown in the panel below the row
+    /// while he is pointed at or chosen, [`crew_file_text`]); empty: no files.
+    pub files: Vec<ManView>,
 }
+
+/// The text of man `m`'s file in the crew page's panel below the row (*ours*: the
+/// barracks file's values as lines, its labels the data's strings): his name, his rank
+/// (string `rank_string`), "Qualifications" (230) with their names, "Wounded" (361) while
+/// he is, then Morale (1980), Endurance (1981) and Resilience (1982) in per cent of his
+/// file's bars. `text` gives a menu string. Lines are joined by `|`.
+pub fn crew_file_text(m: &ManView, text: &dyn Fn(u32) -> String) -> String {
+    let mut lines = vec![m.name.clone(), text(m.rank_string)];
+    if !m.qualifications.is_empty() {
+        let names: Vec<String> = m.qualifications.iter().map(|&q| text(q)).collect();
+        lines.push(format!(
+            "{}: {}",
+            text(FILE_QUALIFICATIONS),
+            names.join(", ")
+        ));
+    }
+    if m.wounded {
+        lines.push(text(FILE_WOUNDED));
+    }
+    lines.push(String::new());
+    for (k, label) in FILE_BAR_LABELS.into_iter().enumerate() {
+        let pct = (m.bars[k].clamp(0.0, 1.0) * 100.0).round();
+        lines.push(format!("{}: {pct:.0} %", text(label)));
+    }
+    lines.join("|")
+}
+
+/// The file's labels: "Qualifications" (230), "Wounded" (361) and the bars' Morale,
+/// Endurance, Resilience (1980..1982).
+const FILE_QUALIFICATIONS: u32 = 230;
+const FILE_WOUNDED: u32 = 361;
+const FILE_BAR_LABELS: [u32; 3] = [1980, 1981, 1982];
 
 /// The crew figure sheet (`PetSea01`, 16 × 40 px cells; our reading of the picture, Likely):
 /// cell 0 the officer's figure, 2 the sailor's; +1 the same with a light outline (the man
@@ -352,4 +397,43 @@ pub struct CrewModel {
     pub labels: Vec<String>,
     /// Compartments.
     pub compartments: Vec<CompartmentModel>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mans_file_lists_rank_qualifications_wound_and_bars() {
+        let text = |n: u32| match n {
+            164 => "Chief Petty Officer".to_string(),
+            230 => "Qualifications".to_string(),
+            361 => "Wounded".to_string(),
+            370 => "Machinist".to_string(),
+            373 => "Repair".to_string(),
+            1980 => "Morale".to_string(),
+            1981 => "Endurance".to_string(),
+            1982 => "Resilience".to_string(),
+            _ => format!("#{n}"),
+        };
+        let mut m = ManView {
+            name: "A. Name".into(),
+            rank_string: 164,
+            qualifications: vec![370, 373],
+            wounded: true,
+            bars: [0.42, 0.054, 1.3, 0.0],
+            ..ManView::default()
+        };
+        assert_eq!(
+            crew_file_text(&m, &text),
+            "A. Name|Chief Petty Officer|Qualifications: Machinist, Repair|Wounded||\
+             Morale: 42 %|Endurance: 5 %|Resilience: 100 %"
+        );
+        m.qualifications.clear();
+        m.wounded = false;
+        assert_eq!(
+            crew_file_text(&m, &text),
+            "A. Name|Chief Petty Officer||Morale: 42 %|Endurance: 5 %|Resilience: 100 %"
+        );
+    }
 }

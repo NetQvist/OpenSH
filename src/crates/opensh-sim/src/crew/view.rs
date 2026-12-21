@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// A man is marked as needing rest while his morale is below his rank's `MoraleMin` times
+/// this (*reference*: 0.33 / 0.44 / 0.55 for the data's sailors, petty officers and
+/// officers).
+pub const NEEDS_REST_MORALE: f64 = 1.1;
+
+/// ... or while his fatigue has reached this share of his rank's `FatigueMax`
+/// (*reference*).
+pub const NEEDS_REST_FATIGUE: f64 = 0.9;
+
 /// Snapshot of a crew for the crew-management (F7) screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CrewView {
@@ -63,18 +72,73 @@ pub struct CrewMemberView {
     pub health: Health,
     /// Where he is (`None`: buried).
     pub compartment: Option<Compartment>,
+    /// The crew page's needs-rest mark ([`needs_rest`]).
+    pub needs_rest: bool,
+    /// What his file shows besides ([`MemberFile`]).
+    pub file: MemberFile,
+}
+
+/// The rest of a man's file on the crew page (the barracks file's values at sea).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MemberFile {
+    /// Experience points.
+    pub experience: f64,
+    /// Patrols made.
+    pub patrols: u32,
+    /// His morale value, 0..1 (the file's morale bar, as the barracks file shows it: the
+    /// value itself, not a share of the rank's `MoraleMax`).
+    pub morale: f64,
+    /// His hit points now over the highest rank's `Hp`, 0..1 (the file's resilience bar:
+    /// wounds lower it, medal hit points raise it).
+    pub resilience: f64,
+    /// His experience toward the next rank's `Experience`, 0..1 (at the top rank toward
+    /// its own).
+    pub advancement: f64,
+}
+
+/// Whether a man needs rest: alive, and his morale below his rank's `MoraleMin` ×
+/// [`NEEDS_REST_MORALE`] or his fatigue at [`NEEDS_REST_FATIGUE`] of its `FatigueMax`.
+/// Every rank can be marked: the limit is a morale value, compared with his morale.
+pub fn needs_rest(m: &CrewMember, rank: &RankParams) -> bool {
+    m.health != Health::Dead
+        && (m.morale < rank.morale_min * NEEDS_REST_MORALE
+            || (rank.fatigue_max > 0.0 && m.fatigue >= rank.fatigue_max * NEEDS_REST_FATIGUE))
+}
+
+/// The share `v / max`, 0..1 (0 without a maximum).
+fn share(v: f64, max: f64) -> f64 {
+    if max > 0.0 {
+        (v / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The file values of man `m` under `rules`.
+fn member_file(m: &CrewMember, rules: &CrewRules) -> MemberFile {
+    let top = rules.rank(u8::MAX).hit_points;
+    let next = rules.rank(m.grade.saturating_add(1)).experience;
+    MemberFile {
+        experience: m.experience,
+        patrols: m.patrols,
+        morale: m.morale.clamp(0.0, 1.0),
+        resilience: if top > 0.0 {
+            share(m.hit_points, top)
+        } else {
+            1.0
+        },
+        advancement: if next > 0.0 {
+            share(m.experience, next)
+        } else {
+            1.0
+        },
+    }
 }
 
 /// The crew view of a unit (`None` without a crew).
 pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
     let crew = state.crew.get(unit)?;
-    let frac = |v: f64, max: f64| {
-        if max > 0.0 {
-            (v / max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    };
+    let frac = share;
     let members = crew
         .members
         .iter()
@@ -89,6 +153,8 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
                 fatigue: frac(m.fatigue, r.fatigue_max),
                 health: m.health,
                 compartment: m.compartment,
+                needs_rest: needs_rest(m, &r),
+                file: member_file(m, &crew.rules),
             }
         })
         .collect::<Vec<_>>();
@@ -131,4 +197,91 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
         labels: crew.layout.labels.clone(),
         voices: crew.post_voices(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rank row with the data's morale floor and ceiling and a fatigue ceiling.
+    fn rank(morale_min: f64, morale_max: f64, fatigue_max: f64) -> RankParams {
+        RankParams {
+            morale_min,
+            morale_max,
+            fatigue_max,
+            ..RankParams::default()
+        }
+    }
+
+    #[test]
+    fn every_rank_group_is_marked_below_its_morale_limit() {
+        // The data's rank groups: sailors 0.30..0.60, petty officers 0.40..0.70, officers
+        // 0.50..0.80; the limits are 0.33, 0.44 and 0.55.
+        for (t, grade, min, max) in [
+            (CrewType::Sailor, 0, 0.30, 0.60),
+            (CrewType::PettyOfficer, 3, 0.40, 0.70),
+            (CrewType::Officer, 6, 0.50, 0.80),
+        ] {
+            let r = rank(min, max, 0.5);
+            let mut m = CrewMember::new("", t, grade, &r);
+            assert!(!needs_rest(&m, &r), "{t:?} rested");
+            let limit = min * NEEDS_REST_MORALE;
+            m.morale = limit + 0.005;
+            assert!(!needs_rest(&m, &r), "{t:?} just above {limit}");
+            m.morale = limit - 0.005;
+            assert!(needs_rest(&m, &r), "{t:?} just below {limit}");
+        }
+    }
+
+    #[test]
+    fn a_man_is_marked_at_nine_tenths_of_his_fatigue_ceiling() {
+        for (t, grade) in [
+            (CrewType::Sailor, 1),
+            (CrewType::PettyOfficer, 4),
+            (CrewType::Officer, 7),
+        ] {
+            let r = rank(0.3, 0.6, 0.8);
+            let mut m = CrewMember::new("", t, grade, &r);
+            m.fatigue = 0.71;
+            assert!(!needs_rest(&m, &r), "{t:?}");
+            m.fatigue = 0.725;
+            assert!(needs_rest(&m, &r), "{t:?}");
+            // The dead need none.
+            m.health = Health::Dead;
+            assert!(!needs_rest(&m, &r), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn the_file_values_follow_hit_points_and_experience() {
+        let rules = CrewRules {
+            ranks: vec![
+                RankParams {
+                    hit_points: 10.0,
+                    experience: 0.0,
+                    ..RankParams::default()
+                },
+                RankParams {
+                    hit_points: 20.0,
+                    experience: 100.0,
+                    ..RankParams::default()
+                },
+            ],
+            ..CrewRules::default()
+        };
+        let mut m = CrewMember::new("", CrewType::Sailor, 0, &rules.rank(0));
+        m.experience = 25.0;
+        m.patrols = 3;
+        m.morale = 0.45;
+        let f = member_file(&m, &rules);
+        assert_eq!(f.patrols, 3);
+        assert_eq!(f.morale, 0.45);
+        assert!((f.resilience - 0.5).abs() < 1e-9);
+        assert!((f.advancement - 0.25).abs() < 1e-9);
+        // A wounded man's resilience drops with his hit points; medal hit points raise it.
+        m.hit_points = 0.0;
+        assert_eq!(member_file(&m, &rules).resilience, 0.0);
+        m.hit_points = 15.0;
+        assert!((member_file(&m, &rules).resilience - 0.75).abs() < 1e-9);
+    }
 }

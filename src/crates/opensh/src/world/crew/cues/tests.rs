@@ -136,6 +136,8 @@ fn moods_average_the_living() {
         fatigue,
         health,
         compartment: Some(Compartment::CommandRoom),
+        needs_rest: false,
+        file: Default::default(),
     };
     let crew = CrewView {
         compartments: vec![

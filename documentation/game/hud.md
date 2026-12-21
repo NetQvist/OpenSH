@@ -233,9 +233,11 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
 - **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
   the GWX observation periscope has no opening, so it shows the scene without a mask; no
   stadimeter line or optic reticle of ours in the stock optics (the page art has its
-  own); the gun pages' ammunition buttons and range dial are not bound (keys and officer
-  orders do it); radio messages are only the reports the player sent; the right mouse
-  button does not leave a station yet.
+  own). Not gaps: the gun pages' shell sheets and the deck gun's `Range` box
+  (`PageCommand::GunShell` / `GunRange`, `ui/hud/dials-and-tdc.md` "Gun pages"), the
+  headquarters' messages of a career patrol in the radio list (`radio::RadioSchedule`,
+  `campaign/careers/flotilla-and-grids.md`) and the right mouse button's return to the
+  previous view (`window/go_back.rs`, `game/controls.md`).
 
 ### The interim text HUD (`--overlay-hud`)
 

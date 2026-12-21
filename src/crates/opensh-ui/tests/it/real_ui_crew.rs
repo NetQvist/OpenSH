@@ -1,6 +1,7 @@
 //! The crew page on real data: men in their compartments with the empty places, the
 //! wounded and the dead marked (the figure sheet's cells), a man dragged from one
-//! compartment to another and a click on a dead man asking to bury the dead. Screenshots in
+//! compartment to another and a click on a dead man asking to bury the dead; the
+//! needs-rest marks and a man's file in the panel below the row. Screenshots in
 //! `tools/local/game/crewlife/<set>-crew-page*.jpg` (repository root). Ignored by default;
 //! run with `cargo test -p opensh-ui --release --test it real_ui_crew -- --ignored`.
 
@@ -12,6 +13,7 @@ use opensh_ui::hud::{
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::screens::Input;
+use opensh_ui::screens::career_desk::ManView;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_ui::{Ui, raster};
 
@@ -43,6 +45,7 @@ fn model() -> HudModel {
             })
             .collect(),
         capacity,
+        ..CompartmentModel::default()
     };
     HudModel {
         station: Station::Crew,
@@ -127,6 +130,7 @@ fn full_model(ui: &Ui) -> HudModel {
             officers: Vec::new(),
             badges: Vec::new(),
             capacity,
+            ..CompartmentModel::default()
         }
     };
     // In string order: the model's index is the string's less 245.
@@ -352,6 +356,90 @@ fn real_ui_crew_badges_at_the_figures_feet() {
                 "[{label}] badge {r:?} at the feet of {f:?}"
             );
         }
+    });
+}
+
+/// The needs-rest marks: the layout's red mark at the top right of each tired man's
+/// figure (11 px right, level with the top) or seat (26 px), none for the others; a man
+/// pointed at puts his file in the panel below the row, a title pointed at takes it back.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_crew_needs_rest_marks_and_file() {
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        let mut m = model();
+        let crew = m.crew.as_mut().expect("crew");
+        for c in &mut crew.compartments {
+            c.needs_rest = c
+                .members
+                .iter()
+                .map(|&i| matches!(i, 10 | 12 | 32))
+                .collect();
+            c.files = c
+                .members
+                .iter()
+                .map(|&i| ManView {
+                    id: u32::from(i),
+                    name: format!("Man {i}"),
+                    rank_string: 160,
+                    bars: [0.3, 0.05, 0.8, 0.0],
+                    ..ManView::default()
+                })
+                .collect();
+        }
+        hud.update(&ui, m.clone());
+        hud.draw(&mut ui, Viewport::new(W, H));
+        shot(&mut hud, &mut ui, label, "crew-page-needs-rest");
+        let figures = hud.crew_figures(&ui);
+        let mut marks = hud.crew_marks(&ui);
+        marks.sort_by_key(|k| k.0);
+        println!("[{label}] marks {marks:?}");
+        let men: Vec<(usize, usize)> = marks.iter().map(|k| k.0).collect();
+        assert_eq!(men, [(0, 0), (0, 2), (2, 2)], "[{label}]");
+        for (man, r) in &marks {
+            let f = figures
+                .iter()
+                .find(|f| f.0 == *man)
+                .map(|f| f.1)
+                .expect("his figure");
+            let s = r.h / 20.0;
+            let dx = if f.w > 20.0 * s { 26.0 } else { 11.0 };
+            assert!(
+                (r.x - f.x - dx * s).abs() < 1.5 && (r.y - f.y).abs() < 1.5,
+                "[{label}] mark {r:?} at the top right of {f:?}"
+            );
+            assert!((r.w - 6.0 * s).abs() < 0.5, "[{label}] {r:?}");
+        }
+        // Point at the bow room's third man: his file in the panel.
+        let (x, y) = figures
+            .iter()
+            .find(|f| f.0 == (2, 2))
+            .map(|f| centre(f.1))
+            .expect("man 32");
+        hud.handle(&ui, &Input::PointerMoved { x, y });
+        hud.update(&ui, m.clone());
+        hud.draw(&mut ui, Viewport::new(W, H));
+        assert_eq!(hud.crew_file_man(), Some(32), "[{label}]");
+        let text = hud.crew_description().unwrap_or_default();
+        assert!(
+            text.starts_with("Man 32|") && text.contains("Endurance: 5 %"),
+            "[{label}] {text}"
+        );
+        shot(&mut hud, &mut ui, label, "crew-page-file");
+        // A title pointed at gives the panel back to the compartment.
+        let (_, r, _) = hud.crew_titles(&ui)[0];
+        let (x, y) = centre(r);
+        hud.handle(&ui, &Input::PointerMoved { x, y });
+        hud.update(&ui, m);
+        hud.draw(&mut ui, Viewport::new(W, H));
+        assert_eq!(hud.crew_file_man(), None, "[{label}]");
+        assert!(
+            !hud.crew_description()
+                .unwrap_or_default()
+                .starts_with("Man "),
+            "[{label}]"
+        );
     });
 }
 

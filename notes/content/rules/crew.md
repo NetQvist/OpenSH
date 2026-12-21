@@ -104,7 +104,10 @@ From `Menu/menu_1024_768.ini` (stock), page `Page barracks` (0x67), read from th
 compartment has a check box whose text id names it (245 bridge … 256 damage control team, the
 same strings as the compartment ids above) and a box image; crew places are small markers
 (`crew_sign.tga`, 6×20 px) placed inside each box, in the ItemID series
-`0x67000210..0x6700027B`. Counted per box:
+`0x67000210..0x6700027B`. The picture (8×32, the item's crop its top 6×20) is a red
+exclamation mark, and each marker sits at a place's top right (11 px right of a figure, 26 px
+of a seat, level with the top; all three sets, read from the bytes 2026-12-21): OpenSH reads
+them as the needs-rest marks. Counted per box:
 
 | Compartment | Markers | Note |
 |---|---|---|

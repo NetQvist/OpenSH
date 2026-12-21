@@ -366,6 +366,7 @@ impl BarracksPage {
                             })
                             .collect(),
                         capacity: b.capacity,
+                        ..CompartmentModel::default()
                     }
                 })
                 .collect(),

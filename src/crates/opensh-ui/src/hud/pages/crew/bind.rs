@@ -95,6 +95,7 @@ impl Crew {
             tower_cache: Default::default(),
             description: description_panel(tree, page, row_bottom),
             base_only,
+            marks: super::Marks::bind(tree, page, &compartments),
             compartments,
             figures,
             badges,
@@ -399,8 +400,8 @@ fn badges(
         .collect()
 }
 
-/// Not drawn at sea: parked arrays, the place markers (`crew_sign`, the layout's template
-/// places), the qualification badges (`QSmall`; the figures' own are shown with them), the compartment
+/// Not drawn at sea: parked arrays, the needs-rest marks (`crew_sign`; the tired men's
+/// are shown again by `Crew::update_men`), the qualification badges (`QSmall`; the figures' own are shown with them), the compartment
 /// overlays and figures outside a box the binding found.
 fn hidden_at_sea(
     tree: &UiTree,

@@ -66,7 +66,24 @@
   (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
   figure `0x277…`, moved with a placed figure 8 px right and 29.5 px down; the game fills
   it with `Qualification::badge`; seats show none; also on the barracks pages).
-  `Hud::crew_badges` (tests). A man is dragged to another box
+  `Hud::crew_badges` (tests). **Needs rest:** a man who needs rest
+  (`CompartmentModel::needs_rest`, the simulation's `needs_rest`: alive, and his morale below
+  his rank's `MoraleMin` × 1.1 or his fatigue at 90 % of its `FatigueMax`, *reference*;
+  every rank can be marked, `simulation/crew.md`) shows the layout's red exclamation mark
+  (`crew_sign`, 6 × 20, one per place of the layout and 16 parked, all three sets) at his
+  figure's or seat's top right: the marks are a pool the marked men take in the page's
+  order, placed at the offset the layout's own pairs give (most often 11 px right of a
+  figure, 26 px of a seat, level with the top; `Marks`, `Crew::update_men`); the others
+  stay hidden. A wounded man's figure and seat show the red frame (above); his fatigue and
+  the rest are in his file. **A man's file:** the man last pointed at or pressed
+  (`PageState::crew_man`, the game's index; a title pointed at or pressed takes the panel
+  back for its description) puts his file in the panel below the row
+  (`CompartmentModel::files`, the barracks' `ManView`; `crew_file_text`, *ours*: lines of
+  his name, rank (160..), "Qualifications" (230) with their names, "Wounded" (361) while he
+  is, Morale / Endurance / Resilience (1980..1982) in per cent of the file's bars: his
+  morale value as on the barracks file, 1 − fatigue, hit points now over the top rank's
+  `Hp` (wounds lower it, medal hit points raise it)); the damage page's detail, drawn after, still takes the panel when a
+  location is selected. `Hud::crew_marks` / `crew_file_man` (tests). A man is dragged to another box
   (his figure follows the pointer with the sheet's light outline; a drop on the box's title,
   bar, frame or a figure in it sends `PageCommand::MoveCrewman{member, to}`, the game's
   `CrewCommand::MoveMember`, the simulation checking slots, depth and sea); a click on a
@@ -97,8 +114,8 @@
   own: one man and the bridge officer work the casing, one man alone does not), refuses it
   dived (715) or in rough water (404), and a man dragged back below leaves the gun. The
   base-only items (buttons, radio rows, crewman details, the title, the crew counts
-  `TOTAL CREW` and their header `Min Max Crt`), place
-  markers, the badges of figures without one and compartment overlays are hidden. Matches the stock IIA
+  `TOTAL CREW` and their header `Min Max Crt`), the needs-rest marks of men who need
+  none, the badges of figures without one and compartment overlays are hidden. Matches the stock IIA
   screen except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page): with
   `HudModel.damage` (its locations the boat's own compartments: the Type II's and XXI's
@@ -158,6 +175,13 @@ stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
 of the title (stock: at 55, 9), the hammer hidden idle, at its layout place
 and swinging at work (stills in `tools/local/team/`), the lower panel letting
 `1 - round(15 a) / 15` of the background through (stock 8/15).
+Unit tests: `hud::pages::crew` (the marks' offsets and size from a layout's pairs, the
+corner without pairs, every marked man of a room, seats included, while marks last),
+`hud::model::panels` (a man's file text), `opensh-hud` `game_hud::model` (the per-man
+fatigue, wound, mark and file from a crew view), `opensh-sim` `crew::view` (the needs-rest
+limit of each rank group, the file values).
+`real_ui_crew_needs_rest_marks_and_file`: the marks at the tired men's figures and seat,
+a man pointed at showing his file, a title taking the panel back.
 `tests/it/real_ui_crew.rs` (ignored, all three sets): a crew model of four compartments
 places its 10 men, the empty places and the wounded and dead looks; a man dragged onto
 another box sends `MoveCrewman`, dropped on his own box nothing, a click on a living man
@@ -175,12 +199,13 @@ without a fit. `opensh-sim` `tests/it/crew.rs`
 `a_man_moved_to_the_casing_crews_the_deck_gun`: one man no crew, two man the deck gun,
 back below unmanned, refused dived.
 
-Gaps: the wound/fatigue marks have no model data (hidden); the damage
+Gaps: the damage
 overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
 cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
-`[ICON_FLk]`) are not bound; the team box shows the men only; hover states of the big overlays follow the small icons only. The damage control
-team panel's texts (`Min Max Crt`, `TOTAL CREW`)
-show their layout defaults, the lower info panel draws empty; per-type leader seats are the
-layout's template; the six squares have no action and no tooltip (the page's items name no
-`ToolTipBox`). Against the eight stock boats' crew screens: a
-campaign start places the men differently from the single missions.
+`[ICON_FLk]`) are not bound; the team box shows the men only; hover states of the big
+overlays follow the small icons only. The crew counts (`TOTAL CREW`, string 81, and `Min
+Max Crt`) stay hidden at sea as on the stock crew screens (the boat's crew limits,
+`[SUBMARINEn]` `NrMin*` / `NrMax*`, are read by the barracks only); per-type leader seats
+are the layout's template; the six squares show no tooltip (the page's items name no
+`ToolTipBox`). Against the eight stock boats' crew screens: a campaign start places the
+men differently from the single missions.

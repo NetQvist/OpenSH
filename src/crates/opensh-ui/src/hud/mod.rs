@@ -149,6 +149,9 @@ pub(crate) struct PageState {
     /// Crew page: the room picked with a click on its name (of the crew model); a right
     /// click on a man or another room's name sends men there.
     pub crew_selected: Option<usize>,
+    /// Crew page: the man (the game's index) last pointed at or pressed, whose file the
+    /// panel below the row shows until a title is pointed at.
+    pub crew_man: Option<u16>,
     /// Damage page: the location (crew compartment id) last clicked, whose parts the
     /// description area lists.
     pub damage_sel: Option<u8>,

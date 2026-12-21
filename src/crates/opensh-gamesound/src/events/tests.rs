@@ -615,6 +615,8 @@ fn crew(well: usize, hurt: usize) -> opensh_sim::crew::CrewView {
         fatigue: 0.0,
         health,
         compartment: Some(Compartment::BowQuarters),
+        needs_rest: false,
+        file: Default::default(),
     };
     CrewView {
         compartments: Vec::new(),

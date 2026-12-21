@@ -206,7 +206,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   crew screen at sea. Per compartment a CheckBox (strings 245–256) with a 22x22 icon at the
   same left x, a ProgressBar under it, a box frame (`BB00`), a 32x40 leader slot, and
   `petsea01` figure BitmapArrays (16x40 cells, the looks) laid out in the box (the largest
-  arrangement, see `notes/content/rules/crew.md`); `crew_sign` place markers and `QSmall`
+  arrangement, see `notes/content/rules/crew.md`); `crew_sign` marks (a red exclamation mark at each place's top right: the needs-rest marks) and `QSmall`
   badges at the places (each figure `0x277…` has its badge `0x276…` with the same low id,
   16x16, 8 px right and 29.3..30 px below the figure's top: at his feet; 9 cells, the
   qualifications 365.. in order; the figures `0x273…` of the base list have `0x274…`, the

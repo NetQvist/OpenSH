@@ -1,4 +1,5 @@
 use super::*;
+use opensh_ui::screens::career_desk::ManView;
 
 pub(super) fn degrees(radians: f64) -> f32 {
     opensh_core::angle::compass_degrees(radians) as f32
@@ -128,8 +129,6 @@ pub(super) fn crew_model(
     c: &HudContext<'_>,
     p: &opensh_sim::snapshot::PlayerView,
 ) -> Option<CrewModel> {
-    use opensh_sim::crew::{CrewType, Health};
-    use opensh_ui::hud::{LOOK_SAILOR, crew_look};
     let crew = p.crew.as_ref()?;
     let m = c.log.messages();
     let boat = c.snapshot.unit(p.id);
@@ -152,61 +151,139 @@ pub(super) fn crew_model(
                 .collect()
         }),
         labels: crew.labels.iter().map(|&c| compartment_key(m, c)).collect(),
-        compartments: crew
-            .compartments
-            .iter()
-            .map(|v| CompartmentModel {
-                name: compartment_key(m, v.compartment),
-                efficiency: crew_bar(v),
-                crew: v
-                    .crew
-                    .iter()
-                    .map(|&i| {
-                        crew.members.get(usize::from(i)).map_or(LOOK_SAILOR, |mm| {
-                            // Petty officers and officers in the brown figure
-                            // (observed); only officers take the portrait seats.
-                            crew_look(
-                                mm.crew_type != CrewType::Sailor,
-                                mm.health == Health::Wounded,
-                                mm.health == Health::Dead,
-                            )
-                        })
-                    })
-                    .collect(),
-                officers: v
-                    .crew
-                    .iter()
-                    .map(|&i| {
-                        crew.members
-                            .get(usize::from(i))
-                            .is_some_and(|mm| mm.crew_type == CrewType::Officer)
-                    })
-                    .collect(),
-                members: v.crew.clone(),
-                dead: v
-                    .crew
-                    .iter()
-                    .map(|&i| {
-                        crew.members
-                            .get(usize::from(i))
-                            .is_some_and(|mm| mm.health == Health::Dead)
-                    })
-                    .collect(),
-                // His qualification badge (`Qualification::badge`): the QSmall cell is
-                // the qualification's id.
-                badges: v
-                    .crew
-                    .iter()
-                    .map(|&i| {
-                        let mm = crew.members.get(usize::from(i))?;
-                        opensh_sim::crew::Qualification::badge(&mm.qualifications, mm.compartment)
-                            .map(|q| q as usize)
-                    })
-                    .collect(),
-                capacity: v.capacity as usize,
-            })
-            .collect(),
+        compartments: crew_compartments(crew, |c| compartment_key(m, c)),
     })
+}
+
+/// The crew page's compartments of crew view `crew`, named by `name`: per compartment its
+/// bar and places, per man his figure, seat, badge, fatigue, wound, needs-rest mark and
+/// file.
+pub(super) fn crew_compartments(
+    crew: &opensh_sim::crew::CrewView,
+    name: impl Fn(opensh_sim::crew::Compartment) -> String,
+) -> Vec<CompartmentModel> {
+    use opensh_sim::crew::{CrewType, Health};
+    use opensh_ui::hud::{LOOK_SAILOR, crew_look};
+    crew.compartments
+        .iter()
+        .map(|v| CompartmentModel {
+            name: name(v.compartment),
+            efficiency: crew_bar(v),
+            crew: v
+                .crew
+                .iter()
+                .map(|&i| {
+                    crew.members.get(usize::from(i)).map_or(LOOK_SAILOR, |mm| {
+                        // Petty officers and officers in the brown figure
+                        // (observed); only officers take the portrait seats.
+                        crew_look(
+                            mm.crew_type != CrewType::Sailor,
+                            mm.health == Health::Wounded,
+                            mm.health == Health::Dead,
+                        )
+                    })
+                })
+                .collect(),
+            officers: v
+                .crew
+                .iter()
+                .map(|&i| {
+                    crew.members
+                        .get(usize::from(i))
+                        .is_some_and(|mm| mm.crew_type == CrewType::Officer)
+                })
+                .collect(),
+            members: v.crew.clone(),
+            dead: v
+                .crew
+                .iter()
+                .map(|&i| {
+                    crew.members
+                        .get(usize::from(i))
+                        .is_some_and(|mm| mm.health == Health::Dead)
+                })
+                .collect(),
+            // His qualification badge (`Qualification::badge`): the QSmall cell is
+            // the qualification's id.
+            badges: v
+                .crew
+                .iter()
+                .map(|&i| {
+                    let mm = crew.members.get(usize::from(i))?;
+                    opensh_sim::crew::Qualification::badge(&mm.qualifications, mm.compartment)
+                        .map(|q| q as usize)
+                })
+                .collect(),
+            capacity: v.capacity as usize,
+            fatigue: per_man(crew, v, |mm| mm.fatigue as f32),
+            wounded: per_man(crew, v, |mm| mm.health == Health::Wounded),
+            needs_rest: per_man(crew, v, |mm| mm.needs_rest),
+            files: v
+                .crew
+                .iter()
+                .map(|&i| {
+                    crew.members
+                        .get(usize::from(i))
+                        .map_or_else(Default::default, |mm| crew_file(i, mm))
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// A value of each man of compartment `v` (the default for an index the view lacks).
+fn per_man<T: Default>(
+    crew: &opensh_sim::crew::CrewView,
+    v: &opensh_sim::crew::CompartmentView,
+    f: impl Fn(&opensh_sim::crew::CrewMemberView) -> T,
+) -> Vec<T> {
+    v.crew
+        .iter()
+        .map(|&i| crew.members.get(usize::from(i)).map_or_else(T::default, &f))
+        .collect()
+}
+
+/// First rank string (160 Seaman .. 168 Lieutenant Sr.) and first qualification string
+/// (365 Watchman .. 373 Repair) of the menu strings.
+const RANK_STRING: u32 = 160;
+const QUALIFICATION_STRING: u32 = 365;
+
+/// Man `i`'s file at sea in the barracks' view model (`ManView`): name, rank,
+/// qualifications, wounded, experience, patrols and the bars morale (his morale value, as
+/// in the barracks), endurance (1 − fatigue), resilience (hit points now) and the
+/// experience toward the next rank. What
+/// the simulation does not carry at sea (medals, portrait, price) stays empty.
+pub(super) fn crew_file(i: u16, mm: &opensh_sim::crew::CrewMemberView) -> ManView {
+    use opensh_sim::crew::{CrewType, Health, Qualification};
+    let file = &mm.file;
+    ManView {
+        id: u32::from(i),
+        name: mm.name.clone(),
+        rank_string: RANK_STRING + u32::from(mm.grade.min(8)),
+        group: match mm.crew_type {
+            CrewType::Sailor => 0,
+            CrewType::PettyOfficer => 1,
+            CrewType::Officer => 2,
+        },
+        experience: file.experience,
+        patrols: file.patrols,
+        qualifications: mm
+            .qualifications
+            .iter()
+            .map(|&q| QUALIFICATION_STRING + q as u32)
+            .collect(),
+        badge: Qualification::badge(&mm.qualifications, mm.compartment)
+            .map(|q| QUALIFICATION_STRING + q as u32),
+        aboard: true,
+        wounded: mm.health == Health::Wounded,
+        bars: [
+            file.morale,
+            (1.0 - mm.fatigue).clamp(0.0, 1.0),
+            file.resilience,
+            file.advancement,
+        ],
+        ..ManView::default()
+    }
 }
 
 /// The HUD's instruments from the snapshot.
@@ -744,3 +821,80 @@ pub fn damage_model(
 
 #[cfg(test)]
 mod weapons_tests;
+
+#[cfg(test)]
+mod crew_tests {
+    use super::*;
+    use opensh_sim::crew::{
+        Compartment, CompartmentView, CrewMemberView, CrewType, CrewView, EfficiencyLevel, Health,
+        MemberFile, Qualification,
+    };
+
+    /// A man of the synthetic crew.
+    fn man(crew_type: CrewType, grade: u8, health: Health, fatigue: f64) -> CrewMemberView {
+        CrewMemberView {
+            name: format!("man {grade}"),
+            crew_type,
+            grade,
+            qualifications: vec![Qualification::Machinist],
+            morale: 0.5,
+            fatigue,
+            health,
+            compartment: Some(Compartment::DieselEngines),
+            needs_rest: fatigue >= 0.9,
+            file: MemberFile {
+                experience: 40.0,
+                patrols: 2,
+                morale: 0.35,
+                resilience: 0.25,
+                advancement: 0.4,
+            },
+        }
+    }
+
+    #[test]
+    fn the_crew_page_carries_each_mans_fatigue_wound_mark_and_file() {
+        let crew = CrewView {
+            compartments: vec![CompartmentView {
+                compartment: Compartment::DieselEngines,
+                capacity: 4,
+                crew: vec![2, 0, 1],
+                level: EfficiencyLevel::Normal,
+                efficiency: 2.0 / 3.0,
+                bar: 0.5,
+                fatigue: 0.0,
+            }],
+            members: vec![
+                man(CrewType::Sailor, 1, Health::Healthy, 0.2),
+                man(CrewType::PettyOfficer, 4, Health::Wounded, 0.95),
+                man(CrewType::Officer, 7, Health::Dead, 0.0),
+            ],
+            ashore: 0,
+            refusal: None,
+            away: Vec::new(),
+            labels: Vec::new(),
+            voices: [None; 6],
+        };
+        let rooms = crew_compartments(&crew, |_| "diesel engines".into());
+        let c = &rooms[0];
+        // Per figure, in the compartment's order (men 2, 0, 1).
+        assert_eq!(c.members, vec![2, 0, 1]);
+        assert_eq!(c.fatigue, vec![0.0, 0.2, 0.95]);
+        assert_eq!(c.wounded, vec![false, false, true]);
+        assert_eq!(c.dead, vec![true, false, false]);
+        assert_eq!(c.needs_rest, vec![false, false, true]);
+        let f = &c.files[2];
+        assert_eq!(f.id, 1);
+        assert_eq!(f.rank_string, 164);
+        assert_eq!(f.group, 1);
+        assert_eq!(f.qualifications, vec![370]);
+        assert!(f.wounded);
+        assert_eq!(f.patrols, 2);
+        // The morale bar is his morale value (the file's), not the share of his rank's.
+        assert!((f.bars[0] - 0.35).abs() < 1e-9);
+        assert!((f.bars[1] - 0.05).abs() < 1e-9);
+        assert_eq!(f.bars[2], 0.25);
+        assert_eq!(f.bars[3], 0.4);
+        assert_eq!(c.files[0].group, 2);
+    }
+}

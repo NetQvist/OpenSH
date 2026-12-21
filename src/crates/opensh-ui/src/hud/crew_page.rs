@@ -74,6 +74,9 @@ impl Hud {
             moved: false,
         });
         self.page_state.crew_highlight = Some(man);
+        if let Some(&member) = crew.compartments[man.0].members.get(man.1) {
+            self.page_state.crew_man = Some(member);
+        }
         self.state.set_value(item, look + model::LOOK_HIGHLIGHT);
         true
     }
@@ -233,11 +236,37 @@ impl Hud {
 
     /// A compartment title under the pointer lights up (the check box's highlighted
     /// colour, orange) and the panel below shows its description (the observer, 2026-12-13,
-    /// screenshots); the panel keeps the last one *(guess)*.
+    /// screenshots); a man under the pointer puts his file there instead
+    /// ([`Hud::crew_man_at`]). The panel keeps the last one *(guess)*.
     pub(super) fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
-        let (k, id) = self.crew_title_at(ui, x, y)?;
+        let Some((k, id)) = self.crew_title_at(ui, x, y) else {
+            if let Some(member) = self.crew_man_at(ui, x, y) {
+                self.page_state.crew_man = Some(member);
+            }
+            return None;
+        };
         self.page_state.crew_info = Some(k);
+        self.page_state.crew_man = None;
         Some(id)
+    }
+
+    /// The man (the game's index) whose figure or seat is under the pointer on the crew
+    /// page, if the model gives the men.
+    fn crew_man_at(&self, ui: &Ui, x: f32, y: f32) -> Option<u16> {
+        let (crew, page) = (self.model.crew.as_ref()?, self.crew_page()?);
+        let (c, k) = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| page.man_at(crew, ui.tree.layout.items[p.node].id))?;
+        crew.compartments.get(c)?.members.get(k).copied()
+    }
+
+    /// The man whose file the crew page's panel below the row shows (the game's index),
+    /// for tests: the last one pointed at or pressed since a title was.
+    pub fn crew_file_man(&self) -> Option<u16> {
+        self.page_state.crew_man
     }
 
     /// The damage page's location id of the crew model's compartment `k` (by its name
@@ -259,6 +288,7 @@ impl Hud {
             return false;
         };
         self.page_state.crew_info = Some(k);
+        self.page_state.crew_man = None;
         self.page_state.crew_selected = Some(k);
         // The tick box also picks the location for the damage page's detail.
         if let Some(loc) = self.damage_location_of(ui, k) {
@@ -421,6 +451,26 @@ impl Hud {
                 let id = ui.tree.layout.items[p.node].id;
                 let tip = page.presets().iter().find(|q| q.0 == id)?.1;
                 Some((tip, p.rect, self.state.value(id)))
+            })
+            .collect()
+    }
+
+    /// The needs-rest marks drawn on the crew page (after [`Hud::draw`]): the man
+    /// ((compartment, man) as [`Hud::crew_figures`]) and the mark's screen rectangle.
+    pub fn crew_marks(&self, ui: &Ui) -> Vec<((usize, usize), Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        let marked = page.marked(crew);
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                if !self.state.is_visible(id) {
+                    return None;
+                }
+                let &(_, man) = marked.iter().find(|m| m.0 == id)?;
+                Some((man, p.rect))
             })
             .collect()
     }

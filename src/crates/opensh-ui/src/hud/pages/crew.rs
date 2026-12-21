@@ -9,9 +9,11 @@ mod placing;
 use opensh_formats::menu::ItemId;
 
 use crate::Ui;
-use crate::hud::model::{CrewModel, HudModel, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_WOUNDED};
+use crate::hud::model::{
+    CrewModel, HudModel, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_WOUNDED, crew_file_text,
+};
 use crate::state::UiState;
-use crate::tree::Rect;
+use crate::tree::{NodeIndex, Rect, UiTree};
 
 /// Title string id minus description string id (245 `bridge` → 180 "When surfaced, the
 /// watch crew ..."; `notes/content/rules/crew.md`).
@@ -270,6 +272,104 @@ pub(crate) struct Crew {
     /// The six squares at the bottom right (`CrewIcon.tga`, four looks each) with their
     /// tooltip strings (423 Damage Control .. 428 Surface Anti-Air Cruise Mode).
     presets: Vec<(ItemId, u32)>,
+    /// The needs-rest marks ([`Marks`]).
+    marks: Marks,
+}
+
+/// The page's needs-rest marks: the layout's `crew_sign` pictures (a red exclamation
+/// mark; 105 placed and 16 parked in every set), one at the top right of each of its
+/// places. The engine moves figures, so the marks are a pool: the man who needs rest takes
+/// the next one, at his figure's or seat's place plus the layout's own offset.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Marks {
+    /// The mark items, in id order.
+    items: Vec<ItemId>,
+    /// A mark's place from a figure's and from a seat's top left (canvas px; read from
+    /// the layout's pairs: the most frequent, every set 11 and 26 px right, level with
+    /// the top). `None` without pairs: inside the place's top right corner (*ours*).
+    figure: Option<(f32, f32)>,
+    seat: Option<(f32, f32)>,
+    /// A mark's size (the layout's placed marks: 6 x 20).
+    size: (f32, f32),
+}
+
+/// Whether node `n` shows a needs-rest mark (`crew_sign`).
+fn is_mark(tree: &UiTree, n: NodeIndex) -> bool {
+    tree.layout.items[n]
+        .materials
+        .iter()
+        .flatten()
+        .any(|m| m.path.to_ascii_lowercase().contains("crew_sign"))
+}
+
+/// The most frequent of `values` (rounded to whole pixels), if any.
+fn most_frequent(values: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let mut counts: Vec<((i32, i32), usize)> = Vec::new();
+    for v in values {
+        let key = (v.0.round() as i32, v.1.round() as i32);
+        match counts.iter_mut().find(|c| c.0 == key) {
+            Some(c) => c.1 += 1,
+            None => counts.push((key, 1)),
+        }
+    }
+    // The first of the most frequent (`max_by_key` keeps the last).
+    let best = counts.iter().map(|c| c.1).max()?;
+    let (k, _) = counts.iter().find(|c| c.1 == best)?;
+    Some((k.0 as f32, k.1 as f32))
+}
+
+impl Marks {
+    /// The marks of page `page` and their offsets from the boxes' figure places and
+    /// seats: each placed mark pairs with the place at its top whose left edge is the
+    /// nearest at most 30 px to its left.
+    fn bind(tree: &UiTree, page: NodeIndex, compartments: &[Compartment]) -> Marks {
+        let mut marks: Vec<(ItemId, Option<Rect>)> = tree
+            .subtree(page)
+            .into_iter()
+            .filter(|&n| n != page && is_mark(tree, n))
+            .map(|n| (tree.layout.items[n].id, tree.nodes[n].rect))
+            .collect();
+        marks.sort_by_key(|m| m.0.0);
+        let placed: Vec<Rect> = marks
+            .iter()
+            .filter_map(|m| m.1)
+            .filter(|r| r.w >= 1.0 && r.h >= 1.0)
+            .collect();
+        let places: Vec<(Rect, bool)> = compartments
+            .iter()
+            .flat_map(|c| {
+                c.place_rects
+                    .iter()
+                    .map(|&r| (r, false))
+                    .chain(c.seat_rects.iter().map(|&r| (r, true)))
+            })
+            .collect();
+        let mut offsets: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
+        for m in &placed {
+            let place = places
+                .iter()
+                .filter(|(p, _)| (p.y - m.y).abs() < 1.0 && (0.0..=30.0).contains(&(m.x - p.x)))
+                .max_by(|a, b| a.0.x.total_cmp(&b.0.x));
+            if let Some(&(p, seat)) = place {
+                offsets[usize::from(seat)].push((m.x - p.x, m.y - p.y));
+            }
+        }
+        let sizes: Vec<(f32, f32)> = placed.iter().map(|r| (r.w, r.h)).collect();
+        let size = most_frequent(&sizes).unwrap_or((0.0, 0.0));
+        Marks {
+            items: marks.into_iter().map(|m| m.0).collect(),
+            figure: most_frequent(&offsets[0]),
+            seat: most_frequent(&offsets[1]),
+            size,
+        }
+    }
+
+    /// Where the mark of a man at `place` goes (canvas).
+    fn at(&self, place: Rect, seat: bool) -> Rect {
+        let pair = if seat { self.seat } else { self.figure };
+        let (dx, dy) = pair.unwrap_or((place.w - self.size.0, 0.0));
+        Rect::new(place.x + dx, place.y + dy, self.size.0, self.size.1)
+    }
 }
 
 /// The hull-integrity ring's colour (GWX's later edition, mod-pack documentation): grey
@@ -350,6 +450,70 @@ impl Crew {
         Self::model_of(crew, c)
     }
 
+    /// The men's state at sea, after [`Crew::update`]: the needs-rest mark of every man
+    /// who needs rest at his figure or seat, and in the panel below the row the file of
+    /// man `man` (the game's index, [`CompartmentModel::members`]) when one is pointed at
+    /// or chosen (it takes the panel from the compartment's description; the damage page's
+    /// detail, drawn after, takes it from both).
+    ///
+    /// [`CompartmentModel::members`]: crate::hud::model::CompartmentModel::members
+    pub fn update_men(&self, ui: &Ui, state: &mut UiState, model: &HudModel, man: Option<u16>) {
+        let Some(crew) = model.crew.as_ref() else {
+            return;
+        };
+        self.show_marks(ui, state, crew);
+        let file = man.and_then(|id| {
+            crew.compartments.iter().find_map(|c| {
+                let k = c.members.iter().position(|&m| m == id)?;
+                c.files.get(k)
+            })
+        });
+        if let (Some((d, r)), Some(f)) = (self.description, file) {
+            state.set_visible(d, true);
+            state.set_canvas_rect(d, Some(r));
+            state.set_text(d, crew_file_text(f, &|n| ui.menu_string(n)));
+        }
+    }
+
+    /// The men's needs-rest marks shown for `crew` (mark item, (compartment, man)), in the
+    /// pool's order: every man of a shown place whose [`needs_rest`] is set, while marks
+    /// last.
+    ///
+    /// [`needs_rest`]: crate::hud::model::CompartmentModel::needs_rest
+    pub fn marked(&self, crew: &CrewModel) -> Vec<(ItemId, (usize, usize))> {
+        let marked = self.slots(crew).into_iter().filter_map(|s| {
+            let k = s.man?;
+            let c = crew.compartments.get(s.compartment)?;
+            c.needs_rest
+                .get(k)
+                .copied()
+                .unwrap_or(false)
+                .then_some((s.compartment, k))
+        });
+        self.marks.items.iter().copied().zip(marked).collect()
+    }
+
+    /// Shows the needs-rest marks of `crew` at their men's places (the rest stay hidden
+    /// with the page's templates).
+    fn show_marks(&self, ui: &Ui, state: &mut UiState, crew: &CrewModel) {
+        let slots = self.slots(crew);
+        for (mark, man) in self.marked(crew) {
+            let Some(slot) = slots
+                .iter()
+                .find(|s| (s.compartment, s.man) == (man.0, Some(man.1)))
+            else {
+                continue;
+            };
+            let place = state.canvas_rect(slot.item).or_else(|| {
+                let n = ui.tree.node(slot.item)?;
+                ui.tree.nodes[n].rect
+            });
+            let Some(place) = place else { continue };
+            state.set_visible(mark, true);
+            state.set_canvas_rect(mark, Some(self.marks.at(place, slot.seat)));
+        }
+    }
+
     pub fn compartment_at(&self, crew: &CrewModel, item: ItemId) -> Option<usize> {
         if let Some(s) = self.slots(crew).into_iter().find(|s| s.item == item) {
             return Some(s.compartment);
@@ -359,5 +523,121 @@ impl Crew {
             .iter()
             .find(|c| c.items.contains(&item) || c.bar.is_some_and(|b| b.0 == item))?;
         Self::model_of(crew, c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hud::model::{CompartmentModel, LOOK_OFFICER, LOOK_SAILOR};
+    use crate::tree::CanvasPolicy;
+    use opensh_formats::menu::MenuLayout;
+
+    /// A box of the diesel engines: one seat at (10, 10), two figure places at (50, 10)
+    /// and (70, 10).
+    fn diesel() -> Compartment {
+        Compartment {
+            name: "diesel engines".into(),
+            text: 248,
+            items: Vec::new(),
+            title: (ItemId(1), Rect::new(0.0, 0.0, 60.0, 20.0)),
+            icon: None,
+            bar: None,
+            frame: Some((ItemId(2), Rect::new(0.0, 0.0, 133.0, 103.0))),
+            frame_image: None,
+            leader: Some((ItemId(3), Rect::new(10.0, 10.0, 32.0, 40.0))),
+            seats: vec![ItemId(3)],
+            seat_rects: vec![Rect::new(10.0, 10.0, 32.0, 40.0)],
+            places: vec![ItemId(4), ItemId(5)],
+            place_rects: vec![
+                Rect::new(50.0, 10.0, 16.0, 40.0),
+                Rect::new(70.0, 10.0, 16.0, 40.0),
+            ],
+            inner: Vec::new(),
+        }
+    }
+
+    /// The marks' offsets and size come from the layout's own pairs: a mark at the seat's
+    /// and at each figure's top right, a parked spare.
+    #[test]
+    fn the_marks_take_the_layouts_offsets_and_size() {
+        // y-up: a top at 758 is canvas y 10 on the 768-high page.
+        const L: &str = "[Main groups and pages]\r\n1=67;Page barracks\r\n\r\n\
+            [G67 I1]\r\nType=1027\r\nItemID=0x67000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page barracks\r\n\
+            [G67 I2]\r\nType=1030\r\nItemID=0x67000112\r\nParentID=0x67000000\r\nPos=36,758,6,20\r\nMaterials=1\r\nMat 0=data\\menu\\data\\crew_sign.tga\r\n\
+            [G67 I3]\r\nType=1030\r\nItemID=0x67000110\r\nParentID=0x67000000\r\nPos=61,758,6,20\r\nMaterials=1\r\nMat 0=data\\menu\\data\\crew_sign.tga\r\n\
+            [G67 I4]\r\nType=1030\r\nItemID=0x67000111\r\nParentID=0x67000000\r\nPos=81,758,6,20\r\nMaterials=1\r\nMat 0=data\\menu\\data\\crew_sign.tga\r\n\
+            [G67 I5]\r\nType=1030\r\nItemID=0x67000113\r\nParentID=0x67000000\r\nPos=0,0,0,0\r\nMaterials=1\r\nMat 0=data\\menu\\data\\crew_sign.tga\r\n\
+            [G67 I6]\r\nType=1030\r\nItemID=0x67000114\r\nParentID=0x67000000\r\nPos=300,758,40,40\r\nMaterials=1\r\nMat 0=data\\menu\\data\\bb00.tga\r\n";
+        let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let page = tree.node(ItemId(0x6700_0000)).expect("page");
+        let m = Marks::bind(&tree, page, &[diesel()]);
+        assert_eq!(
+            m.items,
+            [0x6700_0110, 0x6700_0111, 0x6700_0112, 0x6700_0113].map(ItemId)
+        );
+        assert_eq!(m.figure, Some((11.0, 0.0)));
+        assert_eq!(m.seat, Some((26.0, 0.0)));
+        assert_eq!(m.size, (6.0, 20.0));
+        // A figure moved to (200, 300) carries its mark along, as long as the layout's.
+        let r = m.at(Rect::new(200.0, 300.0, 16.0, 40.0), false);
+        assert_eq!((r.x, r.y, r.w, r.h), (211.0, 300.0, 6.0, 20.0));
+        let r = m.at(Rect::new(10.0, 10.0, 32.0, 40.0), true);
+        assert_eq!((r.x, r.w, r.h), (36.0, 6.0, 20.0));
+    }
+
+    /// Without pairs a mark sits inside its place's top right corner.
+    #[test]
+    fn marks_without_pairs_sit_in_the_top_right_corner() {
+        const L: &str = "[Main groups and pages]\r\n1=67;Page barracks\r\n\r\n\
+            [G67 I1]\r\nType=1027\r\nItemID=0x67000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page barracks\r\n\
+            [G67 I2]\r\nType=1030\r\nItemID=0x67000110\r\nParentID=0x67000000\r\nPos=500,300,6,20\r\nMaterials=1\r\nMat 0=data\\menu\\data\\crew_sign.tga\r\n";
+        let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let page = tree.node(ItemId(0x6700_0000)).expect("page");
+        let m = Marks::bind(&tree, page, &[diesel()]);
+        assert_eq!((m.figure, m.seat), (None, None));
+        let r = m.at(Rect::new(50.0, 10.0, 16.0, 40.0), false);
+        assert_eq!((r.x, r.y, r.w, r.h), (60.0, 10.0, 6.0, 20.0));
+        let r = m.at(Rect::new(10.0, 10.0, 32.0, 40.0), true);
+        assert_eq!((r.x, r.y), (36.0, 10.0));
+    }
+
+    /// Every man who needs rest takes a mark, the seated officer included, in the order of
+    /// the page's places, while marks last.
+    #[test]
+    fn every_man_who_needs_rest_is_marked() {
+        let page = Crew {
+            compartments: vec![diesel()],
+            marks: Marks {
+                items: vec![ItemId(0x110), ItemId(0x111)],
+                figure: Some((11.0, 0.0)),
+                seat: Some((26.0, 0.0)),
+                size: (6.0, 20.0),
+            },
+            ..Crew::default()
+        };
+        let mut room = CompartmentModel {
+            name: "diesel engines".into(),
+            crew: vec![LOOK_OFFICER, LOOK_SAILOR, LOOK_SAILOR],
+            officers: vec![true, false, false],
+            members: vec![7, 8, 9],
+            needs_rest: vec![true, false, true],
+            capacity: 3,
+            ..CompartmentModel::default()
+        };
+        let crew = |room: &CompartmentModel| CrewModel {
+            boat_type: 3,
+            compartments: vec![room.clone()],
+            ..CrewModel::default()
+        };
+        assert_eq!(
+            page.marked(&crew(&room)),
+            [(ItemId(0x110), (0, 0)), (ItemId(0x111), (0, 2))]
+        );
+        // More men than marks: the first ones keep theirs.
+        room.needs_rest = vec![true, true, true];
+        assert_eq!(page.marked(&crew(&room)).len(), 2);
+        room.needs_rest.clear();
+        assert!(page.marked(&crew(&room)).is_empty());
     }
 }

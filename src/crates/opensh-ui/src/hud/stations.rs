@@ -231,6 +231,7 @@ impl StationView {
                 ps.crew_info,
                 ps.crew_selected,
             );
+            c.update_men(ui, state, model, ps.crew_man);
         }
         // After the crew page, which hides the overlays' templates.
         if let Some(d) = &self.damage {

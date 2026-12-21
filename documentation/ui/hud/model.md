@@ -32,7 +32,9 @@
   selected}`, the manual's open page), `stadimeter` (`StadimeterModel{mast, angle, range,
   measuring}`, the notepad's range sheet), `crew` (`CrewModel{date, boat, hull_integrity,
   boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look], members,
-  dead, capacity}]}`, looks by `crew_look(officer, wounded, dead)`; names are
+  dead, officers, badges, capacity, fatigue, wounded, needs_rest, files: [ManView]}]}`,
+  looks by `crew_look(officer, wounded, dead)`, per man his fatigue, wound, needs-rest mark
+  and file (`ui/hud/crew-and-damage.md`); names are
   the layout's compartment strings, e.g. `bow torpedo`; `None` leaves the page as drawn),
   `attack` (`AttackModel{pattern_tubes, pattern: PatternModel{straight_run, auto_run,
   second_gyro, leg, angle}, solution_valid}`: TDC data beyond `TdcModel`, which the game
