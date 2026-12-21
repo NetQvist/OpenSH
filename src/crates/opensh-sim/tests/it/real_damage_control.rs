@@ -284,6 +284,13 @@ fn slice_alone(vfs: &opensh_vfs::Vfs) -> (opensh_sim::SimState, opensh_sim::Unit
 /// compressor, the stern quarters and the deck casing stay damaged for 9 minutes and more
 /// because nobody is there to work, and the hull is not repaired at sea. Each set's own
 /// crew, equipment and zones.
+///
+/// A room's 3 % follows its crew bar: `base_time(0.03)` × the realistic factor / bar, plus
+/// the 1 s work step (*our fit*). Measured at start: command room and tower bar 1.0 in
+/// every set (8.05–9.05 s, bound 10 s); bow torpedo room 12 men, bar 0.867 in stock and
+/// GWX (10.05 s, bound 11.4 s), but 6 men, bar 0.544 in OAE (16.05 s, bound 17.5 s): OAE's
+/// data roster starts the other bow-room men in its larger bow quarters. The observed
+/// 8–11 s is checked on stock, the set it was observed in.
 #[test]
 #[ignore]
 fn real_damage_control_long_lasting_damage_where_nobody_works() {
@@ -313,6 +320,28 @@ fn real_damage_control_long_lasting_damage_where_nobody_works() {
         ] {
             assert_eq!(crew.status(c).men, 0, "{label} {c:?} manned");
         }
+        // The bound of a room's 3 % at its bar: the realistic pace plus the 1 s work step.
+        let slow = s.tuning.realistic_repair_factor;
+        let bound_at = |room: Compartment| {
+            let bar = crew.bar(room);
+            assert!(bar > 0.0, "{label}: {room:?} has no bar");
+            1.0 + opensh_sim::damage::repair::base_time(0.03) * slow / bar
+        };
+        let bounds = [
+            (
+                format!("compartment {COMMAND}"),
+                bound_at(Compartment::CommandRoom),
+            ),
+            (
+                format!("compartment {BOW_ROOM}"),
+                bound_at(Compartment::BowTorpedo),
+            ),
+            // The tower (location 8).
+            ("compartment 8".to_string(), bound_at(Compartment::Bridge)),
+            // The hydrophone in the radio room (observed at most 11 s).
+            (format!("slot {HYDROPHONE}"), 11.0),
+        ];
+        eprintln!("{label}: bounds {bounds:?}");
         let hull = s.damage.integrity(boat);
         // Light damage where men are (3 %: about 9 s at the observed pace, realistic
         // repair on), heavier where nobody is.
@@ -351,22 +380,22 @@ fn real_damage_control_long_lasting_damage_where_nobody_works() {
             }
         }
         eprintln!("{label}: repaired {quick:?}");
-        for what in [
-            format!("slot {HYDROPHONE}"),
-            format!("compartment {COMMAND}"),
-            format!("compartment {BOW_ROOM}"),
-            // The tower (location 8).
-            "compartment 8".to_string(),
-        ] {
+        for (what, bound) in &bounds {
             let t = quick
                 .iter()
-                .find(|(w, _)| *w == what)
+                .find(|(w, _)| w == what)
                 .map(|(_, t)| *t)
                 .unwrap_or_else(|| panic!("{label}: {what} not repaired"));
             assert!(
-                t <= 11.0,
-                "{label}: {what} took {t:.1} s (observed at most 8–11 s)"
+                t <= *bound,
+                "{label}: {what} took {t:.1} s (bound {bound:.1} s at its bar)"
             );
+            if label == "stock" {
+                assert!(
+                    t <= 11.0,
+                    "{label}: {what} took {t:.1} s (observed at most 8–11 s)"
+                );
+            }
         }
         for slot in [PORT_MOTOR, COMPRESSOR, AFT_BATTERIES, SNORKEL] {
             let h = s.damage.equipment_health(boat, slot);
