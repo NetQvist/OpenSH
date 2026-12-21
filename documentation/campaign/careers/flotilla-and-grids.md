@@ -3,7 +3,8 @@
 ## Careers (`career`, `flotilla`, `grid`, `radio`, `save`)
 
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
-  dated entries (start boat, renown, monthly grid pools, torpedo supply).
+  dated entries (start boat, renown, monthly grid pools, torpedo supply: `dockyard.md`,
+  "Torpedo supply").
 - **A new career's boat** is its dated entry's (`TypeSub<f><d>`, `VersionSub<f><d>`;
   `CareerData::new_career`), named by `Basic.cfg` `[SUBMARINE<n>] Name<v>`; nothing carries
   over from careers made before (GWX, *data*: 1945 entries give a VIIC, VIIC/41 or IXD2, 1939

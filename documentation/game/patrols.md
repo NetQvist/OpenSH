@@ -61,7 +61,7 @@ wounded to hospital, the dead struck off). A save loaded for a patrol is complet
 system bought on the U-boat page between them, carried by the second patrol's boat).
 
 The end writes the save: the patrol record, renown, the date after the base days, the
-re-equipped boat, the torpedo load and the next orders. The window shows the objectives on
+torpedo load, the recruits and torpedoes on sale and the next orders. The window shows the objectives on
 the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio page and in
 the message log. When the patrol ends it goes back to the menus with the report.
 `board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).

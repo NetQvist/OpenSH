@@ -8,8 +8,9 @@ in the careers folder next to the settings file. Beside the header members, `car
 the `Career` as it derives its save (`career/state.rs`): `captain`, `flotilla`,
 `flotilla_string`, `started`, `date` (times as ISO `YYYY-MM-DDTHH:MM` strings), `boat`
 (type, version), `boat_name`, `hull` (the boat's name, `U-2`), `renown`, `renown_earned`,
-`rank`, `crew` (officers, petty, seamen), `torpedoes` (type, count), `supply` (type, from,
-to), `realism`, `seed`, `ended` (`null`, `war_over`, `dismissed`, `boat_lost`), the stay
+`rank`, `crew` (officers, petty, seamen), `torpedoes` (type, count), `stock` (the torpedoes
+on sale: `left`, type and count, and what they were `drawn` for, `patrols`, `flotilla`, `month`; missing in
+older saves: drawn on load), `realism`, `seed`, `ended` (`null`, `war_over`, `dismissed`, `boat_lost`), the stay
 in base (`refit_days`, `arrived`, `flotilla_since`, `planned`), `orders` (the next patrol:
 `number`, `start`, `grid`, `base_string`, `base_name`, `departure` (mission metres),
 `heading`, `boat`, `boat_name`, `station_hours`), `patrols` (each patrol done: `number`,
@@ -23,9 +24,9 @@ compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations`, `l
 none) and `ironman` (an ironman career, `game/saving.md`, "Ironman careers"; missing: not
 one).
 A newer format, a damaged or cut-off file and a save of other data are refused. A save
-without fit, crew or recruits
-(older development files) gets the year's standard fit, a crew and recruits on load
-(`CareerData::complete`). A save
+without fit, crew, recruits or torpedo stock
+(older development files) gets the year's standard fit, a crew, recruits and a stock on load, and
+one whose recruits cannot man the boat gets new recruits (`CareerData::complete`). A save
 resumes at the start of the next patrol; a career patrol in progress is kept in a patrol save
 (`saves.md`, "Patrol saves"). A career in the stock format is imported into such a save
 (`career-import.md`).

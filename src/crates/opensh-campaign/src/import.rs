@@ -23,7 +23,6 @@ use crate::career::{
     Career, CareerData, CareerEnd, CareerRules, Kill, KillKind, KillSide, LogEvent, PatrolRecord,
     TOP_RANK, WAR_END, departure_minute,
 };
-use crate::flotilla::year_month_of;
 use crate::refit::BoatFit;
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
 use opensh_sim::fit::{GunPos, Slot};
@@ -607,10 +606,7 @@ pub fn import(
         patrols: records,
         orders: orders.filter(|_| ended.is_none()),
         torpedoes,
-        supply: fl
-            .entry_at(year_month_of(date))
-            .map(|e| e.torpedoes.clone())
-            .unwrap_or_default(),
+        stock: Default::default(),
         realism,
         seed,
         ended,

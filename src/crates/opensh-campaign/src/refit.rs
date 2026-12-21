@@ -5,8 +5,8 @@
 //! their dates (`[SUBMARINE<n>]`) and yearly prices (`[SUBMARINE_AMMO<n>] Renown<y>`),
 //! conning towers (`[CONING_TYPE<i>]`: dates, the boats they fit, their gun positions and
 //! default guns, price), the mount choices of each gun position (`[M01]`, `[A01]`..,
-//! `[S01]`..) and the guns' dates (`[AMMO_TYPE<i>]`), torpedo types with their supply and
-//! prototype dates and price (`[TORPEDO_TYPE<i>]`), and the systems (`[EQUIP0..6]`,
+//! `[S01]`..) and the guns' dates (`[AMMO_TYPE<i>]`), torpedo types with their date and price
+//! (`[TORPEDO_TYPE<i>]`; how many the flotilla has: [`TorpedoStock`]), and the systems (`[EQUIP0..6]`,
 //! `[SPECIAL0..1]`: string id, date, boats, price, model name, speed or energy factor, days
 //! in the yard), and the tower emblems (`[SPECIAL2]`'s price and days, the pictures of
 //! `crate::emblems`).
@@ -18,6 +18,7 @@
 
 mod items;
 mod offers;
+mod stock;
 
 use opensh_formats::ini::{Ini, Section};
 pub use opensh_sim::fit::{BoatFit, GunPos, Slot};
@@ -28,6 +29,7 @@ use crate::time::{CampaignTime, MINUTES_PER_DAY};
 
 pub use items::*;
 pub use offers::*;
+pub use stock::*;
 
 /// First menu string of the conning tower names (`IIA/1` = tower 0; strings 1220..1232 in
 /// tower order in every set).
@@ -61,6 +63,9 @@ pub struct Catalogue {
     pub guns: Vec<GunOffer>,
     /// Mount choices of each gun position (`[M01]`..: `[AMMO_TYPE]` indices).
     pub mounts: Vec<(GunPos, Vec<u32>)>,
+    /// The guns the standard fits name, by boat type: (type, `[AMMO_TYPE]` index)
+    /// ([`Catalogue::gun_suits`]).
+    pub standard_guns: Vec<(usize, u32)>,
     /// Torpedo types.
     pub torpedoes: Vec<TorpedoOffer>,
     /// Systems.
@@ -82,6 +87,24 @@ fn ym(s: &Section, year: &str, month: &str) -> i32 {
     let y = int(s, year).unwrap_or(1938) as i32;
     let m = int(s, month).unwrap_or(1).clamp(1, 12) as u32;
     year_month(y, m)
+}
+
+/// The guns named by the standard fits of `boats` (`[SUBMARINE_AMMO<n>]`, every year row):
+/// (boat type, `[AMMO_TYPE]` index), each once.
+fn standard_guns(basic: &Ini, boats: &[BoatOffer]) -> Vec<(usize, u32)> {
+    let mut all: Vec<(usize, u32)> = boats
+        .iter()
+        .filter_map(|b| Some((b.boat.0, opensh_sim::fit::ammo_section(basic, b.boat)?)))
+        .flat_map(|(t, s)| {
+            (0..32)
+                .filter(|y| int(s, &format!("Year{y}")).is_some())
+                .flat_map(|y| BoatFit::from_row(s, y).guns.into_values())
+                .map(move |g| (t, g))
+        })
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 /// The (year, month) of a year-month ordinal.
@@ -120,6 +143,7 @@ impl Catalogue {
                 });
             }
         }
+        c.standard_guns = standard_guns(basic, &c.boats);
         for i in 0..64 {
             let Some(s) = basic.section(&format!("CONING_TYPE{i}")) else {
                 continue;
@@ -177,16 +201,9 @@ impl Catalogue {
             let Some(s) = basic.section(&format!("TORPEDO_TYPE{i}")) else {
                 continue;
             };
-            let prototype = int(s, "PrototypeYear").map(|y| {
-                let m = int(s, "PrototypeMonth")
-                    .or_else(|| int(s, "PrototypMonth"))
-                    .unwrap_or(1);
-                year_month(y as i32, m.clamp(1, 12) as u32)
-            });
             c.torpedoes.push(TorpedoOffer {
                 index: int(s, "Idx").map_or(i, |v| v.max(0) as usize),
                 from: ym(s, "Year", "Month"),
-                prototype,
                 price: s.num("Renown").unwrap_or(0.0),
             });
         }
@@ -272,8 +289,22 @@ impl Catalogue {
             .map_or(&[], |(_, g)| g.as_slice())
     }
 
+    /// Whether gun `g` is one for boats of `boat_type`: a gun the standard fits give to other
+    /// types only is theirs (the Type VII's and IX's deck guns, the Type XXI's turret and,
+    /// aboard her, every other light flak gun); a gun no standard fit names goes on any boat
+    /// with the position. The rule is *reference*, which gun is whose *data*.
+    pub fn gun_suits(&self, g: u32, boat_type: usize) -> bool {
+        let of = |t: Option<usize>| {
+            self.standard_guns
+                .iter()
+                .any(|&(k, n)| n == g && t.is_none_or(|t| t == k))
+        };
+        of(Some(boat_type)) || !of(None)
+    }
+
     /// Every item of the catalogue that fits `career`'s boat (or is a boat), with its price
-    /// and state: what the U-boat page lists.
+    /// and state: what the U-boat page lists. Of the torpedoes only the types the flotilla has
+    /// for sale ([`Career::stock`]) and those loaded.
     pub fn offers(&self, career: &Career, rules: &CareerRules) -> Vec<Offer> {
         let mut items: Vec<Item> = self.boats.iter().map(|b| Item::Boat(b.boat)).collect();
         items.extend(
@@ -284,10 +315,20 @@ impl Catalogue {
         );
         if let Some(tower) = career.fit.tower.and_then(|t| self.tower(t)) {
             for &(pos, _) in &tower.guns {
-                items.extend(self.mounts_of(pos).iter().map(|&g| Item::Gun(pos, g)));
+                let shown = |&g: &u32| {
+                    self.gun_suits(g, career.boat.0) || fitted(career, Item::Gun(pos, g))
+                };
+                let guns = self.mounts_of(pos).iter().copied().filter(shown);
+                items.extend(guns.map(|g| Item::Gun(pos, g)));
             }
         }
-        items.extend(self.torpedoes.iter().map(|t| Item::Torpedo(t.index)));
+        items.extend(
+            self.torpedoes
+                .iter()
+                .map(|t| (career.stock.of(t.index), Item::Torpedo(t.index)))
+                .filter(|&(left, i)| left > 0 || fitted(career, i))
+                .map(|(_, i)| i),
+        );
         items.extend(
             self.equipment
                 .iter()
@@ -400,11 +441,17 @@ impl Catalogue {
                 if career.fit.guns.get(&pos) == Some(&g) {
                     return Err(Refusal::AlreadyFitted);
                 }
+                if !self.gun_suits(g, career.boat.0) {
+                    return Err(Refusal::DoesNotFit);
+                }
                 not_yet(o.from)?;
             }
             Item::Torpedo(t) => {
                 let o = self.torpedo(t).ok_or(Refusal::Unknown)?;
-                not_yet(o.earliest())?;
+                not_yet(o.from)?;
+                if career.stock.of(t) == 0 {
+                    return Err(Refusal::OutOfStock);
+                }
                 if self.free_torpedo(career, t).is_none() {
                     return Err(Refusal::NoRoom);
                 }
@@ -515,13 +562,10 @@ impl Catalogue {
             Item::Torpedo(t) => {
                 if let Some(old) = self.free_torpedo(career, t) {
                     take_one(&mut career.torpedoes, old);
-                    match career.torpedoes.iter_mut().find(|(k, _)| *k == t) {
-                        Some((_, n)) => *n += 1,
-                        None => {
-                            career.torpedoes.push((t, 1));
-                            career.torpedoes.sort_unstable();
-                        }
-                    }
+                    add_one(&mut career.torpedoes, t);
+                    // The one taken out goes back to the flotilla's stock.
+                    take_one(&mut career.stock.left, t);
+                    add_one(&mut career.stock.left, old);
                 }
             }
             Item::Equip(s) => {

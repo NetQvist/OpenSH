@@ -17,9 +17,10 @@ use opensh_sim::crew::{Compartment, CrewType, Health, Qualification};
 
 use crate::rng::{Purpose, Roll};
 
+mod recruits;
 mod rules;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use rules::*;
 
@@ -71,6 +72,15 @@ impl Group {
             Group::Officer => 82,
             Group::Petty => 83,
             Group::Sailor => 84,
+        }
+    }
+
+    /// The group's lowest grade.
+    pub fn lowest_grade(self) -> u8 {
+        match self {
+            Group::Sailor => 0,
+            Group::Petty => 3,
+            Group::Officer => 6,
         }
     }
 
@@ -259,10 +269,14 @@ impl Crewman {
         self.qualifications.len() >= self.max_qualifications().max(1)
     }
 
-    /// The price to enlist him (renown): his experience (*ours*; 400 for first-lieutenant
-    /// recruits, whose rank's `Experience` is 400).
+    /// The price to enlist him (renown): nothing for a man of his group's lowest rank, else
+    /// his experience, which for a man in base is his rank's `Experience` (*reference*).
     pub fn value(&self) -> f64 {
-        self.experience.round()
+        if self.grade == self.group().lowest_grade() {
+            0.0
+        } else {
+            self.experience.round()
+        }
     }
 
     /// The rank's menu string (160 Seaman .. 168 Lieutenant Sr.).
@@ -350,6 +364,11 @@ pub enum CrewRefusal {
     NeedMedal(Medal),
     /// The wound badge for a man not wounded on the last patrol (1760).
     NotWounded,
+    /// The boat cannot sail: too few men of the group (`Not enough ...! Go to barracks.`,
+    /// 417 officers, 418 petty officers, 419 sailors).
+    TooFewToSail(Group),
+    /// The boat cannot sail: too many men of the group (420..422, as above).
+    TooManyToSail(Group),
 }
 
 impl CrewRefusal {
@@ -379,6 +398,12 @@ impl CrewRefusal {
             CrewRefusal::TooManyAfter(_) => 1768,
             CrewRefusal::NeedMedal(_) => 1765,
             CrewRefusal::NotWounded => 1760,
+            CrewRefusal::TooFewToSail(Group::Officer) => 417,
+            CrewRefusal::TooFewToSail(Group::Petty) => 418,
+            CrewRefusal::TooFewToSail(Group::Sailor) => 419,
+            CrewRefusal::TooManyToSail(Group::Officer) => 420,
+            CrewRefusal::TooManyToSail(Group::Petty) => 421,
+            CrewRefusal::TooManyToSail(Group::Sailor) => 422,
         })
     }
 }
@@ -460,18 +485,6 @@ impl Barracks {
         self.men.iter().filter(|m| m.group() == g).count() as u32
     }
 }
-
-/// Recruits on offer per group: three officers in base for each boat.
-pub const RECRUITS_PER_GROUP: usize = 3;
-
-/// The roster tier recruits come from: tier 2 (observed: officer recruits are lieutenants
-/// jr., the tier-2 officers' rank, beside tier-1 and tier-3 crews; petty officers and
-/// sailors *ours*, the same tier).
-pub const RECRUIT_TIER: u8 = 2;
-
-/// One recruit in this many comes from the tier-3 roster (observed: one lieutenant sr.
-/// among twelve officer recruits on four boats; *ours*: the share).
-pub const RECRUIT_TIER3_ONE_IN: u64 = 12;
 
 /// The roster tier of a new career's crew by its start year: 1939-1940 tier 1, 1941-1942
 /// tier 2, 1943 on tier 3 (`documentation/campaign/careers/barracks.md`; the observed career starts
@@ -564,25 +577,6 @@ impl Rosters {
         (firsts, lasts)
     }
 
-    /// The highest grade of `g` whose rank experience `experience` reaches (the grade a
-    /// man's experience gives him; `None` without the rank table).
-    pub fn grade_for(&self, g: Group, experience: f64) -> Option<u8> {
-        let grades = match g {
-            Group::Sailor => 0..=2u8,
-            Group::Petty => 3..=5,
-            Group::Officer => 6..=8,
-        };
-        let lowest = *grades.start();
-        let reached = grades
-            .filter(|&k| {
-                self.rank_experience
-                    .get(usize::from(k))
-                    .is_some_and(|&x| x <= experience)
-            })
-            .max();
-        (!self.rank_experience.is_empty()).then(|| reached.unwrap_or(lowest))
-    }
-
     /// The roster of a boat type at a tier.
     pub fn get(&self, boat_type: usize, tier: u8) -> Option<&[RosterEntry]> {
         let label = BoatLayout::full(boat_type).label;
@@ -645,95 +639,6 @@ impl Barracks {
             b.men.push(man);
         }
         b
-    }
-
-    /// Fills the recruits: [`RECRUITS_PER_GROUP`] men per group, chosen with `seed` from the
-    /// [`RECRUIT_TIER`] roster of the boat type, one in [`RECRUIT_TIER3_ONE_IN`] from the
-    /// tier-3 roster; officers hold exactly the qualifications their rank allows (observed:
-    /// lieutenants jr. two, the lieutenant sr. three; *ours*: the added ones drawn with
-    /// `seed`, never radioman). Each gets a name of the rosters' first names and surnames
-    /// recombined, not borne by the crew or another recruit (observed recruits' names mix
-    /// the rosters' names; *ours*: the draw).
-    pub fn refresh_recruits(&mut self, rosters: &Rosters, boat_type: usize, seed: u64) {
-        self.recruits.clear();
-        let (firsts, lasts) = rosters.name_parts();
-        let mut used: Vec<(u8, u32)> = Vec::new();
-        for g in Group::ALL {
-            for k in 0..RECRUITS_PER_GROUP as u64 {
-                let roll = Roll::new(seed, Purpose::Recruits, &[u64::from(g.code()), k]);
-                let senior = roll.u64(0).is_multiple_of(RECRUIT_TIER3_ONE_IN);
-                let tiers = if senior {
-                    [3, RECRUIT_TIER]
-                } else {
-                    [RECRUIT_TIER, 3]
-                };
-                let pick = tiers.into_iter().find_map(|tier| {
-                    rosters
-                        .get(boat_type, tier)
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter(|e| Group::of_grade(e.member.grade) == g)
-                        .filter(|e| !used.contains(&(tier, e.member.roster_slot)))
-                        .min_by_key(|e| {
-                            Roll::new(
-                                seed,
-                                Purpose::Recruits,
-                                &[u64::from(tier), u64::from(e.member.roster_slot)],
-                            )
-                            .u64(0)
-                        })
-                        .map(|e| (tier, e))
-                });
-                let Some((tier, e)) = pick else {
-                    break;
-                };
-                used.push((tier, e.member.roster_slot));
-                let id = self.next_id;
-                self.next_id += 1;
-                let mut man = from_roster(id, e, 0);
-                man.compartment = -1;
-                // The rank his experience gives (observed: the 1943 IXC's recruits, whose
-                // roster rows read grade 8 with experience 400, are lieutenants jr. at 400).
-                if let Some(grade) = rosters.grade_for(g, man.experience) {
-                    man.grade = grade;
-                }
-                let taken = |name: &str| {
-                    self.men
-                        .iter()
-                        .chain(&self.recruits)
-                        .any(|m| m.name == name)
-                };
-                if let Some(name) = (0..32u64)
-                    .filter(|_| !firsts.is_empty() && !lasts.is_empty())
-                    .map(|n| {
-                        let f = &firsts[roll.u64(100 + 2 * n) as usize % firsts.len()];
-                        let l = &lasts[roll.u64(101 + 2 * n) as usize % lasts.len()];
-                        format!("{f} {l}")
-                    })
-                    .find(|name| !taken(name))
-                {
-                    man.name = name;
-                }
-                if g == Group::Officer {
-                    man.qualifications.truncate(man.rank_qualifications());
-                    let mut n = 1;
-                    while man.qualifications.len() < man.rank_qualifications() {
-                        let mut free: Vec<u8> = (0..9u8)
-                            .filter(|q| {
-                                *q != Qualification::Radio as u8 && !man.qualifications.contains(q)
-                            })
-                            .collect();
-                        if free.is_empty() {
-                            break;
-                        }
-                        let i = roll.u64(n) as usize % free.len();
-                        man.qualifications.push(free.swap_remove(i));
-                        n += 1;
-                    }
-                }
-                self.recruits.push(man);
-            }
-        }
     }
 }
 

@@ -119,6 +119,21 @@ fn the_stay_in_base_round_trips() {
     assert_eq!(back, c);
 }
 
+/// A save without the torpedoes on sale gets the ones of its stay when it is completed; they
+/// are kept from then on.
+#[test]
+fn an_older_save_gets_its_torpedoes_on_sale() {
+    let c = career();
+    assert!(!c.stock.left.is_empty());
+    let mut doc = to_doc(&c);
+    let saved = doc.get_mut(CAREER_SECTION).unwrap();
+    assert!(saved.as_object_mut().unwrap().remove("stock").is_some());
+    let mut back = from_doc(&doc).unwrap();
+    assert_eq!(back.stock, Default::default());
+    data().complete(&mut back);
+    assert_eq!(back.stock, c.stock);
+}
+
 /// A small career that has done one patrol.
 fn career() -> Career {
     let d = data();

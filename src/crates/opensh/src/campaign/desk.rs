@@ -23,8 +23,8 @@ use opensh_vfs::Vfs;
 
 use super::career::{read_save, write_save};
 
-/// `Request approved` (`Page_Transfer`).
-const TRANSFER_APPROVED: u32 = 91;
+/// `Request approved` (`Page_Transfer`; 91 is its `No request`, 92 `Request denied`).
+const TRANSFER_APPROVED: u32 = 93;
 /// First menu string of the qualifications (365 Watchman .. 373 Repair).
 const QUALIFICATION_STRING: u32 = 365;
 /// The officer faces of the data (`Off0<a><b>`: three faces, each with the peaked cap in
@@ -223,8 +223,11 @@ fn place_row(
         Item::Torpedo(t) => {
             row.name_string = Some(TORPEDO_CARD_STRING + t as u32);
             row.name = format!("type {t}");
+            // A type loaded already can be bought again: the row is never "on the boat".
+            row.fitted = false;
+            row.count = Some(c.stock.of(t));
             if let Some(o) = cat.torpedo(t) {
-                row.sheet.push(ym_text(o.earliest()));
+                row.sheet.push(ym_text(o.from));
             }
             let n: u32 = c
                 .torpedoes
@@ -683,6 +686,13 @@ impl CareerDesk for GameDesk {
         r.map_err(|e| said(e.string(), e))?;
         self.write(career, &c);
         Ok(())
+    }
+
+    fn may_sail(&self, career: &Path) -> Result<(), Said> {
+        let Some((data, c)) = self.read(career) else {
+            return Ok(());
+        };
+        c.crew_can_sail(&data.crew).map_err(|e| said(e.string(), e))
     }
 
     fn logs(&self, career: &Path) -> Option<LogsView> {

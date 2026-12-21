@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
-use super::career_desk::career_desk;
+use super::career_desk::{career_desk, refuse};
 use super::frontend::{MainMenu, Realism, Sound, Stub, Video, profile_line, profile_text, text_of};
 use super::own;
 use super::{Action, Dialog, FrontEndData, Nav, Screen, ScreenCtx};
@@ -164,6 +164,13 @@ impl Screen for PatrolStartPage {
         match text_of(cx, id) {
             Some(strings::CHANGE_REALISM) => Nav::Push(Box::new(Realism::default())),
             Some(strings::START) => {
+                // A boat whose crew is too small or too large stays in base.
+                let desk = career_desk(cx.data);
+                if let Some((desk, path)) = desk.zip(self.career.as_deref())
+                    && let Err(said) = desk.may_sail(path)
+                {
+                    return refuse(cx, &said);
+                }
                 cx.emit(Action::StartCareer(CareerLaunch {
                     start: self.start.clone(),
                     realism: cx.data.settings.realism,
