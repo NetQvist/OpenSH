@@ -19,24 +19,31 @@
 //!   [`Field::until`], simulation seconds): a campaign patrol adds every field of its
 //!   layers that is in place at some time after its start, and a field acts, and is drawn,
 //!   only inside its window.
+//! - **Explosive objects** ([`explosives`]): an object of the scene whose model carries the
+//!   data's `Explossive` record goes off once when a weapon strikes it or a hull touches it,
+//!   damages in its radius by the mines' rule and is gone; an explosion never sets off
+//!   another explosive ([`blast_triggers`]).
 //! - **Survivors** ([`survivors`]): a ship that sinks puts out lifeboats and men in the
 //!   water, if the data has their models; they drift and are gone after a while.
 //!
 //! The fields come from the mission file ([`add_mission_fields`]) or a campaign's layers
 //! ([`add_fields`]); the mines are drawn from the scenario seed whenever needed, so only
-//! the fields and the mines set off are state.
+//! the fields and the mines set off are state. The explosive objects are placed by the
+//! scenario; only those gone are state.
 
 mod config;
 mod contact;
 pub mod data;
+pub mod explosives;
 pub mod field;
 mod save;
 pub mod survivors;
 mod tick;
 
 pub use config::*;
-pub use contact::blast_triggers;
 use contact::*;
+pub use explosives::{Explosive, ExplosiveBlast, ExplosiveRecord, explosive_record};
+pub use tick::blast_triggers;
 pub use tick::*;
 
 use glam::{DVec2, DVec3};
@@ -134,8 +141,15 @@ pub struct HazardState {
     detonated: Vec<(u32, u64)>,
     /// Boats touching a net: (boat id, field), from last tick.
     net_contacts: Vec<(u32, u32)>,
-    /// Mines set off this tick, for the damage model (not saved: used in the same tick).
+    /// Mines and explosive objects set off this tick, for the damage model (not saved: used
+    /// in the same tick).
     blasts: Vec<MineBlast>,
+    /// Explosive objects standing, by key (not saved: the scenario's rebuild places them).
+    explosives: Vec<Explosive>,
+    /// Keys of the explosive objects that went off, sorted.
+    explosives_gone: Vec<u64>,
+    /// Explosive objects set off this tick (not saved: used in the same tick).
+    explosive_blasts: Vec<ExplosiveBlast>,
     /// Lifeboats and men in the water.
     survivors: Vec<Survivor>,
     /// Ships whose survivors were put out (unit ids, sorted).
@@ -150,10 +164,11 @@ pub struct HazardState {
     cache: FieldCache,
 }
 
-/// A mine set off this tick: where, its rolled effect and its damage record.
+/// A mine or explosive object set off this tick: where, its rolled effect and its damage
+/// record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MineBlast {
-    /// The mine's centre (mission frame).
+    /// The mine's or object's centre (mission frame).
     pub position: DVec3,
     /// Effect rolled within the record's `MinEF`..`MaxEF`.
     pub effect: f64,
@@ -252,7 +267,7 @@ impl HazardState {
         self.detonated.len()
     }
 
-    /// The mines set off this tick (the damage model reads them).
+    /// The mines and explosive objects set off this tick (the damage model reads them).
     pub fn blasts(&self) -> &[MineBlast] {
         &self.blasts
     }

@@ -1,4 +1,5 @@
-//! The hazards' tick: hulls near fields, the field cache, the pairs of hulls and fields.
+//! The hazards' tick: hulls near fields, the field cache, the pairs of hulls and fields; the
+//! blasts' pass (mines, then explosive objects).
 
 use super::*;
 
@@ -80,6 +81,7 @@ impl Hull {
 /// tick walks every field; the exact tests are those of a test of every field.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.hazards.blasts.clear();
+    state.hazards.explosive_blasts.clear();
     state.hazards.refresh_cache();
     // Without a field in place no hull is paired: the same as no fields.
     if !state.hazards.fields.is_empty() {
@@ -100,6 +102,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         state.hazards.net_contacts.clear();
     }
     survivors::update(state, events);
+}
+
+/// The blasts' pass of the tick (after the escorts' tick, before damage): this tick's
+/// weapons (`events[first..]`) set off the mines in their reach (`contact::blast_triggers`),
+/// then strike the explosive objects, which go off once and leave the scene
+/// (`explosives::update`). The mines go first, so no object's blast sets off a mine, and
+/// neither a mine's nor an object's blast strikes an object: an explosion never sets off
+/// another explosive.
+pub fn blast_triggers(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
+    super::contact::blast_triggers(state, first, events);
+    super::explosives::update(state, first, events);
 }
 
 /// A unit comes into play (`detail`): inside a minefield that threatens it (it sailed in

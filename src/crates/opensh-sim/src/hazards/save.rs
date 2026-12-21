@@ -1,10 +1,13 @@
 //! Save of the hazards (`sim.hazards`): the minefields and nets (the rebuild adds them
 //! again, but a campaign's set depends on the date and is saved to be sure), the mines set
 //! off, the boats held by nets, the lifeboats and men in the water and the ships that put
-//! theirs out, and the tally of each sunk ship's lifeboats.
+//! theirs out, and the tally of each sunk ship's lifeboats; the keys of the explosive
+//! objects that went off (a save without them: every object stands).
 //!
-//! Left out: `config` (the data's sizes and records; the rebuild loads them) and the
-//! mines set off this tick (`blasts`: the damage model used them in the same tick).
+//! Left out: `config` (the data's sizes and records; the rebuild loads them), the explosive
+//! objects standing (the rebuild places them again; those gone are then taken out) and the
+//! mines and objects set off this tick (`blasts`, `explosive_blasts`: used in the same
+//! tick).
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +24,7 @@ pub struct SavedHazards {
     launched: Vec<u32>,
     tally: Vec<SurvivorTally>,
     passing: Vec<u32>,
+    explosives_gone: Vec<u64>,
 }
 
 impl opensh_save::Mirror for HazardState {
@@ -35,6 +39,7 @@ impl opensh_save::Mirror for HazardState {
             launched: self.launched.clone(),
             tally: self.tally.clone(),
             passing: self.passing.clone(),
+            explosives_gone: self.explosives_gone.clone(),
         }
     }
 
@@ -48,6 +53,12 @@ impl opensh_save::Mirror for HazardState {
         self.launched = s.launched;
         self.tally = s.tally;
         self.passing = s.passing;
+        let mut gone = s.explosives_gone;
+        gone.sort_unstable();
+        gone.dedup();
+        self.explosives_gone = gone;
+        // The rebuild placed every object: those gone leave again.
+        self.drop_gone_explosives();
         Ok(())
     }
 

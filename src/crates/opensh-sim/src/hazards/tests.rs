@@ -737,3 +737,291 @@ fn the_fields_near_each_hull_are_those_a_test_of_every_field_finds() {
     assert_eq!(format!("{:?}", broad.events), format!("{:?}", brute.events));
     assert_eq!(broad.state.bodies, brute.state.bodies);
 }
+
+// Explosive objects.
+
+/// The record's particle effects in the tests: in the air, in the water.
+const AIR_FX: u64 = 11;
+const WATER_FX: u64 = 22;
+
+/// An explosive object `key` at `position` with a body `radius` across and the stock mine's
+/// record (effect 200-320, radii 2 / 40 m).
+fn explosive(key: u64, position: DVec3, radius: f64) -> Explosive {
+    Explosive {
+        key,
+        name: format!("explosive {key}"),
+        position,
+        radius,
+        record: ExplosiveRecord {
+            damage: STOCK_MINE_DAMAGE,
+            explosion_effect: Some(AIR_FX),
+            water_effect: Some(WATER_FX),
+        },
+    }
+}
+
+/// An event of this tick.
+fn now(w: &World, kind: SimEventKind) -> SimEvent {
+    SimEvent {
+        tick: w.state.tick,
+        kind,
+    }
+}
+
+/// The blasts' pass and the damage of this tick over `events`.
+fn blast_and_damage(w: &mut World, events: &mut Vec<SimEvent>) {
+    blast_triggers(&mut w.state, 0, events);
+    crate::damage::update(&mut w.state, events);
+}
+
+fn explosions(events: &[SimEvent]) -> Vec<DVec3> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::Explosion { position, .. } => Some(position),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Two stopped boats at 20 m heading east and an explosive object between them: 10 m ahead
+/// of the first boat's bow, the second boat's stern `MaxRadius` + 1 m beyond it.
+fn two_boats_and_an_explosive(w: &mut World) -> (UnitId, UnitId, DVec3) {
+    let near = w.boat(0.0, 0.0, 20.0);
+    let half = w.state.damage.hull(near).unwrap().length / 2.0;
+    let at = DVec3::new(half + 10.0, -20.0, 0.0);
+    let far = w.boat(at.x + STOCK_MINE_DAMAGE.max_radius + 1.0 + half, 0.0, 20.0);
+    assert!(w.state.hazards.add_explosive(explosive(7, at, 2.0)));
+    (near, far, at)
+}
+
+#[test]
+fn one_shell_on_an_explosive_gives_one_blast_damage_in_its_radius_and_the_object_gone() {
+    let mut w = World::new();
+    let (near, far, at) = two_boats_and_an_explosive(&mut w);
+    let mut events = vec![now(
+        &w,
+        SimEventKind::ShellBurst {
+            position: at + DVec3::X,
+            air: false,
+        },
+    )];
+    blast_and_damage(&mut w, &mut events);
+    assert_eq!(explosions(&events), vec![at], "one blast at the object");
+    let h = &w.state.hazards;
+    assert!(h.explosives().is_empty(), "gone from the scene");
+    assert_eq!(h.explosives_gone(), &[7]);
+    assert_eq!(h.blasts().len(), 1);
+    let blast = h.explosive_blasts()[0];
+    assert!((200.0..=320.0).contains(&blast.effect), "{}", blast.effect);
+    assert!(blast.in_water);
+    assert_eq!(
+        blast.visual,
+        Some(WATER_FX),
+        "under water: the water effect"
+    );
+    assert!(w.state.damage.integrity(near) < 1.0, "10 m off: damaged");
+    assert_eq!(
+        w.state.damage.integrity(far),
+        1.0,
+        "MaxRadius + 1 m off: untouched"
+    );
+    // The same shell again: nothing stands there to go off.
+    let integrity = w.state.damage.integrity(near);
+    let mut again = vec![now(
+        &w,
+        SimEventKind::ShellBurst {
+            position: at,
+            air: false,
+        },
+    )];
+    blast_and_damage(&mut w, &mut again);
+    assert!(explosions(&again).is_empty());
+    assert!(w.state.hazards.explosive_blasts().is_empty());
+    assert_eq!(
+        w.state.damage.integrity(near),
+        integrity,
+        "no second damage"
+    );
+    // The same scenario again draws the same blast.
+    let mut twin = World::new();
+    let (_, _, at2) = two_boats_and_an_explosive(&mut twin);
+    let mut events2 = vec![now(
+        &twin,
+        SimEventKind::ShellBurst {
+            position: at2 + DVec3::X,
+            air: false,
+        },
+    )];
+    blast_and_damage(&mut twin, &mut events2);
+    assert_eq!(twin.state.hazards.explosive_blasts()[0], blast);
+}
+
+#[test]
+fn of_two_explosives_side_by_side_the_one_struck_goes_off_and_the_other_stays() {
+    let mut w = World::new();
+    w.boat(-2000.0, 0.0, 20.0);
+    let a = DVec3::new(0.0, 5.0, 0.0);
+    // The second's body (4 m) holds the first's centre, where its blast goes off.
+    let b = a + DVec3::X * 3.0;
+    assert!(w.state.hazards.add_explosive(explosive(1, a, 2.0)));
+    assert!(w.state.hazards.add_explosive(explosive(2, b, 4.0)));
+    let mut events = vec![now(
+        &w,
+        SimEventKind::ShellBurst {
+            position: a - DVec3::X * 1.5,
+            air: true,
+        },
+    )];
+    blast_triggers(&mut w.state, 0, &mut events);
+    assert_eq!(explosions(&events), vec![a]);
+    let h = &w.state.hazards;
+    assert_eq!(h.explosives().len(), 1);
+    assert_eq!(h.explosives()[0].key, 2, "the second stays");
+    assert_eq!(
+        h.explosive_blasts()[0].visual,
+        Some(AIR_FX),
+        "above the sea: the explosion effect"
+    );
+    // The next tick, and later ones, leave it standing too.
+    w.run(2.0);
+    assert_eq!(w.state.hazards.explosives().len(), 1);
+    // Nor does a mine's blast set it off.
+    let mut mine = vec![
+        now(
+            &w,
+            SimEventKind::MineDetonated {
+                unit: UnitId(0),
+                position: b,
+            },
+        ),
+        now(
+            &w,
+            SimEventKind::Explosion {
+                position: b,
+                strength: 100.0,
+            },
+        ),
+    ];
+    blast_triggers(&mut w.state, 0, &mut mine);
+    assert_eq!(w.state.hazards.explosives().len(), 1);
+}
+
+#[test]
+fn a_depth_charge_strikes_within_its_range_and_a_cargo_blast_strikes_nothing() {
+    let mut w = World::new();
+    w.boat(-2000.0, 0.0, 20.0);
+    let a = DVec3::new(0.0, -10.0, 0.0);
+    let b = DVec3::new(500.0, -10.0, 0.0);
+    assert!(w.state.hazards.add_explosive(explosive(1, a, 2.0)));
+    assert!(w.state.hazards.add_explosive(explosive(2, b, 2.0)));
+    // A ship's cargo going off on the second object's centre is another explosive's blast.
+    let mut events = vec![
+        now(
+            &w,
+            SimEventKind::CargoExploded {
+                unit: UnitId(0),
+                position: b,
+                strength: 100.0,
+            },
+        ),
+        now(
+            &w,
+            SimEventKind::Explosion {
+                position: b,
+                strength: 100.0,
+            },
+        ),
+        // A depth charge 10 m off the first's body, with a 12 m range.
+        now(
+            &w,
+            SimEventKind::DepthChargeDetonated {
+                position: a + DVec3::X * 12.0,
+                strength: 100.0,
+                range: 12.0,
+            },
+        ),
+    ];
+    blast_triggers(&mut w.state, 0, &mut events);
+    assert_eq!(w.state.hazards.explosives_gone(), &[1]);
+    assert_eq!(w.state.hazards.explosives()[0].key, 2);
+    // Past its range: nothing.
+    let mut far = vec![now(
+        &w,
+        SimEventKind::DepthChargeDetonated {
+            position: b + DVec3::X * 15.0,
+            strength: 100.0,
+            range: 12.0,
+        },
+    )];
+    blast_triggers(&mut w.state, 0, &mut far);
+    assert_eq!(w.state.hazards.explosives().len(), 1);
+}
+
+#[test]
+fn a_hull_touching_an_explosive_sets_it_off() {
+    let mut w = World::new();
+    let id = w.boat(0.0, 0.0, 20.0);
+    let half = w.state.damage.hull(id).unwrap().length / 2.0;
+    // 1 m past the bow with a 2 m body: touching.
+    assert!(
+        w.state
+            .hazards
+            .add_explosive(explosive(3, DVec3::new(half + 1.0, -20.0, 0.0), 2.0))
+    );
+    // 10 m past the stern: not touching.
+    assert!(
+        w.state
+            .hazards
+            .add_explosive(explosive(4, DVec3::new(-half - 10.0, -20.0, 0.0), 2.0))
+    );
+    w.run(0.1);
+    assert_eq!(w.state.hazards.explosives_gone(), &[3]);
+    assert_eq!(w.state.hazards.explosives().len(), 1);
+    assert!(w.state.damage.integrity(id) < 1.0);
+}
+
+#[test]
+fn a_detonated_explosive_stays_gone_after_a_load_and_old_saves_keep_every_object() {
+    let mut w = World::new();
+    let (_, _, at) = two_boats_and_an_explosive(&mut w);
+    let other = explosive(9, at + DVec3::new(0.0, 0.0, 500.0), 2.0);
+    assert!(w.state.hazards.add_explosive(other.clone()));
+    let mut events = vec![now(
+        &w,
+        SimEventKind::ShellBurst {
+            position: at,
+            air: false,
+        },
+    )];
+    blast_triggers(&mut w.state, 0, &mut events);
+    assert_eq!(w.state.hazards.explosives().len(), 1);
+    // The rebuild places both again; the load takes the one gone out.
+    let rebuild = || {
+        let mut fresh = HazardState {
+            config: w.state.hazards.config.clone(),
+            ..HazardState::default()
+        };
+        assert!(fresh.add_explosive(explosive(7, at, 2.0)));
+        assert!(fresh.add_explosive(other.clone()));
+        fresh
+    };
+    let mut fresh = rebuild();
+    // This tick's blasts are not saved.
+    w.state.hazards.blasts.clear();
+    w.state.hazards.explosive_blasts.clear();
+    let diff = crate::save::round_trip(&w.state.hazards, &mut fresh).unwrap();
+    assert_eq!(diff, None);
+    assert_eq!(fresh.explosives().len(), 1);
+    assert_eq!(fresh.explosives()[0].key, 9);
+    assert!(
+        !fresh.add_explosive(explosive(7, at, 2.0)),
+        "placed again later: stays gone"
+    );
+    // A save from before the explosive objects: every object stands.
+    let mut old = rebuild();
+    let empty = opensh_save::parse_value("{}").unwrap();
+    opensh_save::load_into(&mut old, &empty).unwrap();
+    assert_eq!(old.explosives().len(), 2);
+    assert!(old.explosives_gone().is_empty());
+}

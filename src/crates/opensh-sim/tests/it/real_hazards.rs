@@ -1,7 +1,8 @@
 //! Real-data tests for the hazards (`hazards`): the sizes taken from the data's mine, net
-//! and lifeboat models; every `[OrdnanceUnit N]` of the missions and campaign layers read
-//! into a field (counts as in `notes/formats/mis/sections.md`); and the slice scenario with a boat
-//! driven into a minefield and into a net, and a merchant sunk to put out its lifeboats;
+//! and lifeboat models; the objects that carry an explosive record, per set; every
+//! `[OrdnanceUnit N]` of the missions and campaign layers read into a field (counts as in
+//! `notes/formats/mis/sections.md`); and the slice scenario with a boat driven into a
+//! minefield and into a net, and a merchant sunk to put out its lifeboats;
 //! a survey of point-blank depth charges and mines, surfaced and dived (slow: several
 //! minutes in release).
 //! Ignored by default; run from `src/` with the three data roots set:
@@ -78,6 +79,107 @@ fn real_hazards_models() {
         if c.survivors {
             assert!(!c.lifeboats.is_empty(), "{label}");
             assert!(c.raft_drift[0].time > 0.0, "{label}");
+        }
+    });
+}
+
+/// The data's objects that carry an explosive record (an `Explossive` controller in a
+/// damage file), per set: stock only the mine; the packs the mine, the aerial bomb's library
+/// model and one air-folder class (a land-layer unit, `UnitType` 306). Every record has an
+/// effect range and both its effects in the particle library; the explosive objects built
+/// from the mine's and the air-folder class's models have a body.
+#[test]
+#[ignore]
+fn real_hazards_explosive_objects_per_set() {
+    par_sets(|label, vfs| {
+        let library =
+            opensh_assets::shared::scene(vfs, opensh_assets::particle_gen::PARTICLE_LIBRARY)
+                .expect("particle library");
+        let mut found = Vec::new();
+        for e in vfs.files_with_extension("zon") {
+            let Ok(bytes) = vfs.read(&e.path) else {
+                continue;
+            };
+            if !bytes.windows(10).any(|w| w == b"Explossive") {
+                continue;
+            }
+            let record = hazards::explosive_record(vfs, &e.path)
+                .unwrap_or_else(|| panic!("{label}: {} has no readable record", e.path));
+            let d = record.damage;
+            eprintln!(
+                "{label}: {} effect {}-{}, AP {}, radii {} / {} m, effects {:?} {:?}",
+                e.path,
+                d.min_effect,
+                d.max_effect,
+                d.penetration,
+                d.min_radius,
+                d.max_radius,
+                record.explosion_effect,
+                record.water_effect
+            );
+            assert!(
+                d.max_effect >= d.min_effect && d.min_effect > 0.0,
+                "{label}"
+            );
+            assert!(
+                d.max_radius >= d.min_radius && d.max_radius > 0.0,
+                "{label}"
+            );
+            for fx in [record.explosion_effect, record.water_effect] {
+                let id = fx.unwrap_or_else(|| panic!("{label}: {} lacks an effect", e.path));
+                let gens = opensh_assets::particle_gen::effect(
+                    &library,
+                    opensh_formats::container::ObjectId(id),
+                );
+                assert!(!gens.is_empty(), "{label}: effect {id} not in the library");
+            }
+            found.push(e.path.to_ascii_lowercase());
+        }
+        found.sort();
+        let library_files: Vec<&str> = found
+            .iter()
+            .map(String::as_str)
+            .filter(|p| p.starts_with("data/library/"))
+            .collect();
+        let air: Vec<&String> = found
+            .iter()
+            .filter(|p| p.starts_with("data/air/"))
+            .collect();
+        if label == "stock" {
+            assert_eq!(
+                found,
+                vec!["data/library/navalmine.zon".to_string()],
+                "{label}"
+            );
+        } else {
+            assert_eq!(
+                library_files,
+                vec!["data/library/aerialbomb.zon", "data/library/navalmine.zon"],
+                "{label}"
+            );
+            assert_eq!(air.len(), 1, "{label}: {air:?}");
+            assert_eq!(found.len(), 3, "{label}: {found:?}");
+        }
+        // The objects built from the models: the mine's body as the minefields measure it.
+        let mine = hazards::Explosive::from_model(
+            vfs,
+            "data/Library/NavalMine.dat",
+            1,
+            "mine",
+            DVec3::ZERO,
+        )
+        .expect("the mine model is an explosive");
+        assert!(
+            (1.0..3.0).contains(&mine.radius),
+            "{label}: {}",
+            mine.radius
+        );
+        for zon in air {
+            let model = opensh_vfs::sibling(zon, "dat");
+            let e = hazards::Explosive::from_model(vfs, &model, 2, "air", DVec3::ZERO)
+                .unwrap_or_else(|| panic!("{label}: {model} gives no explosive"));
+            eprintln!("{label}: the air-folder class's body {:.1} m", e.radius);
+            assert!(e.radius > 1.0, "{label}");
         }
     });
 }

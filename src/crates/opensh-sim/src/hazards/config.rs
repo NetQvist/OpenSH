@@ -124,11 +124,22 @@ pub(super) fn controller_value(vfs: &Vfs, path: &str, class: &str, key: &str) ->
     first_controller(vfs, path, class, |t| t.number(key))
 }
 
-/// The mine's damage record (`Explossive` `AmmoDamageInfo` in [`MINE_DAMAGE_FILE`]).
+/// The mine's damage record (`Explossive` `AmmoDamageInfo` in [`MINE_DAMAGE_FILE`]; the
+/// explosive record of [`super::explosives::explosive_record`]).
 pub fn mine_damage(vfs: &Vfs) -> Option<AmmoDamage> {
-    first_controller(vfs, MINE_DAMAGE_FILE, "Explossive", |t| {
-        Some(crate::guns::data::ammo_damage(t, "AmmoDamageInfo.")).filter(|d| d.max_effect > 0.0)
-    })
+    super::explosives::explosive_record(vfs, MINE_DAMAGE_FILE).map(|r| r.damage)
+}
+
+/// The farthest extent (m) of model `path`'s geometry from its origin, along any axis;
+/// `None` if it does not load or has no geometry.
+pub(super) fn model_radius(vfs: &Vfs, path: &str) -> Option<f64> {
+    let mut cache = opensh_assets::AssetCache::default();
+    let mut b = opensh_assets::ModelBuilder::new(vfs, &mut cache);
+    b.set_geometry_only(true);
+    b.add_file(path, glam::Mat4::IDENTITY).ok()?;
+    let bounds = b.finish().bounds()?;
+    let r = bounds.min.abs().max(bounds.max.abs()).max_element();
+    (r.is_finite() && r > 0.0).then_some(f64::from(r))
 }
 
 /// The `VisibleUnderWater` flag (`Under`) of node `node` in `path` or the nearest of its

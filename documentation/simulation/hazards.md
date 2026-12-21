@@ -2,8 +2,9 @@
 
 ## Hazards and aftermath
 
-Module `hazards` (`src/crates/opensh-sim/src/hazards/`: `field` minefields and nets, `survivors`,
-`save`), run after collisions. In play: minefields guard harbour approaches and
+Module `hazards` (`src/crates/opensh-sim/src/hazards/`: `field` minefields and nets, `explosives`
+explosive objects, `survivors`, `save`), run after collisions; its blasts' pass (`blast_triggers`)
+runs after the escorts' tick. In play: minefields guard harbour approaches and
 channels, touching a mine does heavy damage and often sinks the boat; nets block entrances at
 depth, stop and damage the boat, the way past is the gap or over on the surface; a sinking
 ship puts out lifeboats and men in the water that drift for a while, atmosphere only (the
@@ -102,6 +103,7 @@ surfaced. No
   compares the two tick by tick. Hazards in the packs' soak leaving Brest (about 80
   units): 0.11–0.22 → below 0.02 ms a tick under the bench lock (0.21–0.29 → 0.02–0.03
   ms on a loaded machine; `documentation/simulation/performance.md`, "Performance").
+- *Explosive objects* (`hazards::explosives`, below).
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a
@@ -153,7 +155,9 @@ surfaced. No
   play inside a minefield hostile to it; it passes that field's mines until it is clear of
   every such field (`hazards::enter_play`, `HazardState::passing`).
 - *Saves*: section `hazards` (fields, set-off mines, net contacts, survivors, launched ships,
-  the lifeboat count, the units passing a field (older saves: none); the config is rebuilt; a save without the count counts the boats
+  the lifeboat count, the units passing a field (older saves: none), the keys of the explosive
+  objects gone (older saves: none, every object stands); the config and the standing explosive
+  objects are rebuilt (those gone are taken out again); a save without the count counts the boats
   afloat).
 - *Reports*: the mine and net reports (`opensh_gamesound::speech`) are text only: no set's speech
   files have a mine or net line (searched).
@@ -208,3 +212,59 @@ against 8 in OAE (and 8 dived in every set; why the surfaced crew gives fewer me
 checked), and that, more than the blast, is why surfaced GWX and stock boats fare worse than dived ones here. Open:
 GWX should usually be lost to one mine even when surfacing, and a boat hit
 on the surface should fare better than one hit dived.
+
+## Explosive objects
+
+Module `hazards::explosives`. An object of the scene whose model carries the data's `Explossive`
+record goes off once when it is struck, damages the ships and boats in its radius and is gone.
+
+- *Which*: any object placed with `HazardState::add_explosive(Explosive)` under a stable key
+  (`Explosive::from_model(vfs, model, key, name, position)`: the record from the model's damage
+  file beside it, `explosive_record`, *data*: `AmmoDamageInfo` `MinEF`, `MaxEF`, `AP`,
+  `MinRadius`, `MaxRadius`, `Explosion_Effect`, `Water_Effect`; the body radius from the model's
+  geometry, its farthest extent from its origin). The data's records (test
+  `real_hazards_explosive_objects_per_set`): stock has one, the mine (`NavalMine.zon`); OAE and
+  GWX the mine, the aerial bomb's library model (`AerialBomb.zon`: the air stores, which go off
+  by their own rule) and one air-folder class, the barrage balloon (a land-layer unit,
+  `UnitType` 306, effect 200-320, 2 / 40 m). OpenSH places no balloons yet, so in play the mines
+  are the only explosive objects, and they keep their own rules (above); the rule is built and
+  tested for any object. Every record links the particle library's `@Depthcharge_explosion` and
+  `@Depthcharge_deepwater`.
+- *Struck* (*ours*: the data gives no trigger radius): a weapon going off within the object's
+  body radius this tick (a shell's hit or burst in the air or on the water, a land gun's hit, a
+  torpedo's, air torpedo's or bomb's hit, any other `Explosion` that is not another explosive's:
+  a mine's or a ship's cargo going off), a depth charge within its `explosion_range` (*data*) of
+  the body (as it sets off mines), a hull at full detail touching it (the mines' contact test: its centre within the
+  hull's keel-to-top height and its body within reach of the hull's outline), or an aircraft
+  whose position lies within its body.
+- *Once*: the pass (`blast_triggers`, after the mines' blasts and before damage) first finds the
+  objects struck, from the tick's events before it and where the hulls and aircraft are, then
+  sets each off in key order: the object leaves the scene in the same pass, its key goes to
+  `explosives_gone()`, and it is set off by key only while it stands, so it cannot go off
+  twice, deal damage twice or be hit once gone.
+- *Blast*: an `Explosion` at the object (strength on the torpedo scale, as a mine's) and a blast
+  for the damage model (`blasts()`: the effect drawn between `MinEF` and `MaxEF` from the
+  scenario seed, the object's key and the tick), applied by `damage` exactly as a mine's: a boat
+  by the record's fall-off (whole within `MinRadius`, 1 / s² out to `MaxRadius`) against the
+  hull's armour bar, a ship by the explosion fall-off out to `MaxRadius`; nothing past
+  `MaxRadius`. `explosive_blasts()` lists the objects set off this tick with the effect to play:
+  `Water_Effect` for an object at or below the sea's surface, `Explosion_Effect` above it.
+- *No chains* (*ours*): an explosion never sets off another explosive. The strikes are read
+  before any object of the pass goes off, and a mine's or a ship's cargo's blast is never one; the mines' pass runs
+  first, so an object's blast sets off no mine either. An object inside another's blast, its
+  centre even within the other's body, stands.
+- *Saved*: the keys gone; the rebuild places the objects again and the load takes those gone
+  out, and an object placed again under a key that went off is refused, so a detonated object
+  stays gone. A save without the keys loads with every object standing.
+
+Tests (`hazards/tests.rs`): one shell burst beside an object 10 m off a boat's bow gives one
+`Explosion` and one blast (effect 200-320, the water effect under water), damages that boat,
+leaves a boat whose stern is `MaxRadius` + 1 m off untouched and removes the object; the same
+shell again does nothing; the same scenario draws the same blast; of two objects 3 m apart
+(the second's 4 m body holding the first's centre) the one struck goes off (the air effect
+above the sea) and the other stands, then and later, and a mine's blast at its centre does not
+set it off; a boat's bow touching an object sets it off and damages the boat, one 10 m off the
+stern stands; a save keeps the object gone through the rebuild (refused if placed again) and a
+save without the keys keeps both standing. Real data (`tests/it/real_hazards.rs`,
+`real_hazards_explosive_objects_per_set`): the records per set as above, both effects in the
+particle library, the mine's body 1-3 m and the balloon's from its model.
