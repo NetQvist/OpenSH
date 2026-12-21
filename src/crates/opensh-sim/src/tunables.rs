@@ -147,6 +147,12 @@ tunables! {
     /// The weight of the formation's course against the way out from its centre in the direction a screen escort sweeps out.
     ConvoySweepAhead = "convoy.sweep_ahead_share",
         crate::convoy::SWEEP_AHEAD_SHARE, 0.0, 2.0, "x", Guess;
+    /// How long an AI ship following a coast may come no nearer her waypoint before she takes the next one.
+    CoastProgressTime = "ai.coast_progress_time",
+        crate::ai::COAST_PROGRESS_TIME, 60.0, 7200.0, "s", Guess;
+    /// How far the rays reach that choose the side an AI ship rounds the land on.
+    CoastProbe = "avoid.coast_probe",
+        crate::avoid::COAST_PROBE, 500.0, 20000.0, "m", Guess;
     /// How often an aircraft's homing torpedo checks whether it reaches the boat.
     AirHomingCheckInterval = "air.homing_check_interval",
         crate::air::homing::CHECK_INTERVAL, 0.05, 60.0, "s", Guess;

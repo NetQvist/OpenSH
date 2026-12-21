@@ -1,10 +1,16 @@
 //! AI collision avoidance (`avoid`): a 15-ship convoy with 4 weaving escorts runs 2 hours,
-//! including a 40° turn, without a collision.
+//! including a 40° turn, without a collision; coast routing on synthetic sea floors (a
+//! peninsula, an island, a lagoon, a narrow inlet): an AI ship reaches or gives up her
+//! waypoint, never stops for good, never shuttles ahead and astern (nor back into an inlet
+//! she backed out of), never grounds.
+
+use std::sync::Arc;
 
 use glam::DVec3;
 use opensh_sim::ai::{Route, Waypoint, ZigLeg, ZigZag};
 use opensh_sim::asw;
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
+use opensh_sim::seabed::SeabedSource;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step};
 
@@ -223,4 +229,279 @@ fn escorts_turning_together_keep_clear() {
         worst = worst.min(closest);
     }
     println!("closest of all {worst:.0} m");
+}
+
+/// A synthetic sea floor: `depth(x, z)` in metres (negative: land).
+#[derive(Debug, Clone, Copy)]
+struct Chart(fn(f64, f64) -> f64);
+
+impl SeabedSource for Chart {
+    fn depth_at(&self, x: f64, z: f64) -> Option<f64> {
+        Some((self.0)(x, z))
+    }
+}
+
+/// The floor `d` metres out from the shore (negative: inland): 10 m above the sea on land,
+/// sloping down 1 in 5 to 60 m, so the cargo ship's 8.5 m keel (plus the shoal margin's
+/// metre) needs about 100 m off the shore.
+fn shore(d: f64) -> f64 {
+    if d <= 0.0 {
+        -10.0
+    } else {
+        (-10.0 + 0.2 * d).min(60.0)
+    }
+}
+
+/// A peninsula from the west: land x < 1500 m, −3000 < z < −2000 m.
+fn peninsula(x: f64, z: f64) -> f64 {
+    let dx = (x - 1500.0).max(0.0);
+    let dz = (-3000.0 - z).max(z + 2000.0).max(0.0);
+    shore(dx.hypot(dz))
+}
+
+/// An island of 1 km radius round (0, −3000).
+fn island(x: f64, z: f64) -> f64 {
+    shore(x.hypot(z + 3000.0) - 1000.0)
+}
+
+/// A ring of land from 800 to 1300 m round (0, −6000), deep water inside.
+fn lagoon(x: f64, z: f64) -> f64 {
+    let r = x.hypot(z + 6000.0);
+    shore((800.0 - r).max(r - 1300.0))
+}
+
+/// The open sea south of z = 0 and an inlet 500 m wide running 2.5 km north into the land.
+fn inlet(x: f64, z: f64) -> f64 {
+    let in_inlet = x.abs() < 250.0 && z > -2500.0;
+    let d = if z > 0.0 || in_inlet {
+        // Out from the nearest shore of the water.
+        let sea = if z > 0.0 { z } else { 0.0 };
+        let channel = if in_inlet {
+            (250.0 - x.abs()).min(z + 2500.0)
+        } else {
+            0.0
+        };
+        let open = if z > 0.0 && x.abs() >= 250.0 {
+            z
+        } else {
+            f64::INFINITY
+        };
+        sea.max(channel).min(open)
+    } else {
+        // Inland: minus the distance to the water.
+        let to_sea = -z;
+        let to_channel = (x.abs() - 250.0).max(0.0).hypot((-2500.0 - z).max(0.0));
+        -to_sea.min(to_channel)
+    };
+    shore(d)
+}
+
+/// What a coast run saw.
+#[derive(Debug, Default)]
+struct CoastRun {
+    /// Waypoints reached, and the index steered for at the end.
+    reached: u32,
+    next: usize,
+    /// Seconds into the run the helmsman first steered past waypoint 0.
+    passed_first: Option<f64>,
+    /// The longest time she lay stopped (s).
+    longest_stop: f64,
+    /// Changes between going ahead and going astern.
+    reversals: u32,
+    /// The shallowest water under her midships (m) and the floor contacts.
+    shallowest: f64,
+    contacts: usize,
+    /// Seconds she backed off astern.
+    astern: f64,
+}
+
+/// The cargo ship spawned at `at` heading `heading`° at `speed` m/s on `chart`, sailing the
+/// `waypoints` at 10 kt, run for `minutes`.
+fn coast_run(
+    chart: fn(f64, f64) -> f64,
+    at: DVec3,
+    heading: f64,
+    speed: f64,
+    waypoints: &[DVec3],
+    minutes: f64,
+) -> CoastRun {
+    let mut state = SimState::new(5);
+    let class = state.add_class(cargo());
+    let id = state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body {
+            position: at,
+            heading: heading.to_radians(),
+            speed,
+            ..Body::default()
+        },
+    );
+    state.set_seabed(Some(Arc::new(Chart(chart))));
+    let leg = 10.0 * KNOT;
+    state.ai.set_route(
+        id,
+        Route::new(
+            waypoints.iter().map(|&p| Waypoint::new(p, leg)).collect(),
+            leg,
+        ),
+    );
+    let mut run = CoastRun {
+        shallowest: f64::INFINITY,
+        ..CoastRun::default()
+    };
+    let mut events = Vec::new();
+    let (mut stopped, mut going) = (0.0, 0.0f64);
+    let ticks = (minutes * 60.0 * 20.0) as u64;
+    for t in 0..ticks {
+        step(&mut state, &[], &mut events);
+        let b = state.bodies[id.index()];
+        let h = state.ai.helmsman(id).expect("her helmsman");
+        if run.passed_first.is_none() && (h.next > 0 || h.finished) {
+            run.passed_first = Some(t as f64 / 20.0);
+        }
+        if b.speed.abs() < 0.3 {
+            stopped += 0.05;
+            run.longest_stop = run.longest_stop.max(stopped);
+        } else {
+            stopped = 0.0;
+            let dir = b.speed.signum();
+            if going != 0.0 && dir != going {
+                run.reversals += 1;
+            }
+            going = dir;
+        }
+        if state.avoid.backing(id) {
+            run.astern += 0.05;
+        }
+        run.shallowest = run.shallowest.min(chart(b.position.x, b.position.z));
+    }
+    let h = state.ai.helmsman(id).unwrap();
+    run.reached = h.reached;
+    run.next = h.next;
+    run.contacts = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::SeabedContact { unit, .. } if unit == id))
+        .count();
+    let b = state.bodies[id.index()];
+    println!(
+        "{run:?}, at ({:.0}, {:.0}) {:.2} m/s, damage {:.3}",
+        b.position.x,
+        b.position.z,
+        b.speed,
+        state.damage.integrity(id)
+    );
+    assert_eq!(state.damage.integrity(id), 1.0);
+    run
+}
+
+/// Never stopped for good, never shuttling, never aground.
+fn assert_kept_going(run: &CoastRun) {
+    assert_eq!(run.contacts, 0, "{run:?}");
+    assert!(run.shallowest > 9.0, "{run:?}");
+    assert!(run.longest_stop < 240.0, "{run:?}");
+    assert!(run.reversals <= 2, "{run:?}");
+}
+
+/// A peninsula between the ship and her waypoint 8 km north: she rounds its tip and
+/// reaches the waypoint.
+#[test]
+fn coast_a_ship_rounds_a_peninsula_to_her_waypoint() {
+    let run = coast_run(
+        peninsula,
+        DVec3::ZERO,
+        0.0,
+        10.0 * KNOT,
+        &[DVec3::new(0.0, 0.0, -8000.0)],
+        60.0,
+    );
+    assert_kept_going(&run);
+    assert_eq!(run.reached, 1, "{run:?}");
+}
+
+/// A waypoint on an island: once the shore blocks her she takes the next waypoint at once
+/// (well before the progress timer) and reaches it round the island.
+#[test]
+fn coast_a_waypoint_on_land_is_given_up() {
+    let run = coast_run(
+        island,
+        DVec3::ZERO,
+        0.0,
+        10.0 * KNOT,
+        &[DVec3::new(0.0, 0.0, -3000.0), DVec3::new(0.0, 0.0, -9000.0)],
+        50.0,
+    );
+    assert_kept_going(&run);
+    let passed = run.passed_first.expect("waypoint 0 given up");
+    assert!(
+        passed < opensh_sim::ai::COAST_PROGRESS_TIME / 2.0,
+        "{run:?}"
+    );
+    assert_eq!((run.reached, run.next), (1, 2), "{run:?}");
+}
+
+/// A waypoint in a lagoon closed by a ring of land: she follows the ring, comes no nearer
+/// and gives the waypoint up after the progress timer, then reaches the next one.
+#[test]
+fn coast_a_waypoint_past_closed_water_is_given_up_after_the_timer() {
+    let run = coast_run(
+        lagoon,
+        DVec3::ZERO,
+        0.0,
+        10.0 * KNOT,
+        &[
+            DVec3::new(0.0, 0.0, -6000.0),
+            DVec3::new(0.0, 0.0, -12_000.0),
+        ],
+        70.0,
+    );
+    assert_kept_going(&run);
+    let passed = run.passed_first.expect("waypoint 0 given up");
+    assert!(passed >= opensh_sim::ai::COAST_PROGRESS_TIME, "{run:?}");
+    assert_eq!((run.reached, run.next), (1, 2), "{run:?}");
+}
+
+/// A ship stopped at the head of an inlet too narrow to turn in, her waypoint out at sea
+/// astern (the first one, inland, given up): she backs out of the inlet astern, then turns
+/// and reaches it, rather than stop for good.
+#[test]
+fn coast_a_ship_backs_out_of_an_inlet_too_narrow_to_turn_in() {
+    let run = coast_run(
+        inlet,
+        DVec3::new(0.0, 0.0, -2000.0),
+        0.0,
+        0.0,
+        &[DVec3::new(0.0, 0.0, -8000.0), DVec3::new(0.0, 0.0, 6000.0)],
+        80.0,
+    );
+    assert_kept_going(&run);
+    assert!(run.astern > 60.0, "{run:?}");
+    assert_eq!(run.reached, 1, "{run:?}");
+}
+
+/// The inlet's land a band 3 km wide (−3000 < z < 0), with the open sea beyond it too.
+fn isthmus(x: f64, z: f64) -> f64 {
+    inlet(x, z).max(shore(-3000.0 - z))
+}
+
+/// Bound at 10 kt up the inlet for a waypoint beyond the land, she runs in until her turn no
+/// longer fits, backs out, and then keeps out of it (no going back in, though the way up
+/// it looks clear again from its mouth); the waypoint she comes no nearer is given up, and
+/// she turns about and reaches the next one out at sea.
+#[test]
+fn coast_a_ship_keeps_out_of_an_inlet_she_backed_out_of() {
+    let run = coast_run(
+        isthmus,
+        DVec3::new(0.0, 0.0, 1500.0),
+        0.0,
+        10.0 * KNOT,
+        &[DVec3::new(0.0, 0.0, -8000.0), DVec3::new(0.0, 0.0, 9000.0)],
+        90.0,
+    );
+    assert_kept_going(&run);
+    assert!(run.astern > 60.0, "{run:?}");
+    assert_eq!((run.reached, run.next), (1, 2), "{run:?}");
 }

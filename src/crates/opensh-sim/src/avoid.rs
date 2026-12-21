@@ -26,8 +26,18 @@
 //! bow over [`SHOAL_LOOK_AHEAD`] meets such water is unsafe; one exempt from the floor
 //! (it started in a harbour the 1 km relief makes too shallow) avoids only water shallower
 //! than where it is. So a
-//! ship whose course leads onto a bank turns along it or stops short of it rather than run
-//! aground.
+//! ship whose course leads onto a bank turns along it rather than run aground.
+//!
+//! Coast routing (`Coast`): while the floor blocks a unit's wanted course she rounds the land
+//! on one side, chosen once by probing the water either way ([`Shoal::pick_side`]: the side
+//! whose first clear ray leaves the shorter way on to her goal), and keeps the blocked side
+//! at the shoal margin by taking the smallest clear offset on that side. A stop is then only
+//! a brake: any safe course under way beats it, and a ship with no safe course ahead backs
+//! off astern along her own track (going on astern a hull length past the first clear turn,
+//! so she does not shuttle) before she turns away, and keeps out of the dead end while she
+//! remembers it ([`DeadEnd`]). The helmsman (`ai`) takes the next
+//! waypoint when the one steered for lies on land or she makes no progress towards it for a
+//! while (`ai::COAST_PROGRESS_TIME`).
 
 mod save;
 
@@ -82,6 +92,36 @@ const SHOAL_STEP: f64 = 50.0;
 /// Closing on a barrier slower than this (m/s) still counts as running along it (the
 /// tolerance of the fan's course steps).
 const ALONG_TOLERANCE: f64 = 0.05;
+/// How far the rays that choose the side to round the land on reach (m; tunable
+/// `avoid.coast_probe`). *Guess* (a few look-ahead tracks: far enough to see past a
+/// headland's tip, short enough that a channel's rays still clear).
+pub const COAST_PROBE: f64 = 3000.0;
+/// A wanted course that turns more than this (rad) between two checks (a new waypoint, a
+/// zig-zag leg) chooses the side to round the land on again (*ours*).
+const COAST_REPICK: f64 = std::f64::consts::FRAC_PI_4;
+/// Extra offsets tried on the side a unit rounds the land on (degrees, signed by the side),
+/// so she can follow a coast round to the reverse course (*ours*).
+const COAST_OFFSETS: [f64; 6] = [75.0, 105.0, 120.0, 135.0, 150.0, 165.0];
+/// Extra cost of a course on the other side while rounding the land: taken only when nothing
+/// on her side is safe (*ours*).
+const COAST_WRONG_SIDE_COST: f64 = 6.0;
+/// Cost taken off the course a unit holds while rounding the land, while it stays safe
+/// (*ours*: a little more than one step of the fan, [`COST_PER_OFFSET_DEG`]).
+const COAST_SWITCH_COST: f64 = 0.3;
+/// Cost of backing off astern while rounding the land: above any safe course ahead (*ours*).
+const COAST_ASTERN_COST: f64 = 20.0;
+/// Extra cost of a stop while rounding the land: a brake only, below backing off (*ours*).
+const COAST_STOP_COST: f64 = 30.0;
+/// After backing off, the least turn off the heading she backed on (rad) of a course she goes
+/// ahead on, until she is [`COAST_PROBE`] from where she began to back off or her wanted
+/// course is clear and turned that far (*ours*: she backed out because the water that way is
+/// closed; [`DeadEnd`]).
+const COAST_TURN_AWAY: f64 = std::f64::consts::FRAC_PI_2;
+/// Share of the wanted speed a unit backs off at (*ours*: the slowest share of [`SPEEDS`]
+/// under way).
+const ASTERN_SHARE: f64 = 0.3;
+/// No backing off slower than this (m/s): a unit that wants (almost) no way stops.
+const ASTERN_LEAST: f64 = 0.05;
 
 /// Course offsets tried, in order of preference (degrees; + = starboard).
 const OFFSETS: [f64; 13] = [
@@ -103,17 +143,57 @@ struct Row {
     active: bool,
 }
 
+/// One unit's coast routing memory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Coast {
+    /// The side she rounds the land on (+1 starboard, −1 port); 0 while the floor does not
+    /// block her wanted course.
+    side: f64,
+    /// Her wanted course at the last check (rad).
+    course: f64,
+    /// She is backing off astern.
+    astern: bool,
+    /// The dead end she last backed out of, while she remembers it.
+    dead_end: Option<DeadEnd>,
+}
+
+/// Where a unit began to back off astern (midships, x and z in m) and her heading then
+/// (rad): the way into a dead end. While she remembers it (until she is [`COAST_PROBE`]
+/// from it, her wanted course is clear and at least [`COAST_TURN_AWAY`] off that heading, or
+/// a stop is all that is left to her) no course ahead within [`COAST_TURN_AWAY`] of the
+/// heading is safe, so she does not go back in (*ours*).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct DeadEnd {
+    x: f64,
+    z: f64,
+    heading: f64,
+}
+
 /// Avoidance memory of every unit (`SimState::avoid`).
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AvoidState {
     rows: Vec<Row>,
+    /// Coast routing, one row per unit.
+    coast: Vec<Coast>,
 }
 
 impl AvoidState {
     /// True while unit `id` is steering clear of another hull.
     pub fn active(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.active)
+    }
+
+    /// True while the sea floor blocks unit `id`'s wanted course and she follows the coast
+    /// round it.
+    pub fn coasting(&self, id: UnitId) -> bool {
+        self.coast.get(id.index()).is_some_and(|c| c.side != 0.0)
+    }
+
+    /// True while unit `id` backs off astern from a coast.
+    pub fn backing(&self, id: UnitId) -> bool {
+        self.coast.get(id.index()).is_some_and(|c| c.astern)
     }
 
     /// The course and speed unit `id`'s helmsman last ordered (what avoidance and
@@ -294,6 +374,18 @@ struct Shoal<'a> {
     seabed: &'a crate::seabed::SeabedState,
     /// The bow (x, z).
     bow: DVec2,
+    /// The stern (x, z): where a track astern starts.
+    stern: DVec2,
+    /// Metres added to every track under way ahead: a hull length while she backs off, so
+    /// she backs on past the first turn that clears (*ours*), else 0.
+    slack: f64,
+    /// How far abeam of the track the water is also checked: a quarter of her length (*ours*:
+    /// her bow and stern swing about the pivot in a turn, and the helm does not hold the
+    /// planned arc to the metre).
+    berth: f64,
+    /// The least water allowed [`Shoal::berth`] abeam of the track, starboard then port
+    /// ([`Shoal::shallow_abeam`]).
+    abeam: [f64; 2],
     /// The least water the track may cross (m).
     need: f64,
     /// Her speed now (m/s): she cannot stop at once ([`SHOAL_BRAKE`]).
@@ -307,8 +399,9 @@ struct Shoal<'a> {
 }
 
 impl<'a> Shoal<'a> {
-    /// The shoal check for unit `id` (`None`: no floor, a submerged boat, or not a hull).
-    fn of(state: &'a SimState, me: &Hull) -> Option<Self> {
+    /// The shoal check for unit `id` (`None`: no floor, a submerged boat, or not a hull),
+    /// with `slack` metres added to the tracks under way ahead.
+    fn of(state: &'a SimState, me: &Hull, slack: f64) -> Option<Self> {
         if !state.seabed.has_source() {
             return None;
         }
@@ -323,7 +416,8 @@ impl<'a> Shoal<'a> {
         let at = body.speed.max(SHOAL_TURN_SPEED);
         let turn = SHOAL_TURN_SHARE * steer.steady_rate(SHIP_MAX_RUDDER, at).abs() / at;
         let f = body.forward();
-        let bow = me.position + DVec2::new(f.x, f.z).normalize_or_zero() * me.half_length;
+        let ahead = DVec2::new(f.x, f.z).normalize_or_zero() * me.half_length;
+        let bow = me.position + ahead;
         // Exempt from the floor (it started where the relief is too shallow for it): only
         // water shallower than here is a shoal.
         let mut need = keel + SHOAL_MARGIN;
@@ -331,9 +425,19 @@ impl<'a> Shoal<'a> {
             let here = state.seabed.depth_at(bow.x, bow.y).unwrap_or(f64::INFINITY);
             need = need.min(here - SHOAL_MARGIN);
         }
+        let berth = me.half_length / 2.0;
+        let side = velocity(body.heading + std::f64::consts::FRAC_PI_2, berth);
+        let least = |q: DVec2| {
+            let now = state.seabed.depth_at(q.x, q.y).unwrap_or(f64::INFINITY);
+            need.min(now - SHOAL_MARGIN)
+        };
         Some(Self {
             seabed: &state.seabed,
             bow,
+            stern: me.position - ahead,
+            slack,
+            berth,
+            abeam: [least(bow + side), least(bow - side)],
             need,
             speed: body.speed.max(0.0),
             heading: body.heading,
@@ -347,10 +451,10 @@ impl<'a> Shoal<'a> {
     /// that a slow track still sees the water she needs to turn about in (*ours*), plus the
     /// way she still carries, her present speed over [`SHOAL_BRAKE`]) to the first shoal
     /// less the track's length (negative: unsafe), infinite when the track stays in deep
-    /// enough water.
+    /// enough water. Under way the track is longer by [`Shoal::slack`].
     fn margin(&self, course: f64, speed: f64) -> f64 {
         let run = if speed > 0.0 {
-            (speed * SHOAL_LOOK_AHEAD).max(std::f64::consts::PI / self.turn.max(1e-9))
+            (speed * SHOAL_LOOK_AHEAD).max(std::f64::consts::PI / self.turn.max(1e-9)) + self.slack
         } else {
             0.0
         };
@@ -370,16 +474,101 @@ impl<'a> Shoal<'a> {
             let swing = turn.clamp(-per_metre * step, per_metre * step);
             p += velocity(heading + swing / 2.0, step);
             heading += swing;
-            if self
-                .seabed
-                .depth_at(p.x, p.y)
-                .is_some_and(|d| d < self.need)
-            {
+            if self.shallow(p) || self.shallow_abeam(p, heading) {
                 return s - len - SHOAL_STEP;
             }
         }
         f64::INFINITY
     }
+
+    /// Whether the water [`Shoal::berth`] abeam of a track point `p` (heading `heading`) on
+    /// either side is too shallow: shallower than she needs and than it is abeam of her bow
+    /// now less [`SHOAL_MARGIN`] (a ship already close along a shore may run along it, not
+    /// close it).
+    fn shallow_abeam(&self, p: DVec2, heading: f64) -> bool {
+        let side = velocity(heading + std::f64::consts::FRAC_PI_2, self.berth);
+        [(p + side, self.abeam[0]), (p - side, self.abeam[1])]
+            .into_iter()
+            .any(|(q, least)| self.seabed.depth_at(q.x, q.y).is_some_and(|d| d < least))
+    }
+
+    /// Whether the water at `p` is too shallow for her.
+    fn shallow(&self, p: DVec2) -> bool {
+        self.seabed
+            .depth_at(p.x, p.y)
+            .is_some_and(|d| d < self.need)
+    }
+
+    /// How far a straight line from `from` along `course` runs in deep enough water, up to
+    /// `len` (m; floor samples every [`SHOAL_STEP`]).
+    fn free_run(&self, from: DVec2, course: f64, len: f64) -> f64 {
+        let n = (len / SHOAL_STEP).ceil().max(1.0) as u32;
+        let step = len / f64::from(n);
+        let dir = velocity(course, 1.0);
+        for k in 1..=n {
+            let s = step * f64::from(k);
+            if self.shallow(from + dir * s) {
+                return s - step;
+            }
+        }
+        len
+    }
+
+    /// The clearance margin of backing off astern at `speed` (m/s, > 0) on her heading (as
+    /// [`Shoal::margin`]): the way she still carries ahead (her present speed over
+    /// [`SHOAL_BRAKE`], straight on from the bow) and the track astern from the stern (the
+    /// speed over [`SHOAL_LOOK_AHEAD`]) must both stay in deep enough water.
+    fn astern_margin(&self, speed: f64) -> f64 {
+        let ahead = self.speed * SHOAL_BRAKE;
+        let back = speed * SHOAL_LOOK_AHEAD;
+        let free_ahead = self.free_run(self.bow, self.heading, ahead);
+        let free_back = self.free_run(self.stern, self.heading + std::f64::consts::PI, back);
+        if free_ahead < ahead || free_back < back {
+            (free_ahead - ahead).min(free_back - back) - SHOAL_STEP
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// The side (+1 starboard, −1 port) to round the land on when the floor blocks the
+    /// wanted `course`: rays from the bow every 15° off the course on either side, `probe`
+    /// metres long; of those that stay in deep enough water all the way, the one that leaves
+    /// the shortest way on to `goal` (its length plus the straight line from its end; without
+    /// a goal a point `probe` ahead on the course) decides; without a clear ray on either
+    /// side, or with both alike (within a sample), the side with more open water along its
+    /// rays; then starboard.
+    fn pick_side(&self, course: f64, goal: Option<DVec2>, probe: f64) -> f64 {
+        let goal = goal.unwrap_or(self.bow + velocity(course, probe));
+        let mut sides = [(f64::INFINITY, 0.0); 2]; // (shortest way, open water)
+        for (k, side) in [1.0, -1.0].into_iter().enumerate() {
+            for step in 1..=12 {
+                let c = course + side * (15.0 * f64::from(step)).to_radians();
+                let free = self.free_run(self.bow, c, probe);
+                sides[k].1 += free;
+                if free >= probe {
+                    let end = self.bow + velocity(c, probe);
+                    sides[k].0 = sides[k].0.min(probe + end.distance(goal));
+                }
+            }
+        }
+        let [(s_way, s_open), (p_way, p_open)] = sides;
+        let alike =
+            (s_way.is_infinite() && p_way.is_infinite()) || (s_way - p_way).abs() < SHOAL_STEP;
+        if (!alike && p_way < s_way) || (alike && p_open > s_open + SHOAL_STEP) {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+}
+
+/// Whether the water at `(x, z)` is too shallow for unit `id` by the shoal rule ([`Shoal`]:
+/// her keel plus [`SHOAL_MARGIN`]; false without a floor, for a submerged boat or a unit
+/// that is not a hull).
+pub(crate) fn too_shallow(state: &SimState, id: UnitId, x: f64, z: f64) -> bool {
+    hull(state, id)
+        .and_then(|me| Shoal::of(state, &me, 0.0))
+        .is_some_and(|s| s.shallow(DVec2::new(x, z)))
 }
 
 /// Velocity (x, z) for a compass course (0 = north = −z) and speed.
@@ -445,6 +634,13 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     if state.avoid.rows.len() < n {
         state.avoid.rows.resize(n, Row::default());
     }
+    if state.avoid.coast.len() < n {
+        state.avoid.coast.resize(n, Coast::default());
+    }
+    let probe = state
+        .tunables
+        .get(crate::tunables::Tunable::CoastProbe)
+        .max(SHOAL_STEP);
     note_wishes(state, orders);
     state.hazards.refresh_cache();
     let mut scratch = std::mem::take(&mut state.scratch.avoid);
@@ -468,10 +664,9 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             || info.docked
             || (me.submarine && info.kind != UnitKind::Submarine)
             || !state.detail.full(me.id)
+            || (state.ai.helmsman(me.id).is_none() && !state.asw.controls(me.id))
         {
-            continue;
-        }
-        if state.ai.helmsman(me.id).is_none() && !state.asw.controls(me.id) {
+            state.avoid.coast[i] = Coast::default();
             continue;
         }
         let row = state.avoid.rows[i];
@@ -489,9 +684,62 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
             let reach = speed.max(me.velocity.length()) * LOOK_AHEAD + NEIGHBOUR_MARGIN;
             barriers(state, me, reach, walls, fields_near);
-            let shoal = Shoal::of(state, me);
+            let mut coast = state.avoid.coast[i];
+            let slack = if coast.astern {
+                2.0 * me.half_length
+            } else {
+                0.0
+            };
+            let shoal = Shoal::of(state, me, slack);
             let floor = |c: f64, v: f64| shoal.as_ref().map_or(f64::INFINITY, |s| s.margin(c, v));
             let heading = state.bodies[i].heading;
+            // Far enough from the dead end she backed out of, she may head that way again.
+            if coast
+                .dead_end
+                .is_some_and(|d| me.position.distance(DVec2::new(d.x, d.z)) > probe)
+            {
+                coast.dead_end = None;
+            }
+            let bar = coast
+                .dead_end
+                .map(|d| d.heading)
+                .or(coast.astern.then_some(heading));
+            // Coast routing: while the floor blocks the wanted course (or it leads back into
+            // the dead end) she rounds the land on one side, chosen when it first blocks or
+            // when the wanted course jumps.
+            let plan = match &shoal {
+                Some(s)
+                    if s.margin(want_course, speed) < 0.0 || barred(bar, want_course, speed) =>
+                {
+                    let jumped = crate::physics::model::angle_diff(want_course, coast.course).abs()
+                        > COAST_REPICK;
+                    if coast.side == 0.0 || jumped {
+                        let goal = state
+                            .ai
+                            .helmsman(me.id)
+                            .and_then(crate::ai::Helmsman::target)
+                            .map(|p| DVec2::new(p.x, p.z));
+                        coast.side = s.pick_side(want_course, goal, probe);
+                    }
+                    let astern = want_speed
+                        .map(|_| ASTERN_SHARE * speed)
+                        .filter(|&back| back > ASTERN_LEAST)
+                        .map(|back| (heading, -back, s.astern_margin(back)));
+                    let row = state.avoid.rows[i];
+                    CoastPlan {
+                        side: coast.side,
+                        astern,
+                        held: row.course.zip(row.speed).filter(|_| row.active),
+                        bar,
+                    }
+                }
+                _ => {
+                    coast.side = 0.0;
+                    coast.dead_end = None;
+                    CoastPlan::default()
+                }
+            };
+            coast.course = want_course;
             let wish = Wish {
                 heading,
                 course: if dodging { heading } else { want_course },
@@ -500,7 +748,23 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             };
             // Once avoidance steers a dodging ship, her dodge ends the next tick and gives
             // back its wishes (`ai::may_dodge` refuses while `active`), which this notes.
-            let next = choose(me, others, walls, &floor, wish);
+            let next = choose(me, others, walls, &floor, wish, plan);
+            let coasting = plan.side != 0.0;
+            let astern = coasting && next.is_some_and(|(_, s)| s < 0.0);
+            if astern && !coast.astern {
+                coast.dead_end = Some(DeadEnd {
+                    x: me.position.x,
+                    z: me.position.y,
+                    heading,
+                });
+            }
+            // Boxed in, a stop all that is left: she forgets the dead end, so she may go
+            // ahead into it again rather than lie stopped for good.
+            if coasting && next.is_some_and(|(_, s)| s == 0.0) {
+                coast.dead_end = None;
+            }
+            coast.astern = astern;
+            state.avoid.coast[i] = coast;
             let row = &mut state.avoid.rows[i];
             match next {
                 Some((c, s)) => {
@@ -639,15 +903,47 @@ struct Wish {
     at: f64,
 }
 
+/// Coast routing's part in a choice ([`choose`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct CoastPlan {
+    /// The side the unit rounds the land on (+1 starboard, −1 port); 0: the floor does not
+    /// block her wanted course.
+    side: f64,
+    /// Backing off: her heading, the speed astern (m/s, negative) and the floor's margin of
+    /// it ([`Shoal::astern_margin`]); `None`: no speed is ordered, so none astern.
+    astern: Option<(f64, f64, f64)>,
+    /// The course and speed she holds now, if avoiding.
+    held: Option<(f64, f64)>,
+    /// The way into the dead end she backs or backed out of ([`DeadEnd`]; her heading while
+    /// she backs off): a course ahead must turn at least [`COAST_TURN_AWAY`] off it, so she
+    /// does not go back in.
+    bar: Option<f64>,
+}
+
+/// Whether a course `c` at speed `v` (m/s) leads ahead back into a dead end (`bar`, as
+/// [`CoastPlan::bar`]).
+fn barred(bar: Option<f64>, c: f64, v: f64) -> bool {
+    v > 0.0 && bar.is_some_and(|h| crate::physics::model::angle_diff(c, h).abs() < COAST_TURN_AWAY)
+}
+
 /// The avoiding (course, speed) for `me`, or `None` when the wanted velocity is safe
 /// from the `others`, the `walls` and the floor (`shoal`: a course and speed's margin, as
 /// [`Shoal::margin`]). The cheapest safe candidate, else the one with the best margin.
+/// While the floor blocks the wanted course (`coast`) the candidates on the side she rounds
+/// the land on reach the reverse course, those on the other side cost
+/// [`COAST_WRONG_SIDE_COST`] more, backing off astern costs [`COAST_ASTERN_COST`] and a stop
+/// [`COAST_STOP_COST`] more: under way beats backing off, backing off beats stopping; and the
+/// course she holds, while safe, costs [`COAST_SWITCH_COST`] less, so she does not swing
+/// to and fro between two neighbouring courses along a shore; backing off, and after it
+/// while she remembers the dead end, she goes ahead only on a course [`COAST_TURN_AWAY`] or
+/// more off the heading she backed on ([`CoastPlan::bar`]; the wanted course too).
 fn choose(
     me: &Hull,
     others: &[Hull],
     walls: &[Barrier],
     shoal: &dyn Fn(f64, f64) -> f64,
     wish: Wish,
+    coast: CoastPlan,
 ) -> Option<(f64, f64)> {
     let Wish {
         heading,
@@ -655,17 +951,17 @@ fn choose(
         speed: want_speed,
         at: speed,
     } = wish;
-    let margin = |me: &Hull, course: f64, speed: f64, others: &[Hull]| {
-        let v = velocity(course, speed);
-        let m = margin(me, v, others).min(barrier_margin(me, v, walls));
+    let hulls = |me: &Hull, v: DVec2| margin(me, v, others).min(barrier_margin(me, v, walls));
+    let margin = |me: &Hull, course: f64, speed: f64| {
+        let m = hulls(me, velocity(course, speed));
         if m < 0.0 {
             m
         } else {
             m.min(shoal(course, speed))
         }
     };
-    let wanted = margin(me, want_course, speed, others);
-    if wanted >= 0.0 {
+    let wanted = margin(me, want_course, speed);
+    if wanted >= 0.0 && !barred(coast.bar, want_course, speed) {
         return None;
     }
     let speeds: &[f64] = if want_speed.is_some() {
@@ -673,20 +969,56 @@ fn choose(
     } else {
         &SPEEDS[..1]
     };
+    let side = coast.side;
     let mut best: Option<(f64, f64, f64)> = None; // (cost, course, speed)
     let mut fallback = (f64::NEG_INFINITY, want_course, speed);
+    // Backing off first, so that it wins a tie of the least unsafe.
+    if let Some((c, s, floor)) = coast.astern {
+        let m = hulls(me, velocity(c, s)).min(floor);
+        if m >= 0.0 {
+            best = Some((COAST_ASTERN_COST, c, s));
+        } else {
+            fallback = (m, c, s);
+        }
+    }
+    let cost = |deg: f64, c: f64, share: f64| {
+        let turn = crate::physics::model::angle_diff(c, heading)
+            .abs()
+            .to_degrees();
+        let wrong_side = deg * side < 0.0 && deg.abs() < 180.0;
+        let side_cost = if side == 0.0 {
+            if deg < 0.0 { PORT_TURN_COST } else { 0.0 }
+        } else {
+            let stop = if share <= 0.0 { COAST_STOP_COST } else { 0.0 };
+            stop + if wrong_side {
+                COAST_WRONG_SIDE_COST
+            } else {
+                0.0
+            }
+        };
+        deg.abs() / COST_PER_OFFSET_DEG
+            + (turn - deg.abs()).max(0.0) / COST_PER_TURN_DEG
+            + (1.0 - share) * SLOWDOWN_COST
+            + side_cost
+    };
+    // The course held, while rounding the land under way (no faster than now wanted).
+    if let Some((c, s)) = coast
+        .held
+        .map(|(c, s)| (c, s.min(speed)))
+        .filter(|&(c, s)| side != 0.0 && s > 0.0 && !barred(coast.bar, c, s))
+        && margin(me, c, s) >= 0.0
+    {
+        let deg = crate::physics::model::angle_diff(c, want_course).to_degrees();
+        best = Some((cost(deg, c, s / speed) - COAST_SWITCH_COST, c, s));
+    }
+    let extra = COAST_OFFSETS.iter().map(|d| d * side);
+    let offsets = OFFSETS.iter().copied().chain(extra.filter(|_| side != 0.0));
     for &share in speeds {
-        for &deg in &OFFSETS {
+        for deg in offsets.clone() {
             let c = (want_course + deg.to_radians()).rem_euclid(std::f64::consts::TAU);
-            let m = margin(me, c, speed * share, others);
-            if m >= 0.0 {
-                let turn = crate::physics::model::angle_diff(c, heading)
-                    .abs()
-                    .to_degrees();
-                let cost = deg.abs() / COST_PER_OFFSET_DEG
-                    + (turn - deg.abs()).max(0.0) / COST_PER_TURN_DEG
-                    + (1.0 - share) * SLOWDOWN_COST
-                    + if deg < 0.0 { PORT_TURN_COST } else { 0.0 };
+            let m = margin(me, c, speed * share);
+            if m >= 0.0 && !barred(coast.bar, c, speed * share) {
+                let cost = cost(deg, c, share);
                 if best.is_none_or(|b| cost < b.0) {
                     best = Some((cost, c, speed * share));
                 }
@@ -771,7 +1103,15 @@ mod tests {
             speed: Some(5.0),
             at: 5.0,
         };
-        let (c, s) = choose(&me, &[], &net, &|_, _| f64::INFINITY, wish).unwrap();
+        let (c, s) = choose(
+            &me,
+            &[],
+            &net,
+            &|_, _| f64::INFINITY,
+            wish,
+            CoastPlan::default(),
+        )
+        .unwrap();
         // It turns to starboard, towards the near (east) end, and keeps clear.
         assert!(c > 0.0 && c < std::f64::consts::PI, "{c}");
         assert!(barrier_margin(&me, velocity(c, s), &net) >= 0.0);
@@ -783,6 +1123,257 @@ mod tests {
         // Past the net's end the course north is free.
         let past = hull_at(800.0, 0.0, velocity(0.0, 5.0));
         assert!(barrier_margin(&past, velocity(0.0, 5.0), &net) >= 0.0);
+    }
+
+    /// A synthetic floor: `depth(x, z)` (negative: land).
+    #[derive(Debug)]
+    struct Chart(fn(f64, f64) -> f64);
+
+    impl crate::seabed::SeabedSource for Chart {
+        fn depth_at(&self, x: f64, z: f64) -> Option<f64> {
+            Some((self.0)(x, z))
+        }
+    }
+
+    /// 10 m above the sea on land, 1 in 5 down to 60 m from the shore (`d` m out).
+    fn shore(d: f64) -> f64 {
+        if d <= 0.0 {
+            -10.0
+        } else {
+            (-10.0 + 0.2 * d).min(60.0)
+        }
+    }
+
+    fn seabed(chart: fn(f64, f64) -> f64) -> crate::seabed::SeabedState {
+        let mut s = crate::seabed::SeabedState::default();
+        s.set_source(Some(std::sync::Arc::new(Chart(chart))));
+        s
+    }
+
+    /// The shoal check of a 140 m hull with an 8.5 m keel at `at` heading `heading` at
+    /// `speed`, turning on a 690 m radius.
+    fn shoal_at(
+        seabed: &crate::seabed::SeabedState,
+        at: DVec2,
+        heading: f64,
+        speed: f64,
+    ) -> Shoal<'_> {
+        let ahead = velocity(heading, 70.0);
+        let side = velocity(heading + FRAC_PI_2, 35.0);
+        let need = 8.5 + SHOAL_MARGIN;
+        let least = |q: DVec2| need.min(seabed.depth_at(q.x, q.y).unwrap() - SHOAL_MARGIN);
+        Shoal {
+            seabed,
+            bow: at + ahead,
+            stern: at - ahead,
+            slack: 0.0,
+            berth: 35.0,
+            abeam: [least(at + ahead + side), least(at + ahead - side)],
+            need,
+            speed,
+            heading,
+            turn: 1.0 / 690.0,
+        }
+    }
+
+    /// Land x < 1500, −3000 < z < −2000: a peninsula from the west, its tip to the east.
+    fn west_peninsula(x: f64, z: f64) -> f64 {
+        let dz = (-3000.0 - z).max(z + 2000.0).max(0.0);
+        shore((x - 1500.0).max(0.0).hypot(dz))
+    }
+
+    /// The same from the east, its tip at x = −1500.
+    fn east_peninsula(x: f64, z: f64) -> f64 {
+        west_peninsula(-x, z)
+    }
+
+    /// The sea south of z = 0 and an inlet 500 m wide 2.5 km north into the land (the
+    /// distance to the shore, roughly: enough for the checks below).
+    fn inlet(x: f64, z: f64) -> f64 {
+        if z > 0.0 {
+            return shore(z.max(250.0 - x.abs()));
+        }
+        if x.abs() < 250.0 && z > -2500.0 {
+            return shore((250.0 - x.abs()).min(z + 2500.0));
+        }
+        -10.0
+    }
+
+    #[test]
+    fn coast_side_rounds_the_nearer_tip() {
+        // The waypoint 8 km north beyond a peninsula: round its tip, east or west.
+        let goal = Some(DVec2::new(0.0, -8000.0));
+        let west = seabed(west_peninsula);
+        let s = shoal_at(&west, DVec2::ZERO, 0.0, 5.0);
+        assert!(s.margin(0.0, 5.0) < 0.0, "the peninsula blocks north");
+        assert_eq!(s.pick_side(0.0, goal, COAST_PROBE), 1.0);
+        let east = seabed(east_peninsula);
+        let s = shoal_at(&east, DVec2::ZERO, 0.0, 5.0);
+        assert_eq!(s.pick_side(0.0, goal, COAST_PROBE), -1.0);
+        // Without a goal the ray along the course decides the same way.
+        assert_eq!(s.pick_side(0.0, None, COAST_PROBE), -1.0);
+    }
+
+    #[test]
+    fn coast_a_ship_at_the_head_of_an_inlet_may_only_back_off() {
+        // Stopped 400 m from the head of a 500 m inlet, too narrow for her turn.
+        let floor = seabed(inlet);
+        let s = shoal_at(&floor, DVec2::new(0.0, -2000.0), 0.0, 0.0);
+        for deg in [0.0, 30.0, 90.0, 150.0, 180.0, -90.0] {
+            assert!(s.margin(f64::to_radians(deg), 5.0) < 0.0, "{deg}°");
+        }
+        assert!(s.astern_margin(1.5) >= 0.0);
+        // Backed out to sea she can turn.
+        let out = shoal_at(&floor, DVec2::new(0.0, 1500.0), 0.0, 0.0);
+        assert!(out.margin(PI, 5.0) >= 0.0);
+    }
+
+    #[test]
+    fn close_along_a_shore_she_may_run_on_but_not_close_it() {
+        // 120 m off the peninsula's south shore heading east: the water 35 m abeam to port
+        // is already shallower than she needs.
+        let floor = seabed(west_peninsula);
+        let s = shoal_at(&floor, DVec2::new(-5000.0, -1880.0), FRAC_PI_2, 3.0);
+        assert!(s.abeam[1] < s.need);
+        assert!(s.margin(FRAC_PI_2, 3.0) >= 0.0);
+        assert!(s.margin(80f64.to_radians(), 3.0) < 0.0);
+        assert!(s.margin(100f64.to_radians(), 3.0) >= 0.0);
+    }
+
+    fn coast_wish() -> Wish {
+        Wish {
+            heading: 0.0,
+            course: 0.0,
+            speed: Some(5.0),
+            at: 5.0,
+        }
+    }
+
+    #[test]
+    fn rounding_the_land_a_ship_stays_under_way() {
+        let me = hull_at(0.0, 0.0, velocity(0.0, 5.0));
+        // Only 105° to starboard is clear under way; a stop is always clear.
+        let floor = |c: f64, v: f64| {
+            let off = crate::physics::model::angle_diff(c, 0.0).to_degrees();
+            if v == 0.0 || (off - 105.0).abs() < 1.0 {
+                f64::INFINITY
+            } else {
+                -100.0
+            }
+        };
+        let plain = choose(&me, &[], &[], &floor, coast_wish(), CoastPlan::default());
+        assert_eq!(plain.unwrap().1, 0.0, "without coast routing she stops");
+        let plan = CoastPlan {
+            side: 1.0,
+            ..CoastPlan::default()
+        };
+        let (c, s) = choose(&me, &[], &[], &floor, coast_wish(), plan).unwrap();
+        assert!((c.to_degrees() - 105.0).abs() < 1e-6 && s == 5.0, "{c} {s}");
+    }
+
+    #[test]
+    fn with_nothing_clear_ahead_she_backs_off_then_turns_away() {
+        let me = hull_at(0.0, 0.0, DVec2::ZERO);
+        let closed = |_: f64, v: f64| if v == 0.0 { f64::INFINITY } else { -100.0 };
+        let plan = CoastPlan {
+            side: 1.0,
+            astern: Some((0.0, -1.5, f64::INFINITY)),
+            ..CoastPlan::default()
+        };
+        let (c, s) = choose(&me, &[], &[], &closed, coast_wish(), plan).unwrap();
+        assert_eq!((c, s), (0.0, -1.5));
+        // Astern closed too: she stops.
+        let boxed = CoastPlan {
+            astern: Some((0.0, -1.5, -10.0)),
+            ..plan
+        };
+        let (_, s) = choose(&me, &[], &[], &closed, coast_wish(), boxed).unwrap();
+        assert_eq!(s, 0.0);
+        // Backing off heading north, her course south: the way she backed out of (ahead
+        // on her heading) and a turn away to 240° are both clear: she turns away.
+        let open = |c: f64, _: f64| {
+            let deg = c.to_degrees().rem_euclid(360.0);
+            if !(1.0..=359.0).contains(&deg) || (deg - 240.0).abs() < 1.0 {
+                f64::INFINITY
+            } else {
+                -100.0
+            }
+        };
+        let backing = CoastPlan {
+            bar: Some(0.0),
+            ..plan
+        };
+        let south = Wish {
+            course: PI,
+            ..coast_wish()
+        };
+        let (c, s) = choose(&me, &[], &[], &open, south, backing).unwrap();
+        assert!((c.to_degrees() - 240.0).abs() < 1e-6 && s > 0.0, "{c} {s}");
+        // Only ahead on her heading clear: she backs on; with no dead end, she goes ahead.
+        let ahead = |c: f64, _: f64| {
+            if crate::physics::model::angle_diff(c, 0.0).abs() < 1e-3 {
+                f64::INFINITY
+            } else {
+                -100.0
+            }
+        };
+        let (_, s) = choose(&me, &[], &[], &ahead, south, backing).unwrap();
+        assert_eq!(s, -1.5);
+        let (c, s) = choose(&me, &[], &[], &ahead, south, plan).unwrap();
+        assert!(c.abs() < 1e-6 && s > 0.0, "{c} {s}");
+    }
+
+    #[test]
+    fn along_a_shore_she_holds_her_course_while_it_is_clear() {
+        let me = hull_at(0.0, 0.0, velocity(60f64.to_radians(), 5.0));
+        let wish = Wish {
+            heading: 60f64.to_radians(),
+            ..coast_wish()
+        };
+        // 45° and more to starboard are clear; she holds 60°.
+        let floor = |c: f64, _: f64| {
+            let off = crate::physics::model::angle_diff(c, 0.0).to_degrees();
+            if off >= 44.0 { f64::INFINITY } else { -100.0 }
+        };
+        let held = CoastPlan {
+            side: 1.0,
+            held: Some((60f64.to_radians(), 5.0)),
+            ..CoastPlan::default()
+        };
+        let (c, _) = choose(&me, &[], &[], &floor, wish, held).unwrap();
+        assert!((c.to_degrees() - 60.0).abs() < 1e-6, "{}", c.to_degrees());
+        // Once 15° is clear too she turns back towards her course.
+        let wider = |c: f64, _: f64| {
+            let off = crate::physics::model::angle_diff(c, 0.0).to_degrees();
+            if off >= 14.0 { f64::INFINITY } else { -100.0 }
+        };
+        let (c, _) = choose(&me, &[], &[], &wider, wish, held).unwrap();
+        assert!((c.to_degrees() - 15.0).abs() < 1e-6, "{}", c.to_degrees());
+        // Held at more than she now wants, she slows to the wanted speed.
+        let faster = CoastPlan {
+            held: Some((60f64.to_radians(), 8.0)),
+            ..held
+        };
+        let (c, s) = choose(&me, &[], &[], &floor, wish, faster).unwrap();
+        assert!((c.to_degrees() - 60.0).abs() < 1e-6 && s == 5.0, "{c} {s}");
+    }
+
+    #[test]
+    fn a_dead_end_she_backed_out_of_stays_closed() {
+        let me = hull_at(0.0, 0.0, velocity(0.0, 5.0));
+        let clear = |_: f64, _: f64| f64::INFINITY;
+        assert!(choose(&me, &[], &[], &clear, coast_wish(), CoastPlan::default()).is_none());
+        // The dead end lies north: her wanted course north, though clear, is not taken; the
+        // least turn 90° off it is.
+        let plan = CoastPlan {
+            side: 1.0,
+            bar: Some(0.0),
+            ..CoastPlan::default()
+        };
+        let (c, s) = choose(&me, &[], &[], &clear, coast_wish(), plan).unwrap();
+        assert!((c.to_degrees() - 90.0).abs() < 1e-6 && s == 5.0, "{c} {s}");
+        assert!(barred(Some(0.0), 0.5, 5.0) && !barred(Some(0.0), 0.5, -1.5));
+        assert!(!barred(Some(0.0), PI, 5.0) && !barred(None, 0.0, 5.0));
     }
 
     #[test]

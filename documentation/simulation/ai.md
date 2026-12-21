@@ -12,6 +12,7 @@ the player and dead units.
 | Course | Compass bearing to the next waypoint (+ zig-zag offset). |
 | Speed | The leg speed (route's initial speed, then each reached waypoint's speed) as an exact `Command::Speed` (physics shows the nearest telegraph step); 0 below 0.05 m/s. Re-ordered only when it changes. `ai::telegraph_for_speed` remains as a helper. |
 | Arrival | Within `arrival_radius` (default 250 m), or abaft the beam within 4 × that (so a unit with a wide turning circle does not orbit it). |
+| Coast | While the collision avoidance has her follow a coast (`AvoidState::coasting`, "Collision avoidance", coast routing) she gives up the waypoint she steers for and takes the next one (its speed holds from there, its jump is rolled; no arrival is counted) when it lies in water too shallow for her (`avoid::too_shallow`: the shoal rule's keel + 1 m) or when she has come no nearer it, by the route's arrival radius, for 20 minutes (`ai::COAST_PROGRESS_TIME`, tunable `ai.coast_progress_time` *(guess)*) since her last progress or since she began to follow the coast, whichever is later. A leg that orders no way, a dodge or a run, and a helmsman another AI has suspended keep no record. So a waypoint behind a headland is reached round it, one on land or past a closed bay is given up. Saved with the helmsman. Tests `ai.rs` `coast_rule_*`, `tests/it/avoid.rs` `coast_*`. |
 | Jumps | A waypoint's `Jump { to, probability }` is taken when a roll < probability; the roll is SplitMix64 of seed, tick, unit and waypoint index (no RNG state). |
 | End | `Hold` (default: keep course and speed), `Stop` (telegraph stop), `Loop` (back to waypoint 0). No waypoints = hold the spawn heading at the initial speed. |
 | Zig-zag | `Route::zigzag`: legs of (course offset, seconds) cycled from the route's first tick; `ZigZag::standard()` is ±30° for 4 minutes each; `ZigZag::evasive()` ±30° for 2 minutes each or, for a hull that turns slowly, 4 × the time her own hard-over turn at top speed takes to swing the 60° from leg to leg, whichever is longer (`ZIG_SWING_SHARE`, *ours*: in the swing she loses about half her way and rate, and runs straight the rest of the leg to gather way; a slow merchant's legs come to about 5 minutes), an alerted merchant's run (below) *(guess: the data has no zig-zag, evasion or merchant crew values; the `.cfg` files of stock, OAE and GWX were searched)*. |
@@ -80,7 +81,8 @@ course as if taken at once; test `avoid::escorts_turning_together_keep_clear`, c
 centres 57–248 m over five gaps). Safe distance: the two half
 lengths + 2 × the larger beam + 100 m *(guess)*; a pair already closer must open the range.
 If the wanted velocity is unsafe it takes the cheapest safe one from course offsets 0, ±15 …
-±90, 120, 180° (starboard preferred, rule of the road) × speed 100 / 60 / 30 / 0 % (cost
+±90, 120, 180° (starboard preferred, rule of the road; rounding land, coast routing below)
+× speed 100 / 60 / 30 / 0 % (cost
 `|offset|/60° + (|turn from the present heading| − |offset|)⁺/180° + 1.5·(1 − speed
 share)`, the turn term *guess*: a ship already turned off the wanted course keeps to that
 side rather than swing across, through a shoal or a hull, to an equally cheap course on the
@@ -107,13 +109,54 @@ present speed, then straight on, for the candidate speed over 180 s (`SHOAL_LOOK
 *guess*: twice a merchant's 90° turn at 10 kt) plus her present speed over 60 s
 (`SHOAL_BRAKE` *guess*: the way she still carries; so stopping is never free), under way at
 least the half circle of that turn, so a slow-turning hull sees the water her turn takes
-her over; floor samples every 50 m. A track that meets such water is unsafe; with no safe candidate the least unsafe
-(usually the slowest) is taken. A unit exempt from the floor (it started in a harbour the
-1 km relief makes too shallow) avoids only water shallower than where it is. So a route, a
-formation station or a run that leads onto a bank turns along it in time (test
-`seabed::an_ai_ship_keeps_off_a_bank_on_her_route`: a cargo ship at 10 kt for a waypoint
-60 km beyond a bank rising 2 cm a metre turns along it, never less than 9.6 m of water under
-her 8.5 m keel). The data's routes are not planned against the floor (they are drawn on the
+her over; floor samples every 50 m, on the track and a quarter of her length abeam of it on
+either side (*ours*: her bow and stern swing about the pivot in a turn); abeam the water may
+not be shallower than she needs nor than it is abeam of her bow now less 1 m, so a ship
+already close along a shore may run on along it but not close it. A track that meets such
+water is unsafe; with no safe candidate the least unsafe is taken. A unit exempt from the
+floor (it started in a harbour the 1 km relief makes too shallow) avoids only water shallower
+than where it is. So a route, a formation station or a run that leads onto a bank turns along
+it in time (test `seabed::an_ai_ship_keeps_off_a_bank_on_her_route`: a cargo ship at 10 kt for
+a waypoint 60 km beyond a bank rising 2 cm a metre turns along it, never less than 20 m of
+water under her 8.5 m keel).
+**Coast routing** (`avoid::Coast`, saved with the avoidance memory): while the floor blocks a
+unit's wanted course she rounds the land on one side, chosen when it first blocks (or when the
+wanted course turns more than 45° between two checks, *ours*): rays from the bow every 15° off
+the wanted course to either side, 3 km long (`avoid::COAST_PROBE`, tunable `avoid.coast_probe`
+*(guess)*); of those that stay in deep enough water all the way, the one that leaves the
+shortest way on to her goal (the waypoint her helmsman steers for, else a point 3 km ahead on
+the course: the ray's length + the straight line from its end) picks the side; with none on
+either side, or both alike, the side with more open water along its rays, then starboard. On
+that side the fan reaches the reverse course (offsets 75, 105, 120, 135, 150, 165° added), so
+she keeps the blocked side at the shoal margin by taking the smallest clear offset; a course
+on the other side costs 6 more, the course she holds costs 0.3 less while it stays clear (no
+swinging between neighbouring courses; held faster than she now wants, she slows to the wanted
+speed), and a stop costs 30 more (*ours*): any safe course under way beats it. With no safe
+course ahead she backs off astern on her heading at 0.3 of the wanted speed
+(`AvoidState::backing`, cost 20, *ours*) when the way she still carries ahead and the track
+astern from the stern (that speed over 180 s) are clear; backing, every track ahead is a hull
+length longer. She remembers where she began to back off and her heading then (the way into
+the dead end, `avoid::DeadEnd`, *ours*): while she backs and afterwards she goes ahead only on
+a course at least 90° off that heading, and a wanted course within 90° of it counts as blocked
+(she follows the coast instead), so she does not go back in even where the way in looks clear
+again from its mouth. She forgets it once she is 3 km (`avoid.coast_probe`) from that place,
+once her wanted course is clear and at least 90° off it, or when a stop is all that is left to
+her (so she may go ahead into it again rather than lie stopped for good). Only with astern
+closed too does she stop. The helmsman gives up a waypoint on land or one she comes no nearer
+("AI", Coast). Tests `tests/it/avoid.rs` on synthetic floors (a 140 m cargo ship with
+an 8.5 m keel at 10 kt, a shore sloping 1 in 5): a peninsula between her and her waypoint
+8 km north, rounded at its tip and the waypoint reached in 32 minutes; a waypoint on an island,
+given up at once and the next reached round it; one in a lagoon closed by a ring of land, given
+up after the 20 minutes and the next reached; stopped 400 m from the head of a 500 m inlet
+with her waypoint out at sea astern, she backs out for 35 minutes, then turns once and reaches
+it; bound up such an inlet at 10 kt for a waypoint beyond the land, she runs in, backs out
+for about 38 minutes, keeps out of it, gives that waypoint up and reaches the next one out at
+sea; never aground, never stopped more than 25 s, at most two changes between ahead and
+astern.
+`avoid.rs` unit tests: the side of the nearer tip, the inlet where only astern is clear,
+running on along a shore but not closing it, under way rather than stopped, a dead end she
+backed out of staying closed, backing off then
+turning away, holding the course along a shore. The data's routes are not planned against the floor (they are drawn on the
 same relief); the check keeps our own courses (a run from a threat, an avoiding turn, a
 formation station off the leader's track, an overshot waypoint in a narrow channel) off the
 banks.
