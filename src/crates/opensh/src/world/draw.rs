@@ -192,7 +192,7 @@ impl World {
         }
         let turns = masts::ScopeTurns::for_unit(options.scope_turns, unit.id);
         if whole && !m.masts.is_empty() {
-            let ext = unit.periscopes;
+            let ext = masts::MastStates::of(unit);
             let rigs = &m.masts;
             masts::pose_instances(out, first, rest, rigs, ext, turns, transform);
         }
@@ -221,7 +221,7 @@ impl World {
         if let Some(p) = options.pennants.filter(|p| whole && p.unit == unit.id) {
             let f = options.fittings.filter(|f| f.unit == unit.id);
             // The pennant line rides on the attack periscope.
-            let ext = unit.periscopes;
+            let ext = masts::MastStates::of(unit);
             let motion = |node| {
                 masts::lift_of(&m.masts, ext, turns, node)
                     * f.map_or(Mat4::IDENTITY, |f| m.fittings.pennant_motion(node, &f))

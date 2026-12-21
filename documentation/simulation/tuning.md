@@ -64,7 +64,6 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | Key | Default | Bounds | Unit | Marker | Read by |
 |-----|---------|--------|------|--------|---------|
 | `sensors.corridor_margin` | 50 | 0–500 | m | *reference* | hulls blocking an enemy eye: the sight corridor's extra width at the observer's end (`sensors.md`, "Hulls block sight"; `sensors::blocking::CORRIDOR_MARGIN` is the default) |
-| `sensors.periscope_raise_factor` | 1.3 | 0.25–4 | × | *tuning* | how much faster the masts move than the data's `ext_time` (`sensors-periscopes-acoustic.md`, Periscopes; `sensors::periscope::RAISE_SPEED_FACTOR` is the default) |
 | `sensors.charge_deafening_time` | 60 | 0–600 | s | *guess* | how long a depth-charge burst deafens hydrophones and sonars within 400 m with the extra `charge_deafening`, in a set whose tuning gives no time (`sensors::acoustic::disturbance_time`; `DISTURBANCE_TIME` is the default) |
 | `sensors.ping_betrayal_reach` | 1.5 | 0–5 | × | *guess* | how far a manual ping or an echo sounding betrays the boat with the extra `ping_betrayal`, as a multiple of the sonar's range (`sensors-periscopes-acoustic.md`, Player sonar; `PING_HEARD_FACTOR` is the default) |
 | `physics.crew_trim_capacity` | 0.015 | 0–0.1 | × | *guess* | the crew's trim water against flood water, a share of the submerged mass, with the extra `crew_trim_compensation` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim; `physics::vertical::TRIM_CAPACITY`) |

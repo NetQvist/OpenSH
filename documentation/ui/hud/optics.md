@@ -61,8 +61,8 @@
     `Gradation (4,33)(10,228)(20,412)` points (piecewise linear: the scale's numbers 6–20 are
     wider apart below 10). The game gives the marker as the keel depth plus the head's height
     above the water (`eyepiece::scale_mark`), so the scope breaks the surface when the marker
-    passes the column; it climbs with the mast (stock 0.65 m/s,
-    the data's `ext_time` sped up, `simulation/sensors-periscopes-acoustic.md` Periscopes).
+    passes the column; it climbs with the mast (stock 0.5 m/s undamaged,
+    the data's `ext_time` ÷ (1 − damage), `simulation/sensors-periscopes-acoustic.md` Periscopes).
   - The cover (`Cover`: `Top cover`, black fading out upwards, over `Bottom cover`, black over
     the view) slides down off the view by `periscope_cover` (its pieces cut to the view and
     their crops with them): the view opens from the top with the soft edge while the scope

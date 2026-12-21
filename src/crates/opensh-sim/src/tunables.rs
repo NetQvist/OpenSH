@@ -96,9 +96,6 @@ tunables! {
     /// How much wider than the observer's seen length the sight corridor is at the observer's end when hulls block an enemy eye.
     CorridorMargin = "sensors.corridor_margin",
         crate::sensors::blocking::CORRIDOR_MARGIN, 0.0, 500.0, "m", Reference;
-    /// How much faster periscope masts move than the data's extension time says.
-    PeriscopeRaiseFactor = "sensors.periscope_raise_factor",
-        crate::sensors::periscope::RAISE_SPEED_FACTOR, 0.25, 4.0, "x", Tuning;
     /// How long a depth-charge burst deafens hydrophones and sonars with the extra charge_deafening where the data set's tuning gives no time.
     ChargeDeafeningTime = "sensors.charge_deafening_time",
         crate::sensors::acoustic::DISTURBANCE_TIME, 0.0, 600.0, "s", Guess;
@@ -362,18 +359,20 @@ mod tests {
             Tunable::CorridorMargin.def().default,
             crate::sensors::blocking::CORRIDOR_MARGIN
         );
-        assert!(listing().contains("sensors.periscope_raise_factor = 1.3"));
+        assert!(listing().contains("sensors.ping_betrayal_reach = 1.5"));
+        // The masts move over the data's time: no raise factor to tune.
+        assert!(!listing().contains("periscope_raise_factor"));
     }
 
     #[test]
     fn overrides_parse_and_bad_files_are_refused() {
         let t = Tunables::parse(
-            "# a comment\n\nsensors.corridor_margin = 80  # wider\nsensors.periscope_raise_factor=1\n",
+            "# a comment\n\nsensors.corridor_margin = 80  # wider\nsensors.ping_betrayal_reach=1\n",
         )
         .unwrap();
         assert_eq!(t.get(Tunable::CorridorMargin), 80.0);
-        assert_eq!(t.get(Tunable::PeriscopeRaiseFactor), 1.0);
-        assert_eq!(Tunables::default().get(Tunable::PeriscopeRaiseFactor), 1.3);
+        assert_eq!(t.get(Tunable::PingBetrayalReach), 1.0);
+        assert_eq!(Tunables::default().get(Tunable::PingBetrayalReach), 1.5);
         assert_eq!(Tunables::parse(&t.to_string()).unwrap(), t);
         let err = |text: &str| Tunables::parse(text).unwrap_err();
         assert!(matches!(err("sensors.nope = 1"), TunableError::Unknown(_)));
@@ -403,9 +402,9 @@ mod tests {
     fn overrides_save_as_a_map_and_bad_saves_are_refused() {
         use opensh_save::{from_value, json, to_value};
         let mut t = Tunables::default();
-        t.set(Tunable::PeriscopeRaiseFactor, 2.0).unwrap();
+        t.set(Tunable::PingBetrayalReach, 2.0).unwrap();
         let value = to_value(&t);
-        assert_eq!(value, json!({"sensors.periscope_raise_factor": 2.0}));
+        assert_eq!(value, json!({"sensors.ping_betrayal_reach": 2.0}));
         assert_eq!(from_value::<Tunables>(&value).unwrap(), t);
         assert!(from_value::<Tunables>(&json!({"sensors.nope": 1.0})).is_err());
         assert!(from_value::<Tunables>(&json!({"sensors.corridor_margin": -1.0})).is_err());

@@ -377,7 +377,7 @@ fn real_periscope_head_at_periscope_depth() {
 
 /// Every submarine class (stock, OAE, GWX), held at its periscope depth
 /// stopped as the player's boat: an order raises both scopes fully in about their
-/// `ext_time` at the observed rate (`MastSpec::full_time`, ± 0.2 s; a class without tower
+/// `ext_time` (`MastSpec::full_time`, undamaged, ± 0.2 s; a class without tower
 /// data the fallback's), no rule cancels it, and
 /// the raised attack head clears the calm water (observer's report
 /// 2026-12-13: "can't raise the periscope on a XXI": the pack's periscope speed limit; the
@@ -457,11 +457,10 @@ fn real_periscopes_rise_on_every_boat() {
                 let spec = masts[sc.index()];
                 let took = full[sc.index()]
                     .unwrap_or_else(|| panic!("{label} {name} {sc:?}: not fully raised"));
-                // The data's time sped up to the observed rate
-                // (`periscope::RAISE_SPEED_FACTOR`, `MastSpec::full_time`).
+                // The data's time on an undamaged mast (`MastSpec::full_time`).
                 println!(
                     "{label} {name} {sc:?}: {:.1} m up in {took:.2} s (data {:.1} s, \
-                     {:.2} s at the observed rate), head {:.2} m above the water at keel {:.1} m",
+                     {:.2} s undamaged), head {:.2} m above the water at keel {:.1} m",
                     spec.travel,
                     spec.ext_time,
                     spec.full_time(),
@@ -470,7 +469,7 @@ fn real_periscopes_rise_on_every_boat() {
                 );
                 assert!(
                     (took - spec.full_time()).abs() <= 0.2,
-                    "{label} {name} {sc:?}: {took:.2} s, data {} at the observed rate {:.2}",
+                    "{label} {name} {sc:?}: {took:.2} s, data {}, undamaged {:.2}",
                     spec.ext_time,
                     spec.full_time()
                 );

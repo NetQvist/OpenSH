@@ -5,15 +5,16 @@
 //! Every boat of the data has both periscopes (`Basic.cfg` equipment slots 0
 //! `AttackPeriscope` and 1 `ObservationPeriscope`, `.sns` nodes `O02`/`O03` linking the
 //! `Periscope` set; `notes/content/units/submarines.md`). A periscope moves between lowered (0)
-//! and fully raised (1) over its tower's `ext_time` (sped up to the observed rate,
-//! [`RAISE_SPEED_FACTOR`]) and rises its `max_height` (the
+//! and fully raised (1) over its tower's `ext_time` ÷ (1 − the mast's damage) ([`damage`],
+//! [`MastSpec::full_time_at`]) and rises its `max_height` (the
 //! `obj_Extensible` controllers of the conning tower's `.sim`, [`MastSpec`], [`load_masts`];
-//! `notes/formats/dat/unit-assembly.md`, "Periscope masts"); the original raises one step or the whole way
-//! and can stop it (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`,
-//! `Stop_periscope`), so an order gives the share of the travel to go to. The head stands
-//! at the model's housed head plus the raised travel above the boat's reference point, the
-//! same head the renderer draws; for a class without tower data, [`PERISCOPE_EYE_HEIGHT`]
-//! above the water when fully raised at the ordered periscope depth.
+//! `notes/formats/dat/unit-assembly.md`, "Periscope masts"); the data's commands raise one
+//! step or the whole way and can stop it (`Commands_en.cfg` `Rise_periscope`,
+//! `Rise_whole_periscope`, `Stop_periscope`), so an order gives the share of the travel to
+//! go to. The head stands at the model's housed head plus the raised travel above the
+//! boat's reference point, the same head the renderer draws; for a class without tower
+//! data, [`PERISCOPE_EYE_HEIGHT`] above the water when fully raised at the ordered periscope
+//! depth.
 //!
 //! The boat sees through a periscope whose head is above the water and not washed
 //! ([`eye`]): in a seaway a wave over the head, or one coming within [`WASH_RUN_UP`] × `H_s`
@@ -25,7 +26,8 @@
 //! over the exposure time (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
 //! [`AUTO_LOWER_SUBMERGENCE`] under and she is still going down ([`AUTO_LOWER_SINK_RATE`]);
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
-//! water); a damaged periscope cannot be raised.
+//! water); a periscope out of action cannot be raised, and a destroyed one drops to housed
+//! at once and is not drawn ([`destroyed`], [`PeriscopeView::destroyed`]).
 
 mod save;
 
@@ -87,22 +89,30 @@ impl MastSpec {
         }
     }
 
-    /// Time (s) the full travel takes in OpenSH at the default raise factor: the data's
-    /// `ext_time` over [`RAISE_SPEED_FACTOR`] (stock 10 s → 7.7 s, 0.65 m/s over the 5 m
-    /// travel). The running simulation uses [`MastSpec::full_time_at`] with the tunable.
+    /// Time (s) the full travel takes on an undamaged mast: the data's `ext_time` (stock
+    /// 10 s, 0.5 m/s over the 5 m travel).
     pub fn full_time(&self) -> f64 {
-        self.full_time_at(RAISE_SPEED_FACTOR)
+        self.full_time_at(0.0)
     }
 
-    /// Time (s) the full travel takes at raise factor `factor` (the tunable
-    /// `sensors.periscope_raise_factor`, [`raise_factor`]).
-    pub fn full_time_at(&self, factor: f64) -> f64 {
-        self.ext_time / factor
+    /// Time (s) the full travel takes on a mast whose damage is `damage` (0 whole ..= 1 no
+    /// hit points left; [`damage`]): `ext_time` ÷ (1 − damage) (*reference*), so a mast at
+    /// half its hit points takes twice the time; never for a mast with no hit points left
+    /// (infinite; such a mast is destroyed and housed at once, [`update`]).
+    pub fn full_time_at(&self, damage: f64) -> f64 {
+        let whole = 1.0 - damage.clamp(0.0, 1.0);
+        if whole > 0.0 {
+            self.ext_time / whole
+        } else {
+            f64::INFINITY
+        }
     }
 
-    /// Share of the travel moved per second at raise factor `factor`.
-    pub fn rate_at(&self, factor: f64) -> f64 {
-        let t = self.full_time_at(factor);
+    /// Share of the travel moved per second on a mast whose damage is `damage`
+    /// ([`MastSpec::full_time_at`]; 0 with no hit points left, infinite for a mast with no
+    /// time).
+    pub fn rate_at(&self, damage: f64) -> f64 {
+        let t = self.full_time_at(damage);
         if t > 0.0 { 1.0 / t } else { f64::INFINITY }
     }
 }
@@ -132,25 +142,6 @@ pub fn masts_of(m: &opensh_assets::Model) -> [Option<MastSpec>; 2] {
 /// [`masts_of`] the model at `model` (`[None; 2]` without one).
 pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
     crate::data::boat_model(vfs, model).map_or([None; 2], |m| masts_of(&m))
-}
-
-/// How much faster the masts move than the data's `ext_time` says: the
-/// stock attack periscope's head rises about 0.65 m/s (the height scale's marker 2.6 m in
-/// 4 s, the view breaking the surface as the marker passes the keel depth), where the
-/// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives this rate
-/// (the mast has no other time or travel key; the scale reads metres of keel depth, its
-/// column the depth gauge's figure), so it is tuned; the packs' masts
-/// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.* The default of the
-/// tunable `sensors.periscope_raise_factor` ([`raise_factor`]), which the running
-/// simulation reads.
-pub const RAISE_SPEED_FACTOR: f64 = 1.3;
-
-/// The raise factor in effect: the tunable `sensors.periscope_raise_factor`
-/// ([`RAISE_SPEED_FACTOR`] unless the run overrides it).
-pub fn raise_factor(state: &SimState) -> f64 {
-    state
-        .tunables
-        .get(crate::tunables::Tunable::PeriscopeRaiseFactor)
 }
 
 /// Width (m) of a periscope's head seen from any side where the model gives no mast box.
@@ -234,6 +225,10 @@ pub struct Mast {
     /// Seconds the optic stays washed (0: clear): a wave over the head sets
     /// [`WASH_CLEAR_TIME`], which then runs down.
     pub wash: f64,
+    /// The mast is destroyed ([`destroyed`]): housed and not drawn. Set each tick from the
+    /// damage, so a mast repaired back to some hit points comes back; a save without it
+    /// loads as not destroyed.
+    pub destroyed: bool,
 }
 
 /// A periscope as the boat's instruments show it.
@@ -256,12 +251,15 @@ pub struct PeriscopeView {
     pub washed: bool,
     /// The periscope works (not damaged beyond use).
     pub working: bool,
+    /// The mast is destroyed ([`Mast::destroyed`]): housed, and the renderer hides it.
+    pub destroyed: bool,
     /// The boat is faster than the data set's blur speed (`Tuning::periscope_blur_speed`):
     /// the view shakes and blurs.
     pub blurred: bool,
     /// The mast's full travel (m, [`MastSpec::travel`]).
     pub travel: f64,
-    /// Time the full travel takes (s, [`MastSpec::full_time`]).
+    /// Time the full travel takes at the mast's damage (s, [`MastSpec::full_time_at`];
+    /// infinite for a destroyed mast).
     pub ext_time: f64,
 }
 
@@ -306,10 +304,12 @@ impl PeriscopeState {
     pub fn set(&mut self, id: UnitId, scope: Scope, extension: f64) {
         if let Some(Some(r)) = self.rows.get_mut(id.index()) {
             let e = extension.clamp(0.0, 1.0);
-            r[scope.index()] = Mast {
+            let m = &mut r[scope.index()];
+            *m = Mast {
                 extension: e,
                 ordered: e,
                 wash: 0.0,
+                destroyed: m.destroyed,
             };
         }
     }
@@ -354,6 +354,22 @@ pub fn head_clearance(
 /// Whether periscope `scope` of `id` works (its equipment slot is not out of action).
 pub fn working(state: &SimState, id: UnitId, scope: Scope) -> bool {
     state.damage.equipment_health(id, scope.index() as u16) > 0.0
+}
+
+/// The damage of periscope `scope` of `id`: the share of its equipment slot's hit points
+/// lost, 0 (whole) ..= 1 (none left), not cut off at "not working"
+/// (`damage::DamageState::equipment_condition`). It slows the mast ([`MastSpec::full_time_at`]).
+pub fn damage(state: &SimState, id: UnitId, scope: Scope) -> f64 {
+    1.0 - state
+        .damage
+        .equipment_condition(id, scope.index() as u16)
+        .clamp(0.0, 1.0)
+}
+
+/// Whether periscope `scope` of `id` is destroyed: its slot destroyed or with no hit points
+/// left ([`damage`] 1). A destroyed mast drops to housed at once and is not drawn.
+pub fn destroyed(state: &SimState, id: UnitId, scope: Scope) -> bool {
+    damage(state, id, scope) >= 1.0
 }
 
 /// The eye height (m above the water) of a submerged boat looking through a raised
@@ -458,7 +474,9 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 }
 
 /// Per tick, before detection: AI boats raise the attack periscope at periscope depth and
-/// lower it deeper; masts move towards their order; a periscope is lowered when its head is
+/// lower it deeper; masts move towards their order over `ext_time` ÷ (1 − damage)
+/// ([`MastSpec::full_time_at`]) and a destroyed mast drops to housed at once
+/// ([`destroyed`]); a periscope is lowered when its head is
 /// [`AUTO_LOWER_SUBMERGENCE`] under while the boat is going down ([`AUTO_LOWER_SINK_RATE`]),
 /// above the data set's periscope speed limit
 /// (`Tuning::periscope_max_speed`), when it stops working or the boat is dead. A raise or
@@ -466,7 +484,6 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 /// reported once (`SimEventKind::PeriscopeStopped`).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let max_speed = state.tuning.periscope_max_speed;
-    let factor = raise_factor(state);
     let calm = WaveView::default();
     let run_up = WASH_RUN_UP * state.sea.significant_height();
     for i in 0..state.sensors.periscopes.rows.len() {
@@ -519,7 +536,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             if !info.alive || reason.is_some() {
                 m.ordered = 0.0;
             }
-            let step = spec.rate_at(factor) * DT;
+            m.destroyed = destroyed(state, id, s);
+            if m.destroyed {
+                // Dropped to housed at once, nothing to wash.
+                m.extension = 0.0;
+                m.wash = 0.0;
+                continue;
+            }
+            let step = spec.rate_at(damage(state, id, s)) * DT;
             m.extension += (m.ordered - m.extension).clamp(-step, step);
             let washes = m.extension > 0.0
                 && wave.active
@@ -541,7 +565,6 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
     let body = &state.bodies[id.index()];
     let calm = WaveView::default();
     let limit = p.limit(id);
-    let factor = raise_factor(state);
     let blurred = state
         .tuning
         .periscope_blur_speed
@@ -560,9 +583,130 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
             sees: working && m.extension > 0.0 && head_height > 0.0,
             washed: m.extension > 0.0 && head_height > 0.0 && m.wash > 0.0,
             working,
+            destroyed: m.destroyed,
             blurred,
             travel: spec.travel,
-            ext_time: spec.full_time_at(factor),
+            ext_time: spec.full_time_at(damage(state, id, s)),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::SubmarineParams;
+    use crate::state::Side;
+
+    /// The player's boat (no tower data: the fallback 5 m in 10 s) held at 12 m.
+    fn boat() -> (SimState, UnitId) {
+        let mut state = SimState::new(5);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let body = Body {
+            position: glam::DVec3::new(0.0, -12.0, 0.0),
+            ..Body::default()
+        };
+        let id = state.spawn("boat", UnitKind::Submarine, Side::Axis, class, true, body);
+        (state, id)
+    }
+
+    fn raise(state: &mut SimState, id: UnitId, seconds: f64, events: &mut Vec<SimEvent>) {
+        let command = Command::Periscope {
+            scope: Scope::Attack,
+            extension: 1.0,
+        };
+        apply_order(state, Order { unit: id, command });
+        for _ in 0..(seconds / DT).round() as usize {
+            update(state, events);
+        }
+    }
+
+    #[test]
+    fn a_mast_takes_the_datas_time_over_its_remaining_hit_points() {
+        let spec = MastSpec::FALLBACK;
+        assert_eq!(spec.full_time(), FALLBACK_EXT_TIME);
+        assert_eq!(spec.full_time_at(0.5), 2.0 * FALLBACK_EXT_TIME);
+        assert_eq!(spec.rate_at(0.5), 0.5 / FALLBACK_EXT_TIME);
+        assert_eq!(spec.full_time_at(1.0), f64::INFINITY);
+        assert_eq!(spec.rate_at(1.0), 0.0);
+
+        // Undamaged: half the travel in half the data's time, all of it in the whole time.
+        let (mut state, id) = boat();
+        let mut events = Vec::new();
+        raise(&mut state, id, 0.5 * FALLBACK_EXT_TIME, &mut events);
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert!((m.extension - 0.5).abs() < 1e-6, "{m:?}");
+        raise(&mut state, id, 0.5 * FALLBACK_EXT_TIME, &mut events);
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert!((m.extension - 1.0).abs() < 1e-6, "{m:?}");
+        assert_eq!(views(&state, id)[0].ext_time, FALLBACK_EXT_TIME);
+
+        // At half its hit points: half the travel in the whole data time.
+        let (mut state, id) = boat();
+        state.damage.set_equipment_health(id, 0, 0.5);
+        assert!((damage(&state, id, Scope::Attack) - 0.5).abs() < 1e-9);
+        raise(&mut state, id, FALLBACK_EXT_TIME, &mut events);
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert!((m.extension - 0.5).abs() < 1e-6, "{m:?}");
+        assert!((views(&state, id)[0].ext_time - 2.0 * FALLBACK_EXT_TIME).abs() < 1e-9);
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    #[test]
+    fn a_destroyed_mast_drops_to_housed_at_once_and_is_hidden() {
+        let (mut state, id) = boat();
+        state.sensors.periscopes.set(id, Scope::Attack, 1.0);
+        state.sensors.periscopes.set(id, Scope::Observation, 1.0);
+        state.damage.set_equipment_health(id, 0, 0.0);
+        assert!(destroyed(&state, id, Scope::Attack));
+        let mut events = Vec::new();
+        update(&mut state, &mut events);
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert_eq!((m.extension, m.ordered, m.destroyed), (0.0, 0.0, true));
+        let v = views(&state, id);
+        assert!(v[0].destroyed && !v[0].working && !v[0].sees);
+        assert_eq!(v[0].ext_time, f64::INFINITY);
+        // The other mast is untouched; the enemy sees only it.
+        assert!(!v[1].destroyed && v[1].extension > 0.99);
+        let seen = masts(&state, id).unwrap();
+        assert!(seen[0].is_none());
+        // The player hears once that the scope went down.
+        assert!(matches!(
+            events.as_slice(),
+            [SimEvent {
+                kind: SimEventKind::PeriscopeStopped {
+                    scope: Scope::Attack,
+                    reason: StopReason::Damaged,
+                    refused: false,
+                    ..
+                },
+                ..
+            }]
+        ));
+        // An order cannot raise it.
+        raise(&mut state, id, 2.0, &mut events);
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert_eq!((m.extension, m.destroyed), (0.0, true));
+        // Repaired to some hit points, it is a mast again.
+        state.damage.set_equipment_health(id, 0, 1.0);
+        update(&mut state, &mut events);
+        assert!(!views(&state, id)[0].destroyed);
+    }
+
+    #[test]
+    fn a_mast_out_of_action_but_not_destroyed_comes_down_slowly() {
+        let (mut state, id) = boat();
+        state.sensors.periscopes.set(id, Scope::Attack, 1.0);
+        // A fifth of its hit points left: out of action, lowered over 5 × the data's time.
+        state.damage.set_equipment_health(id, 0, 0.2);
+        let mut events = Vec::new();
+        for _ in 0..(FALLBACK_EXT_TIME / DT).round() as usize {
+            update(&mut state, &mut events);
+        }
+        let m = state.sensors.periscopes.mast(id, Scope::Attack).unwrap();
+        assert!(!m.destroyed && (m.extension - 0.8).abs() < 1e-6, "{m:?}");
+    }
 }

@@ -5,9 +5,7 @@
 use crate::common::viic_hull as viic;
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, ShipParams};
-use opensh_sim::sensors::periscope::{
-    FALLBACK_EXT_TIME, MastSpec, RAISE_SPEED_FACTOR, Scope, StopReason,
-};
+use opensh_sim::sensors::periscope::{FALLBACK_EXT_TIME, MastSpec, Scope, StopReason};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{
@@ -322,7 +320,7 @@ fn periscope_moves_at_the_fallback_rate_and_diving_lowers_it() {
     let (mut state, boat, _) = scenario(5000.0, 3.0);
     let mut events = Vec::new();
     step(&mut state, &[scope(boat, true)], &mut events);
-    let full = FALLBACK_EXT_TIME / RAISE_SPEED_FACTOR;
+    let full = FALLBACK_EXT_TIME;
     run(&mut state, 0.5 * full, &mut events);
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert!((m.extension - 0.5).abs() < 0.02, "{m:?}");
@@ -398,7 +396,7 @@ fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
     // A data set's speed limit (OAE: 7.5 kn) lowers it above that speed, and says so.
     let limit = 2.0 * KNOT;
     state.tuning.periscope_max_speed = Some(limit);
-    run(&mut state, 10.0, &mut events);
+    run(&mut state, 1.1 * FALLBACK_EXT_TIME, &mut events);
     let m = state
         .sensors
         .periscopes
@@ -413,6 +411,24 @@ fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
     step(&mut state, &[scope(boat, true)], &mut events);
     run(&mut state, 5.0, &mut events);
     assert_eq!(stops(&events), vec![(Scope::Attack, too_fast, true)]);
+}
+
+#[test]
+fn a_destroyed_mast_is_housed_at_once_and_published_as_destroyed() {
+    let (mut state, boat, _) = scenario(5000.0, 2.0);
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 1.1 * FALLBACK_EXT_TIME, &mut events);
+    assert!(Snapshot::capture(&state).player.unwrap().periscopes[0].sees);
+    // No hit points left: down in the same tick, and the drawn mast is hidden.
+    state.damage.set_equipment_health(boat, 0, 0.0);
+    step(&mut state, &[], &mut events);
+    let snap = Snapshot::capture(&state);
+    let p = snap.player.as_ref().unwrap().periscopes[0];
+    assert!(p.destroyed && p.extension == 0.0 && !p.sees, "{p:?}");
+    let unit = snap.units.iter().find(|u| u.id == boat).unwrap();
+    assert_eq!(unit.masts_destroyed, [true, false]);
+    assert_eq!(unit.periscopes[0], 0.0);
 }
 
 /// The player's cancelled periscope orders: (scope, reason, refused).
@@ -521,7 +537,7 @@ fn data_masts_set_travel_time_and_head_and_a_mast_can_stop_midway() {
         &[raise(Scope::Attack, 1.0), raise(Scope::Observation, 1.0)],
         &mut events,
     );
-    run(&mut state, 8.35 / RAISE_SPEED_FACTOR, &mut events);
+    run(&mut state, 8.35, &mut events);
     let p = Snapshot::capture(&state).player.unwrap();
     let (a, o) = (p.periscopes[0], p.periscopes[1]);
     assert_eq!(o.extension, 1.0, "{o:?}");
@@ -542,11 +558,7 @@ fn data_masts_set_travel_time_and_head_and_a_mast_can_stop_midway() {
     assert!((m.extension - a.extension).abs() < 0.01, "{m:?}");
     // Down again over the same time.
     step(&mut state, &[raise(Scope::Attack, 0.0)], &mut events);
-    run(
-        &mut state,
-        0.5 * 16.7 / RAISE_SPEED_FACTOR + 0.1,
-        &mut events,
-    );
+    run(&mut state, 0.5 * 16.7 + 0.1, &mut events);
     let m = state.sensors.periscopes.mast(boat, Scope::Attack).unwrap();
     assert_eq!(m.extension, 0.0, "{m:?}");
 }

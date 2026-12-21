@@ -37,7 +37,11 @@ UZO is used submerged; a raised head under water shows the water (the under-wate
 with the note "periscope head under water" (`periscope::awash_note`; the sensor side,
 `PeriscopeView::sees`, is blind then too). A dive takes the scope down once its head is
 2 m under (`AUTO_LOWER_SUBMERGENCE`, while sinking), and the view goes black; held at a
-depth, the scope can be raised again and shows the water. With a lock the optic follows the target (from the interpolated poses);
+depth, the scope can be raised again and shows the water. A mast moves over its tower's
+`ext_time` ÷ (1 − its damage) (stock 10 s undamaged, twice that at half its hit points;
+`simulation/sensors-periscopes-acoustic.md` Periscopes); a destroyed mast drops to housed at
+once, the station stays dark as for a scope out of action, and the outside views no longer
+draw that mast (`PeriscopeView::destroyed`, `rendering/periscope.md` Periscope masts). With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
 **Each periscope its own aim.** The attack and observation periscopes are separate

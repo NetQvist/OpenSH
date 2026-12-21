@@ -6,10 +6,12 @@
 //! tower's `obj_Extensible` controllers, `type` 0 attack and 1 observation, with the travel
 //! `max_height`). A mast rises along its node's up axis by its travel times the raised share
 //! (`UnitView::periscopes`, the share the periscope view and the sensors use; the
-//! simulation moves it over `MastSpec::full_time`): 0 = housed (the model's rest pose), 1 =
-//! fully raised. Everything under the node (the tube, its head, the OAE/GWX rotating sleeve
-//! and pennant line) moves with it. The player's masts also turn about their axes to where
-//! each periscope points ([`ScopeTurns`]: each scope its own train, `View::scope_aim`).
+//! simulation moves it over `MastSpec::full_time_at` its damage): 0 = housed (the model's
+//! rest pose), 1 = fully raised. Everything under the node (the tube, its head, the OAE/GWX
+//! rotating sleeve and pennant line) moves with it. A destroyed mast
+//! (`UnitView::masts_destroyed`) is hidden with its whole subtree. The player's masts also
+//! turn about their axes to where each periscope points ([`ScopeTurns`]: each scope its own
+//! train, `View::scope_aim`).
 //! [`World::draw_list`] moves the scene instances (the per-node draw path of the
 //! propellers and gun mounts).
 
@@ -24,6 +26,38 @@ use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::UnitView;
 
 use super::World;
+
+/// A unit's two masts as the simulation gives them, by [`Scope::index`]: the raised share
+/// (`UnitView::periscopes`) and whether each is destroyed (`UnitView::masts_destroyed`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MastStates {
+    /// Raised share 0..=1 of each mast.
+    pub extensions: [f64; 2],
+    /// Each mast destroyed: not drawn.
+    pub destroyed: [bool; 2],
+}
+
+impl MastStates {
+    /// The masts of `unit`.
+    pub fn of(unit: &UnitView) -> Self {
+        Self {
+            extensions: unit.periscopes,
+            destroyed: unit.masts_destroyed,
+        }
+    }
+
+    /// Whether the mast at index `k` must be posed: raised, modelled raised (`drop`),
+    /// turned or destroyed (hidden).
+    fn moves(&self, k: usize, drop: f32, turn: f64) -> bool {
+        self.extensions[k] > 0.0 || drop > 0.0 || turn != 0.0 || self.destroyed[k]
+    }
+}
+
+/// A transform that shrinks an instance to a point: how a destroyed mast stays out of
+/// sight (instance indices stay valid for the later per-node passes).
+fn hidden() -> Mat4 {
+    Mat4::from_scale(Vec3::splat(1e-4))
+}
 
 /// A periscope mast of a loaded model, ready to raise.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +120,17 @@ impl MastRig {
             * Mat4::from_translation(-pivot)
     }
 
+    /// The model-space move of the mast in state `states` turned `turn` radians
+    /// ([`MastRig::transform`]; shrunk out of sight when the mast is destroyed).
+    pub fn pose(&self, states: &MastStates, turn: f64) -> Mat4 {
+        let k = self.scope.index();
+        if states.destroyed[k] {
+            hidden()
+        } else {
+            self.transform(states.extensions[k], turn)
+        }
+    }
+
     /// The head (model space) at `extension`.
     pub fn head_at(&self, extension: f64) -> Vec3 {
         self.geometry.head + self.geometry.axis * self.lift(extension)
@@ -126,54 +171,46 @@ impl ScopeTurns {
 }
 
 /// The scene instances of a unit's masts that move, each with its model-space move, at the
-/// unit's periscope shares and the scopes' `turns` (masts housed and unturned in their
-/// rest pose are left out).
+/// unit's mast `states` and the scopes' `turns` (masts housed, whole and unturned in their
+/// rest pose are left out; a destroyed mast's instances are shrunk out of sight).
 fn lifts(
     rigs: &[MastRig],
-    extensions: [f64; 2],
+    states: MastStates,
     turns: [f64; 2],
 ) -> impl Iterator<Item = (usize, Mat4)> + '_ {
     rigs.iter()
         .filter(move |r| {
             let k = r.scope.index();
-            extensions[k] > 0.0 || r.geometry.drop > 0.0 || turns[k] != 0.0
+            states.moves(k, r.geometry.drop, turns[k])
         })
         .flat_map(move |r| {
-            let k = r.scope.index();
-            let lift = r.transform(extensions[k], turns[k]);
+            let lift = r.pose(&states, turns[r.scope.index()]);
             r.instances.iter().map(move |&i| (i, lift))
         })
 }
 
-/// The model-space move of model node `node` by the masts at the unit's periscope shares
-/// and the scopes' `turns` (identity when no moved mast carries it).
-pub(super) fn lift_of(
-    rigs: &[MastRig],
-    extensions: [f64; 2],
-    turns: [f64; 2],
-    node: usize,
-) -> Mat4 {
+/// The model-space move of model node `node` by the masts in `states` and the scopes'
+/// `turns` (identity when no mast carries it; shrunk out of sight on a destroyed mast, so
+/// the pennant line on it goes with it).
+pub(super) fn lift_of(rigs: &[MastRig], states: MastStates, turns: [f64; 2], node: usize) -> Mat4 {
     rigs.iter()
         .find(|r| r.carries(node))
-        .map_or(Mat4::IDENTITY, |r| {
-            let k = r.scope.index();
-            r.transform(extensions[k], turns[k])
-        })
+        .map_or(Mat4::IDENTITY, |r| r.pose(&states, turns[r.scope.index()]))
 }
 
 /// Raises and turns the instances of a unit's masts drawn from `first` on (its model's
-/// instances in order) by the unit's periscope shares and the scopes' `turns`;
-/// `transform` is the unit's pose.
+/// instances in order) by the unit's mast `states` and the scopes' `turns`, hiding a
+/// destroyed mast; `transform` is the unit's pose.
 pub(super) fn pose_instances(
     out: &mut [DrawInstance],
     first: usize,
     rest: &[DrawInstance],
     rigs: &[MastRig],
-    extensions: [f64; 2],
+    states: MastStates,
     turns: [f64; 2],
     transform: Mat4,
 ) {
-    for (i, lift) in lifts(rigs, extensions, turns) {
+    for (i, lift) in lifts(rigs, states, turns) {
         if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
             d.transform = transform * lift * r.transform;
         }
@@ -258,6 +295,14 @@ mod tests {
         }
     }
 
+    /// Whole masts at `extensions`.
+    fn shares(extensions: [f64; 2]) -> MastStates {
+        MastStates {
+            extensions,
+            destroyed: [false; 2],
+        }
+    }
+
     #[test]
     fn the_head_follows_the_raised_share_by_each_masts_travel() {
         let rigs = MastRig::of(&tower(), &[0..1, 1..2, 2..3]);
@@ -280,11 +325,11 @@ mod tests {
         assert!(attack.carries(1) && !attack.carries(2));
 
         // Drawn: only the raised mast's instances move.
-        let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.5, 0.0], [0.0; 2]).collect();
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, shares([0.5, 0.0]), [0.0; 2]).collect();
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].0, 0);
         assert!((moved[0].1.w_axis.y - 2.5).abs() < 1e-5);
-        assert!(lifts(&rigs, [0.0, 0.0], [0.0; 2]).next().is_none());
+        assert!(lifts(&rigs, shares([0.0, 0.0]), [0.0; 2]).next().is_none());
     }
 
     #[test]
@@ -293,7 +338,7 @@ mod tests {
         let (attack, obs) = (&rigs[0], &rigs[1]);
         let quarter = std::f64::consts::FRAC_PI_2;
         // Only the attack scope is turned: only its (housed) mast moves.
-        let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.0; 2], [quarter, 0.0]).collect();
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, shares([0.0; 2]), [quarter, 0.0]).collect();
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].0, 0);
         // The head stays on the axis; a point ahead of it (−Z, the bow) swings to
@@ -311,5 +356,31 @@ mod tests {
                 .length()
                 < 1e-5
         );
+    }
+
+    #[test]
+    fn a_destroyed_mast_is_hidden_with_its_subtree() {
+        let rigs = MastRig::of(&tower(), &[0..1, 1..2, 2..3]);
+        // The attack mast destroyed (housed by the simulation), the observation mast raised.
+        let states = MastStates {
+            extensions: [0.0, 1.0],
+            destroyed: [true, false],
+        };
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, states, [0.0; 2]).collect();
+        assert_eq!(moved.len(), 2);
+        let (attack, obs) = (moved[0], moved[1]);
+        assert_eq!((attack.0, obs.0), (0, 1));
+        assert_eq!(attack.1, hidden());
+        assert!((obs.1.w_axis.y - 2.5).abs() < 1e-5);
+        // Every node under the destroyed mast (here its tube) goes with it; the standard
+        // stays.
+        assert_eq!(lift_of(&rigs, states, [0.0; 2], 1), hidden());
+        assert_eq!(lift_of(&rigs, states, [0.0; 2], 3), Mat4::IDENTITY);
+        // Shrunk to a point: the housed head collapses onto the model's origin.
+        let head = hidden().transform_point3(rigs[0].head());
+        assert!(head.length() < 1e-3, "{head}");
+        // Whole again, it is drawn housed in its rest pose (left out).
+        let whole: Vec<_> = lifts(&rigs, shares([0.0, 0.0]), [0.0; 2]).collect();
+        assert!(whole.is_empty());
     }
 }

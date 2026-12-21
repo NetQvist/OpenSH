@@ -123,6 +123,9 @@ pub struct UnitView {
     /// raised; `sensors::periscope::Scope::index` order; 0 without periscopes): the model's
     /// masts rise with it.
     pub periscopes: [f64; 2],
+    /// Which of the two masts are destroyed (`sensors::periscope::Mast::destroyed`; same
+    /// order): housed, and the model's mast is not drawn.
+    pub masts_destroyed: [bool; 2],
     /// Rudder angle (radians, + = starboard; `physics::Helm::rudder`): the model's rudders
     /// turn with it.
     pub rudder: f64,
@@ -256,6 +259,7 @@ impl Default for UnitView {
             fires: Vec::new(),
             burning_oil: Vec::new(),
             periscopes: [0.0; 2],
+            masts_destroyed: [false; 2],
             rudder: 0.0,
             planes: [0.0; 2],
             bow_planes_out: 0.0,
@@ -905,6 +909,13 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
                 .periscopes
                 .mast(id, s)
                 .map_or(0.0, |m| m.extension)
+        }),
+        masts_destroyed: sensors::periscope::Scope::ALL.map(|s| {
+            state
+                .sensors
+                .periscopes
+                .mast(id, s)
+                .is_some_and(|m| m.destroyed)
         }),
         rudder: state.physics.helm(id).rudder,
         planes: state.physics.planes(id),

@@ -12,10 +12,16 @@ towers also the rotating sleeve and the pennant line).
 
 - **Source**: `UnitView::periscopes` (every unit; the raised share 0..1 of each mast,
   `sensors::periscope::Mast::extension`), the same share the periscope view and the sensors
-  use, moved by the simulation over the mast's `ext_time` sped up to the target rate
-  (`MastSpec::full_time`: stock 7.7 s; GWX attack 12.8 s, observation 6.4 s on the VIIC/II;
-  `simulation/sensors-periscopes-acoustic.md` Periscopes). A periscope can stop part way (`periscope stop`). AI
-  boats' masts move too.
+  use, moved by the simulation over the mast's `ext_time` ÷ (1 − its damage)
+  (`MastSpec::full_time_at`: undamaged stock 10 s; GWX attack 16.7 s, observation 8.3 s on
+  the VIIC/II; `simulation/sensors-periscopes-acoustic.md` Periscopes). A periscope can stop
+  part way (`periscope stop`). AI boats' masts move too.
+- **Destroyed masts**: a mast with no hit points left drops to housed in the same tick
+  (`UnitView::masts_destroyed`, from `sensors::periscope::Mast::destroyed`) and is not drawn:
+  `masts::MastStates` carries the shares and the flags, and the mast's whole subtree (tube,
+  head, sleeve, the pennant line riding on it) is shrunk to a point, so the instance indices
+  stay valid for the later per-node passes. Repaired back to some hit points, it is drawn
+  again. Every unit's masts, the player's and the AI boats'.
 - **Pose**: the model's rest pose is the housed mast (in all three data sets the head sits at
   the top of the tower's standard, at most 0.6 m above the rest of the tower; `real_masts`,
   120 masts at two dates); `World::draw_list` lifts the instances by `share × max_height`
@@ -75,13 +81,13 @@ What the periscope stations show besides the 3D view while the scope rises and g
 - The effects are UI commands of `GameHud::present` inside the optic's opening (under the
   circle mask and the page), two procedural textures made once (runnels, front).
 - **Still sequence** (`tools/local/game/scope/raise/`, a local helper renders the attack
-  periscope headless every 0.2 s while raising 4 s and lowering 5 s, stock VIIC
-  settled 150 s at periscope depth, calm): black to 0.6 s (target 0.4 s), the glow from the
-  top at 0.8 s, under water with the bow and bubbles from 1.0 s, the surface broken at 3.4 s
-  (target 2.4 s: our boat settles at about 12 m on the gauge against the target 11.3, so
-  the head has about 0.65 m more to rise), the lens clearing to 4.4 s; lowered from 2.6 m,
-  under water from 0.8 s (target 1.4 s, the same depth difference), darkening from the
-  bottom at 3.2 s, black from 3.4 s (target 2.8–3.2 s and 3.4 s). Differences left against
+  periscope headless every 0.2 s while raising and lowering, stock VIIC settled 150 s at
+  periscope depth, calm): black, the glow from the top, under water with the bow and
+  bubbles, the surface broken, the lens clearing; lowered, under water, darkening from the
+  bottom, black. The head rises at the data's 0.5 m/s (5 m in 10 s), and our boat settles
+  at about 12 m on the gauge, so the surface breaks later than the observed look's 2.4 s
+  (black 0.4 s; lowered: under water 1.4 s, darkening 2.8–3.2 s, black 3.4 s); the
+  sequence's own timings at this rate are still to be rendered. Differences left against
   the intended look: our water is darker and bluer than the intended green-blue, the own bow
   is lit pale grey where it should be a dark shape, the sky at the crossing is overexposed
   white, and the reticle's `10` labels and bearing strip keep the layout's green where they
