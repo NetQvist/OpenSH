@@ -230,7 +230,7 @@ pub(super) fn parse_set(t: &PropertyTree, name: &str) -> Option<ElectronicSet> {
     let windows = if windows.is_empty() {
         vec![(0.0, std::f64::consts::TAU)]
     } else {
-        merge_windows(&windows)
+        read_windows(name, &windows)
     };
     Some(ElectronicSet {
         name: name.to_string(),

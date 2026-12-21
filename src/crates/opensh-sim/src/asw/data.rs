@@ -27,7 +27,7 @@ use opensh_vfs::Vfs;
 
 use crate::air::RadarSet;
 use crate::guns::data::{AmmoDamage, ammo_damage};
-use crate::sensors::acoustic::{AcousticKind, AcousticSet};
+use crate::sensors::acoustic::{AcousticKind, AcousticSet, bow_arc};
 use crate::state::{ClassParams, UnitClass};
 
 /// AI sensor library (`obj_Sensor` bodies).
@@ -57,8 +57,8 @@ pub struct AiEye {
     pub min_surface: f64,
     /// `Sensitivity` (0: `Sim.cfg`'s applies).
     pub sensitivity: f64,
-    /// `MinBearing` and `MaxBearing` (radians off the bow, the same on both sides; the
-    /// navigation map's shapes, twoteam/behaviour_spec_two_team.md 8.9 (A)).
+    /// `MinBearing` and `MaxBearing` (radians off the bow, the same on both sides, read by
+    /// [`bow_arc`]; the navigation map's shapes, twoteam/behaviour_spec_two_team.md 8.9 (A)).
     pub bearings: (f64, f64),
 }
 
@@ -577,9 +577,10 @@ impl AswLibrary {
                     min_height: t.number("MinHeight").unwrap_or(0.0).max(0.0),
                     min_surface: t.number("MinSurface").unwrap_or(0.0).max(0.0),
                     sensitivity: t.number("Sensitivity").unwrap_or(0.0).max(0.0),
-                    bearings: (
-                        t.number("MinBearing").unwrap_or(0.0).to_radians(),
-                        t.number("MaxBearing").unwrap_or(180.0).to_radians(),
+                    bearings: bow_arc(
+                        name,
+                        t.number("MinBearing").unwrap_or(0.0),
+                        t.number("MaxBearing").unwrap_or(180.0),
                     ),
                 });
             }
@@ -719,9 +720,10 @@ fn ai_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
             t.number("MaxHeight").unwrap_or(0.0),
         ),
         sensor_heights: None,
-        bearings: (
-            t.number("MinBearing").unwrap_or(0.0).to_radians(),
-            t.number("MaxBearing").unwrap_or(180.0).to_radians(),
+        bearings: bow_arc(
+            name,
+            t.number("MinBearing").unwrap_or(0.0),
+            t.number("MaxBearing").unwrap_or(180.0),
         ),
         elevations: (
             t.number("MinElevation").unwrap_or(0.0).to_radians(),
@@ -757,6 +759,7 @@ fn boat_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
                 (g(lo).unwrap_or(default.0), g(hi).unwrap_or(default.1))
             })
     };
+    // The first window, read either side of the bow ([`bow_arc`]).
     let bearings = first("Bearing", "BearingMin", "BearingMax", (0.0, 180.0));
     let elevations = first("Elevation", "ElevationMin", "ElevationMax", (0.0, 360.0));
     Some(AcousticSet {
@@ -772,7 +775,7 @@ fn boat_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
             t.number("MinSensorHeight").unwrap_or(-500.0),
             t.number("MaxSensorHeight").unwrap_or(0.0),
         )),
-        bearings: (bearings.0.to_radians(), bearings.1.to_radians()),
+        bearings: bow_arc(name, bearings.0, bearings.1),
         elevations: (elevations.0.to_radians(), elevations.1.to_radians()),
         beam: t.number("SweepArc").unwrap_or(0.0).to_radians(),
         raw_sensitivity: 0.0,

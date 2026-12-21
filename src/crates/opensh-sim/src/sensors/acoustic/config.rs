@@ -29,7 +29,8 @@ pub struct AcousticSet {
     /// Listener keel heights at which it works (`MinSensorHeight`, `MaxSensorHeight`;
     /// boat sets only), `None` = always.
     pub sensor_heights: Option<(f64, f64)>,
-    /// Relative bearings it covers, either side of the bow (`MinBearing`..`MaxBearing`).
+    /// Relative bearings it covers, either side of the bow (`MinBearing`..`MaxBearing`,
+    /// read by [`bow_arc`]: the minimum never above the maximum).
     pub bearings: (f64, f64),
     /// Elevations it covers: π/2 = horizontal, larger = below (`MinElevation`..
     /// `MaxElevation`; reading Likely: 90°..100° makes the historical close-range blind
@@ -56,6 +57,24 @@ pub struct AcousticSet {
 
 pub(super) fn deg(d: f64) -> f64 {
     d.to_radians()
+}
+
+/// Bearing limits written either side of the bow (`MinBearing`..`MaxBearing` of the AI
+/// records, the first `Bearing` window of the boats' sets; degrees off the bow on both
+/// sides) as radians. This form does not run across north: a record whose minimum exceeds
+/// its maximum is logged and read as 0..max, the arc over the bow (*ours*; for a boat set's
+/// window written across north, `340..20`, that is its own short arc, 20° either side).
+pub fn bow_arc(record: &str, min_deg: f64, max_deg: f64) -> (f64, f64) {
+    if min_deg > max_deg {
+        tracing::warn!(
+            record,
+            min_deg,
+            max_deg,
+            "bearing limits with the minimum above the maximum; read as 0..maximum"
+        );
+        return (0.0, max_deg.to_radians());
+    }
+    (min_deg.to_radians(), max_deg.to_radians())
 }
 
 impl AcousticSet {
@@ -407,5 +426,20 @@ impl AcousticConfig {
         } else {
             SpeedClass::VeryFast
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bow_arcs_never_run_across_north() {
+        let r = |d: f64| d.to_radians();
+        assert_eq!(bow_arc("ok", 10.0, 150.0), (r(10.0), r(150.0)));
+        assert_eq!(bow_arc("all round", 0.0, 180.0), (0.0, r(180.0)));
+        // The minimum above the maximum: the arc over the bow up to the maximum.
+        assert_eq!(bow_arc("inverted", 340.0, 20.0), (0.0, r(20.0)));
+        assert_eq!(bow_arc("inverted", 90.0, 45.0), (0.0, r(45.0)));
     }
 }

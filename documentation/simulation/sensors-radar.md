@@ -18,7 +18,18 @@ enemy receivers pick the boat up.
 set's root node *(data: the packs put the controller on a child node)*; `MaxRange`,
 `PreciseRange`, `Surface`, `SweepPeriod`, `SweepArc` (beam), `ProbInsideArc`, `Revolving`,
 the `Bearing` windows (relative, clockwise; merged across north: the fixed forward array
-±20°), sensor heights. Decoys: `Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
+±20°), sensor heights. Bearing windows (`library::read_windows`, `merge_windows`): a window
+whose `BearingMax` is below its `BearingMin` runs the short way across north (`340..20`
+covers 340° to 20°, 40° over the bow, the same as `0..20` with `340..360`); a window with
+equal ends covers nothing and is logged once per set; overlapping or touching windows become
+one, also across north (a window joined across north comes first in the beam's order). No
+set's data writes a window across north or an empty one (*data*: every `Bearing` window of
+the library `.dat` files of stock, OAE and GWX has its minimum below its maximum; windows
+across north are written as two, GEMA's 0–20 and 340–360), so this serves mods.
+The acoustic sets' and the AI eyes' limits are written either side of the bow
+(`MinBearing`..`MaxBearing`, the boats' acoustic sets their first `Bearing` window); that form
+does not run across north, and a minimum above the maximum is logged and read as 0..maximum,
+the arc over the bow (`acoustic::bow_arc`, *ours*; no set's data has one). Decoys: `Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
 (`life_time` in minutes, 5 / 7.5 / 10 / 12.5 / 15 *(data: matches the menu descriptions'
 "3–5 .. 12–15 minutes")*, `surface` 250–350 m², `noise` 0) with a `wpn_BoldsLauncher`
 (`bolds_count` 10, `eject_speed` 5 m/s). Names the tables use but `Sensors.dat` lacks are

@@ -77,8 +77,9 @@ pub struct ElectronicSet {
     pub prob_in_beam: f64,
     /// The aerial turns (`Revolving`; the packs' rotating sets).
     pub revolving: bool,
-    /// Relative bearings covered, clockwise from the bow (`Bearing[]`, merged across
-    /// north: `0..20` and `340..360` give one window `-20..20`), as (start, length).
+    /// Relative bearings covered, clockwise from the bow (`Bearing[]`, [`merge_windows`]:
+    /// merged across north, `0..20` and `340..360` give one window `-20..20`, as does a
+    /// single `340..20`), as (start, length).
     pub windows: Vec<(f64, f64)>,
     /// Aerial heights at which it works (m above the sea; `MinSensorHeight`,
     /// `MaxSensorHeight`).
@@ -134,36 +135,83 @@ impl ElectronicSet {
     }
 }
 
-/// Merges bearing windows given in degrees (min, max) into (start, length) radians;
-/// windows touching across north become one.
-pub fn merge_windows(degrees: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut w: Vec<(f64, f64)> = degrees
+/// One bearing window given in degrees (min, max), clockwise from the bow, as (start,
+/// length) degrees with the start in 0..360. A window whose max is below its min runs the
+/// short way across north (`340..20` is 40° wide over the bow); equal ends are an empty
+/// window (`None`); a window of 360° or more is the whole circle.
+fn window_span(min: f64, max: f64) -> Option<(f64, f64)> {
+    let len = if max >= min {
+        (max - min).min(360.0)
+    } else {
+        (max - min).rem_euclid(360.0)
+    };
+    (len > 1e-9).then_some((min.rem_euclid(360.0), len))
+}
+
+/// How many of the bearing windows (degrees, min..max) are empty (equal ends).
+pub fn empty_windows(degrees: &[(f64, f64)]) -> usize {
+    degrees
         .iter()
-        .filter(|(a, b)| b > a)
-        .map(|&(a, b)| (a.rem_euclid(360.0), (b - a).min(360.0)))
-        .collect();
-    w.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<(f64, f64)> = Vec::new();
-    for (s, l) in w {
-        match out.last_mut() {
-            Some(last) if s <= last.0 + last.1 + 1e-9 => {
-                last.1 = (s + l - last.0).max(last.1);
-            }
-            _ => out.push((s, l)),
+        .filter(|&&(a, b)| window_span(a, b).is_none())
+        .count()
+}
+
+/// Merges bearing windows given in degrees (min, max) into (start, length) radians: a
+/// window whose max is below its min is read the short way across north, an empty window
+/// (equal ends) covers nothing, overlapping or touching windows become one, also across
+/// north (`0..20` and `340..360` give one window from 340°, 40° wide). The window joined
+/// across north comes first, the rest in order of their start.
+pub fn merge_windows(degrees: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    // Lay the windows out on 0..360, splitting those that run across north.
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    for &(a, b) in degrees {
+        let Some((s, l)) = window_span(a, b) else {
+            continue;
+        };
+        if l >= 360.0 - 1e-9 {
+            return vec![(0.0, std::f64::consts::TAU)];
+        }
+        if s + l > 360.0 {
+            runs.push((s, 360.0));
+            runs.push((0.0, s + l - 360.0));
+        } else {
+            runs.push((s, s + l));
         }
     }
-    // Join the last window with the first across 360°.
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (from, to) in runs {
+        match out.last_mut() {
+            Some(last) if from <= last.1 + 1e-9 => last.1 = last.1.max(to),
+            _ => out.push((from, to)),
+        }
+    }
+    // Join the last run with the first across north.
     if out.len() > 1 {
         let first = out[0];
-        let last = *out.last().unwrap_or(&first);
-        if first.0 <= 1e-9 && last.0 + last.1 >= 360.0 - 1e-9 {
+        let last = out[out.len() - 1];
+        if first.0 <= 1e-9 && last.1 >= 360.0 - 1e-9 {
             out.pop();
-            out[0] = (last.0, last.1 + first.1);
+            out[0] = (last.0, 360.0 + first.1);
         }
     }
     out.into_iter()
-        .map(|(s, l)| (s.to_radians(), l.min(360.0).to_radians()))
+        .map(|(from, to)| (from.to_radians(), (to - from).min(360.0).to_radians()))
         .collect()
+}
+
+/// [`merge_windows`] for the set `name` as read from the data: its empty windows (equal
+/// ends; they cover nothing) are logged once for the set.
+pub fn read_windows(name: &str, degrees: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let empty = empty_windows(degrees);
+    if empty > 0 {
+        tracing::warn!(
+            set = name,
+            empty,
+            "bearing windows with equal ends cover nothing"
+        );
+    }
+    merge_windows(degrees)
 }
 
 /// One decoy type (`amun_Bold` and `wpn_BoldsLauncher` of one node).
@@ -380,5 +428,80 @@ NameIdx1=1279\r\nYear1=1944\r\nMonth1=8\r\nNbSub1=0\r\nName10=SetB\r\n\
         let side = merge_windows(&[(10.0, 150.0), (210.0, 350.0)]);
         assert_eq!(side.len(), 2);
         assert!(ElectronicSet::stock_metox().all_round());
+    }
+
+    fn set_with(degrees: &[(f64, f64)]) -> ElectronicSet {
+        ElectronicSet {
+            windows: read_windows("test", degrees),
+            ..ElectronicSet::stock_gema()
+        }
+    }
+
+    fn close(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(x, y)| (x.0 - y.0).abs() < 1e-9 && (x.1 - y.1).abs() < 1e-9)
+    }
+
+    #[test]
+    fn a_window_written_across_north_runs_the_short_way() {
+        let s = set_with(&[(340.0, 20.0)]);
+        for d in [0.0, 350.0, 10.0, -10.0] {
+            assert!(s.covers(f64::to_radians(d)), "{d}°");
+        }
+        assert!(!s.covers(180f64.to_radians()));
+        assert!(!s.covers(30f64.to_radians()));
+        assert!(!s.covers(330f64.to_radians()));
+        assert!(!s.all_round());
+        assert_eq!(s.windows.len(), 1);
+        assert!((s.windows[0].1 - 40f64.to_radians()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn windows_touching_across_north_are_unchanged() {
+        let w = merge_windows(&[(0.0, 20.0), (340.0, 360.0)]);
+        assert!(close(&w, &[(340f64.to_radians(), 40f64.to_radians())]));
+        // In either order.
+        let w2 = merge_windows(&[(340.0, 360.0), (0.0, 20.0)]);
+        assert!(close(&w, &w2));
+    }
+
+    #[test]
+    fn one_window_across_north_equals_its_two_halves() {
+        let one = merge_windows(&[(350.0, 10.0)]);
+        let two = merge_windows(&[(0.0, 10.0), (350.0, 360.0)]);
+        assert!(close(&one, &two), "{one:?} {two:?}");
+        // Overlapping a window that starts at north: one window, never counted twice.
+        let w = merge_windows(&[(350.0, 10.0), (0.0, 30.0)]);
+        assert!(close(&w, &[(350f64.to_radians(), 40f64.to_radians())]));
+        // The window across north comes first, the others after it in order.
+        let w = merge_windows(&[(90.0, 120.0), (350.0, 10.0)]);
+        let deg = |s: f64, l: f64| (s.to_radians(), l.to_radians());
+        assert!(close(&w, &[deg(350.0, 20.0), deg(90.0, 30.0)]), "{w:?}");
+        // A wrapped window joins the side windows it overlaps.
+        let w = merge_windows(&[(300.0, 40.0), (10.0, 150.0), (210.0, 350.0)]);
+        assert!(close(&w, &[deg(210.0, 300.0)]), "{w:?}");
+        // A full turn written either way round is all round.
+        assert!(set_with(&[(0.0, 360.0)]).all_round());
+        assert!(set_with(&[(90.0, 450.0)]).all_round());
+    }
+
+    #[test]
+    fn an_empty_window_is_logged_and_covers_nothing() {
+        assert_eq!(empty_windows(&[(30.0, 30.0)]), 1);
+        assert_eq!(
+            empty_windows(&[(30.0, 30.0), (0.0, 20.0), (340.0, 20.0)]),
+            1
+        );
+        let s = set_with(&[(30.0, 30.0)]);
+        assert!(s.windows.is_empty());
+        for d in (0..360).step_by(10) {
+            assert!(!s.covers(f64::from(d).to_radians()), "{d}°");
+        }
+        assert!(!s.all_round());
+        // Next to a real window it adds nothing.
+        let s = set_with(&[(30.0, 30.0), (0.0, 20.0)]);
+        assert!(close(&s.windows, &[(0.0, 20f64.to_radians())]));
     }
 }

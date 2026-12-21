@@ -56,7 +56,8 @@ pub struct SensorRanges {
     /// or an aircraft's set).
     pub radar: f64,
     /// The bearing limits (radians off the bow, the same on both sides; `MinBearing`,
-    /// `MaxBearing`) of the eyes, the hydrophone and the sonar; (0, π) all round. The radar
+    /// `MaxBearing`, the minimum never above the maximum: `sensors::acoustic::bow_arc`) of
+    /// the eyes, the hydrophone and the sonar; (0, π) all round. The radar
     /// is drawn all round (its records' limits are not read: every radar record of the three
     /// sets' `AI_Sensors.dat` has 0–180°, and the packs' one arc, `FuMO71`, is linked by no
     /// `.sns`; answers_round5_detect B 8.9 (A)).
