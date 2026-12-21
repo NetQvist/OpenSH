@@ -5,7 +5,7 @@
 | **Status** | Likely (header layout, image types, footer and RLE all parse for every file; the meaning of the extra trailing blocks is unknown) |
 | **Provenance** | Header bytes of every `.tga` file in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data` (2023 + 1127 + 2259 files checked, all parsed). Layout from the public TGA format description (18-byte header, optional 26-byte v2 footer, 495-byte extension area), verified against the bytes. RLE packets were decoded to the full pixel count in every RLE file. |
 | **Files** | `assets/<set>/data/<folder>/…` in all three sets. Stock 1127, OAE 2023, GWX 2259. Top-level folders (same 13 in every set): Air, Crew, Emblems, Land, Library (1 file), Markings, Menu, Misc, MissionEditor, Sea, Submarine, Terrain, Textures. |
-| **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `real_tga_slow_all_files`); 32-bit pixels keep their fourth byte as alpha even with no alpha bits declared, unless it is zero everywhere ("Alpha bits") |
+| **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `real_tga_slow_all_files`); 32-bit pixels keep their fourth byte as alpha even with no alpha bits declared, unless it is zero everywhere; 16-bit colours are opaque, their alpha bit ignored; a run-length image reserves only what its remaining bytes can expand to ("Alpha bits", "RLE") |
 
 ## Layout
 
@@ -62,6 +62,16 @@ Against pixel depth (2026-12-13, every `.tga` under each `data/`; Confirmed):
 | 24 / 0 | 401 | 329 | 553 |
 | 32 / 0 | 2 | 30 | 10 |
 | 32 / 8 | 674 | 1146 | 1161 |
+
+**16-bit files** (stock 47, OAE 7, GWX 39): every one declares one alpha bit, and the bit
+is clear in every pixel checked; so is it in the 16-bit pictures embedded in models (the
+vegetation kit's leaf, palm, bush and trunk textures, `forests.md`, "Leaf textures"). Read
+by the bit, each such picture is fully transparent. **Rule (OpenSH):** a 16-bit colour, as
+a pixel or a colour-map entry, is opaque whatever its alpha bit and the descriptor say
+(`opensh-formats::tga`, `Header::sixteen_bit_colour`; real-data test
+`real_textures16_decode_opaque`). The decoded alpha of such a picture carries nothing, so a
+cut-out material over one is cut by its background colour instead
+(`opensh-assets::textures::colour_key`).
 
 **32-bit files that declare no alpha bits** (stock 2, OAE 30, GWX 10): the fourth byte of
 each pixel is zero everywhere in 0 / 1 / 1 files, 255 everywhere in 0 / 13 / 2, and varies
@@ -134,6 +144,12 @@ for pixel decoding. (Checked 2026-12-11 by dumping the blocks.)
 ### RLE
 All RLE files decode to exactly width×height pixels (stock 67/67, OAE 1065/1065, GWX 785/785). No RLE stream overruns the file.
 
+The header's size is untrusted: the decoder reserves at most what the remaining bytes can
+expand to (a packet's header byte and one pixel give at most 128 pixels, so under 128 bytes
+out per byte in), never width × height up front, and refuses images over 2²⁶ pixels. A
+65,535 × 65,535 header over a few bytes is a format error without a large allocation
+(`opensh-formats` `robust_tests`, `huge_run_length_headers_are_refused`).
+
 ### Orientation
 - Bottom-left origin (descriptor bit 5 clear): stock 1122, OAE 1999, GWX 2235.
 - Top-left origin: stock 5, OAE 24, GWX 24.
@@ -150,5 +166,4 @@ All RLE files decode to exactly width×height pixels (stock 67/67, OAE 1065/1065
 - One GWX file has 14835 bytes between its extension area and footer: which part is the real image?
 - One GWX file has a 20-byte gap before its extension area.
 - Files with colour-map type 0 but a non-zero map length (OAE 11, GWX 3): harmless, or a sign of a different writer?
-- Alpha bits versus pixel depth (e.g. 8 alpha bits on non-32-bit files) has not been cross-tabulated.
 - Whether the 3 stock files without footer and the 1 GWX file with a developer area need special handling in the loader.

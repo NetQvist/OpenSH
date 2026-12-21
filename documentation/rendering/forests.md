@@ -41,12 +41,13 @@ The data says only which patch a type carries.
   prepares the kit's upload and sends it; the render thread uploads it a slice per frame
   (as a harbour area, `Renderer::step_scene_upload`). The GPU holds the kit once (28 tree
   and bush models in stock).
-- Leaves: the kit's leaf textures keep no alpha (their one alpha bit is clear everywhere)
-  but stand on a flat background colour. A cut-out material whose texture's alpha is the
-  same in every pixel and under half (so the stored alpha would cut it away whole) gets a
-  copy cut out by that colour (the colour of most corners, at least two, covering at least
-  10 % of the picture; `opensh_assets::textures::colour_key`), so the trees have their
-  foliage. An evenly opaque texture is drawn
+- Leaves: the kit's leaf textures keep no alpha (16-bit pictures, which decode opaque:
+  their one alpha bit is ignored, `notes/formats/tga.md`, "Alpha bits") but stand on a flat
+  background colour. A cut-out material whose texture's alpha carries nothing (a 16-bit
+  picture, or an alpha the same in every pixel and under half, which would cut it away
+  whole) gets a copy cut out by that colour (the colour of most corners, at least two,
+  covering at least 10 % of the picture; `opensh_assets::textures::colour_key`), so the
+  trees have their foliage. An evenly opaque 24- or 32-bit texture is drawn
   as stored: the packs' helmets, emblems, gun and glass textures on cut-out materials have
   flat corners too and lost faces when keyed; the kit's one 24-bit winter leaf texture is
   drawn as a card with them (open). The rule

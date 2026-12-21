@@ -35,8 +35,9 @@ box-filtered copies the quarters differ by 0.13–0.26 per channel on average, w
 four frames of a real sheet (the caustics texture, below) differ by 0.003–0.004. The civil
 flag's material has no second texture, so `TexUnit` 1 has nothing to act on. OpenSH plays
 the controller over any texture with `Speed` in tiles per second, the delays in seconds and
-a shift of the UVs by whole tiles without scaling: the war flag's picture shifts by half a
-tile about 1,111 s into the game (`documentation/rendering/texture-animation.md`).
+a shift of the UVs by whole tiles without scaling, on meshes whose UVs span one tile: the
+flag meshes' UVs span the whole picture, so the flags are not shifted
+(`documentation/rendering/texture-animation.md`).
 
 #### Texture animation in the data (survey)
 

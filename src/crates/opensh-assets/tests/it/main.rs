@@ -21,6 +21,7 @@ mod real_placed_figures;
 mod real_statetex;
 mod real_surfaces;
 mod real_texanim;
+mod real_textures16;
 mod real_units;
 mod real_waterline;
 mod robust;

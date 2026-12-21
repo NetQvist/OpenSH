@@ -10,18 +10,21 @@
 //! mesh's own UVs spanning one tile (*reference*). Both are pure functions of the time
 //! (deterministic, paused with the clock that drives them).
 //!
-//! The packs' flag library carries the controller over a single picture of the flag whose
-//! UVs cover the whole picture: at its `Speed` (about 0.0009 tiles a second) the flag shows
-//! its picture shifted by half a tile once the first step comes, about 1,111 s into the
-//! game. [`TextureAnimation::is_sheet`] tells a real sheet from such a picture, for
-//! inspection only.
+//! The shift is meant for meshes whose UVs span one tile. A mesh whose UVs run over more
+//! than one tile shows its picture, not a tile of a sheet: shifting it would wrap the
+//! picture round by part of its width or height, so such a mesh keeps its texture still
+//! ([`TextureAnimation::steps_on_mesh`], asked by the model builder). The packs' flag
+//! library is the case in the data: its controller (about 0.0009 tiles a second) sits on a
+//! single picture of the flag whose UVs cover the whole picture, and the flag stays as
+//! drawn however long the game runs. [`TextureAnimation::is_sheet`] tells a real sheet from
+//! such a picture, for inspection only.
 //!
 //! The caustics picture (`crate::caustics`) uses the same clock as a flip-book whose bands
 //! are scaled into view ([`TextureAnimation::sheet_transform`]).
 
 use glam::Vec4;
 use opensh_formats::controllers::{self, Value};
-use opensh_formats::scene::Controller;
+use opensh_formats::scene::{Controller, Mesh};
 
 use crate::textures::TextureAsset;
 
@@ -30,6 +33,11 @@ use crate::textures::TextureAsset;
 /// ([`TextureAnimation::is_sheet`], an inspection aid). Measured: the caustics sheet's four
 /// frames 0.003–0.004, the packs' flag pictures' quarters 0.13–0.26 (*ours*).
 pub const SHEET_TILE_DIFFERENCE: f32 = 0.08;
+
+/// How far a mesh's UVs may run past one tile (in tiles, per axis) and still count as laid
+/// out on one tile ([`TextureAnimation::steps_on_uvs`]): room for rounding and texel insets
+/// (*ours*).
+pub const TILE_SPAN_SLACK: f32 = 0.01;
 
 /// The controller class.
 pub const CLASS: &str = "AnimatedTexture";
@@ -114,6 +122,47 @@ impl TextureAnimation {
                 TexUnit::Base
             },
         })
+    }
+
+    /// True when UVs spanning `uvs` lie within one tile of the grid on both axes (up to
+    /// [`TILE_SPAN_SLACK`]), so the tile shift steps through the sheet. UVs spanning more
+    /// show a picture, which the shift would wrap round: such a mesh keeps its texture
+    /// still. No UVs: nothing to shift, true.
+    pub fn steps_on_uvs(&self, uvs: impl IntoIterator<Item = [f32; 2]>) -> bool {
+        let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        for uv in uvs {
+            for k in 0..2 {
+                if uv[k].is_finite() {
+                    lo[k] = lo[k].min(uv[k]);
+                    hi[k] = hi[k].max(uv[k]);
+                }
+            }
+        }
+        (0..2).all(|k| {
+            hi[k] < lo[k] || (hi[k] - lo[k]) * self.tiles[k] as f32 <= 1.0 + TILE_SPAN_SLACK
+        })
+    }
+
+    /// [`Self::steps_on_uvs`] for the UVs of `mesh` that the animated unit samples: the
+    /// first UV set for the base texture, the light-map channel `light_channel` for the
+    /// second stage (true when the mesh has no such channel: no light map to step).
+    pub fn steps_on_mesh(&self, mesh: &Mesh, light_channel: Option<u32>) -> bool {
+        let indices: Vec<u16> = match self.unit {
+            TexUnit::Base => mesh.faces.iter().flat_map(|f| f.uvs).collect(),
+            TexUnit::Second => {
+                let channel = light_channel
+                    .and_then(|ch| mesh.uv_channels.iter().find(|c| u32::from(c.channel) == ch));
+                match channel {
+                    Some(c) => c.faces.iter().flatten().copied().collect(),
+                    None => return true,
+                }
+            }
+        };
+        self.steps_on_uvs(
+            indices
+                .into_iter()
+                .filter_map(|i| mesh.uvs.get(usize::from(i)).copied()),
+        )
     }
 
     /// True when `texture` is a sheet of this animation's tiles: every tile looks like the
@@ -284,10 +333,10 @@ mod tests {
         assert_eq!(a.sheet_transform(3.5), Vec4::new(0.5, 0.5, 0.5, 0.5));
     }
 
-    /// The packs' flag (2 × 2 tiles, ping-pong, about 0.0009 tiles a second): the picture
-    /// holds for about 1,111 s of game time, then shifts by half a tile.
+    /// The packs' flag controller's timing (2 × 2 tiles, ping-pong, about 0.0009 tiles a
+    /// second): on a sheet laid out on one tile, a step about every 1,111 s.
     #[test]
-    fn slow_flags_shift_after_about_1111_seconds() {
+    fn slow_ping_pong_steps_about_every_1111_seconds() {
         let a = sheet(PlayMode::PingPong, 0.0009, 0.0);
         let first_step = 1.0 / a.speed;
         assert!((first_step - 1111.1).abs() < 0.1);
@@ -330,11 +379,74 @@ mod tests {
     }
 
     #[test]
+    fn uvs_on_one_tile_step_and_a_whole_picture_stays_still() {
+        let a = sheet(PlayMode::PingPong, 0.0009, 0.0);
+        // A quad on the top-left tile of a 2 × 2 sheet (texel insets within the slack).
+        assert!(a.steps_on_uvs([[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]));
+        assert!(a.steps_on_uvs([[0.25, 0.5], [0.752, 1.0]]));
+        // The packs' flag: UVs over the whole picture, which a shift would wrap round.
+        assert!(!a.steps_on_uvs([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]));
+        // One axis past its tile is enough.
+        assert!(!a.steps_on_uvs([[0.0, 0.0], [0.5, 0.0], [0.5, 0.75]]));
+        // Nothing to shift.
+        assert!(a.steps_on_uvs(std::iter::empty()));
+        // A 1 × 4 strip: a whole-width row of a tile of a quarter height steps.
+        let strip = TextureAnimation { tiles: [1, 4], ..a };
+        assert!(strip.steps_on_uvs([[0.0, 0.0], [1.0, 0.25]]));
+    }
+
+    #[test]
+    fn mesh_uvs_of_the_animated_unit_decide() {
+        use opensh_formats::container::ObjectId;
+        use opensh_formats::scene::{Face, UvChannel};
+        // One triangle: base UVs over the whole picture, the light-map channel 2 on a tile.
+        let mesh = Mesh {
+            id: ObjectId::default(),
+            unknown8: 0,
+            positions: vec![[0.0; 3]; 3],
+            faces: vec![Face {
+                positions: [0, 1, 2],
+                uvs: [0, 1, 2],
+                material: 0,
+            }],
+            uvs: vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.1, 0.1],
+                [0.4, 0.1],
+                [0.4, 0.4],
+            ],
+            uv_channels: vec![UvChannel {
+                channel: 2,
+                faces: vec![[3, 4, 5]],
+            }],
+            normals: None,
+        };
+        let base = sheet(PlayMode::Loop, 1.0, 0.0);
+        assert!(!base.steps_on_mesh(&mesh, Some(2)));
+        let second = TextureAnimation {
+            unit: TexUnit::Second,
+            ..base
+        };
+        assert!(second.steps_on_mesh(&mesh, Some(2)));
+        // No light-map channel: no light map to step, nothing refused here.
+        assert!(second.steps_on_mesh(&mesh, None));
+    }
+
+    #[test]
     fn deterministic_over_long_clocks() {
         // Two months of world time: still a valid tile, the same on every call.
         let a = sheet(PlayMode::PingPong, 0.3, 5.0e3);
         let t = 61.0 * 86_400.0 + 0.123;
         assert!(a.frame_at(t) < 4);
         assert_eq!(a.frame_at(t), a.frame_at(t));
+        // Tiles still advance one a second, evenly, two months in.
+        let even = sheet(PlayMode::Loop, 1.0, 0.0);
+        let start = 61 * 86_400;
+        let frames: Vec<u32> = (0..9)
+            .map(|k| even.frame_at(f64::from(start + k) + 0.5))
+            .collect();
+        assert_eq!(frames, [0, 1, 2, 3, 0, 1, 2, 3, 0]);
     }
 }

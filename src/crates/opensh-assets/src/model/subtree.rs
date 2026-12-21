@@ -150,10 +150,12 @@ impl ModelBuilder<'_> {
             [only] => only,
             _ => self.fallback_material(),
         };
-        // A node with an `AnimatedTexture` draws its materials as animated variants.
+        // A node with an `AnimatedTexture` draws its materials as animated variants, when
+        // its mesh's UVs lie on one tile (a whole picture is not shifted; `texanim`).
         let animation = scene
             .controllers_of(node.id)
-            .find_map(TextureAnimation::from_controller);
+            .find_map(TextureAnimation::from_controller)
+            .filter(|a| a.steps_on_mesh(mesh, light_channel));
         let (slots, fallback) = match animation {
             Some(a) => {
                 let slots: Vec<usize> = slots

@@ -49,8 +49,9 @@ its four corners (in 25 of 26, all four), an olive or grey-green near the leaves
 colour (blue-white for the winter ones). Neither trunk texture has such a background (top
 left colour 0–1 % of the pixels). Read by the stored alpha bit, every leaf pixel is
 transparent and the trees show bare trunks; read as opaque, they are coloured cards.
-**OpenSH's rule (Likely):** for a cut-out material whose texture's alpha is the same in
-every pixel and under half (alpha 0–127: read by it, the whole surface is cut away), the background colour (the colour of most corners, at least two, covering at
+**OpenSH's rule (Likely):** for a cut-out material whose texture's alpha carries nothing (a
+16-bit picture, decoded opaque with its alpha bit ignored, `tga.md`, "Alpha bits"; or an
+alpha the same in every pixel and under half, alpha 0–127: read by it, the whole surface is cut away), the background colour (the colour of most corners, at least two, covering at
 least 10 % of the pixels) is transparent and every other pixel opaque
 (`opensh-assets::textures::colour_key`, applied by the model material loading to every
 cut-out material). The game's own rule is Unknown; the summer trees drawn this

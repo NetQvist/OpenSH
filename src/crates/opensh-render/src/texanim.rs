@@ -89,8 +89,10 @@ impl AnimatedMaterials {
 
     /// Calls `write(material, slot, transform)` for every material whose tile changed
     /// since the last call. A material's texture shifts by whole tiles
-    /// (`TextureAnimation::uv_transform`); the caustics picture's band is also scaled
-    /// into view (`TextureAnimation::sheet_transform`).
+    /// (`TextureAnimation::uv_transform`; the model builder animates only meshes laid out
+    /// on one tile, so a whole picture is never shifted); the caustics picture's band is
+    /// also scaled into view (`TextureAnimation::sheet_transform`). The tiles follow the
+    /// clock evenly however long it runs.
     pub fn update(&mut self, mut write: impl FnMut(MaterialHandle, Slot, Vec4)) {
         for e in &mut self.entries {
             let t = match e.slot {
@@ -142,6 +144,25 @@ mod tests {
         assert!(writes.iter().all(|w| w.0 == h && w.1 == Slot::Base));
         a.remove(h);
         assert_eq!(a.len(), 0);
+    }
+
+    /// Two months into the game a sheet still writes one tile a second, in order.
+    #[test]
+    fn long_clocks_step_evenly() {
+        let mut slots: Slots<crate::renderer::MaterialKind, ()> = Slots::default();
+        let h = slots.insert(());
+        let mut a = AnimatedMaterials::default();
+        a.add(h, flag(), Slot::Base, IDENTITY);
+        let start = f64::from(61 * 86_400);
+        let mut writes = Vec::new();
+        for k in 0..40 {
+            a.set_clock(start + f64::from(k) * 0.25 + 0.1);
+            a.update(|_, _, x| writes.push([x.z, x.w]));
+        }
+        // Ten seconds: tiles 1, 2, 3, 0, … (the first, tile 0, is already written).
+        let tile = |k: usize| [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.5, 0.5]][k % 4];
+        let want: Vec<[f32; 2]> = (1..10).map(tile).collect();
+        assert_eq!(writes, want);
     }
 
     /// A caustics flip-book steps its frame band at the controller's rate, starting from

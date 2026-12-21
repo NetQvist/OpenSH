@@ -5,6 +5,10 @@
 //! true-colour, grey) and their RLE forms 9/10/11; pixel depths 8, 15/16, 24, 32; colour
 //! maps of 15/16/24/32-bit entries; bottom-left and top-left origins. Anything after the
 //! pixel data (extension areas, footers, stale duplicates) is ignored.
+//!
+//! 16-bit colours (pixels and colour-map entries) are opaque: their alpha bit is ignored
+//! (`notes/formats/tga.md`, "Alpha bits"). A run-length image reserves no more than its
+//! remaining packets can expand to, so a huge header in a small file costs nothing.
 
 use crate::FormatError;
 use crate::reader::Reader;
@@ -85,6 +89,17 @@ impl Header {
     /// True for the RLE image types 9, 10, 11.
     pub fn is_rle(&self) -> bool {
         self.image_type >= 9
+    }
+
+    /// True when the colours are stored in 15 or 16 bits: true-colour pixels of that depth,
+    /// or a colour map of such entries. Their alpha bit is ignored (the picture decodes
+    /// opaque), so the decoded alpha carries nothing.
+    pub fn sixteen_bit_colour(&self) -> bool {
+        match self.image_type {
+            2 | 10 => matches!(self.depth, 15 | 16),
+            1 | 9 => self.color_map_type == 1 && matches!(self.map_depth, 15 | 16),
+            _ => false,
+        }
     }
 }
 
@@ -267,7 +282,10 @@ fn fourth_byte_used(stored: &[u8], size: usize) -> bool {
     size == 4 && stored.chunks_exact(4).any(|p| p[3] != 0)
 }
 
-/// Converts one stored true-colour pixel (BGR / BGRA / 16-bit ARGB1555) to RGBA.
+/// Converts one stored true-colour pixel (BGR / BGRA / 16-bit ARGB1555) to RGBA. A 16-bit
+/// colour is opaque whatever its alpha bit and the descriptor say: every 16-bit file of the
+/// data declares one alpha bit and leaves it clear in every pixel (`notes/formats/tga.md`,
+/// "Alpha bits"), so honouring it would draw the whole picture transparent.
 fn true_color(px: &[u8], alpha: bool) -> [u8; 4] {
     match px.len() {
         2 => {
@@ -276,8 +294,7 @@ fn true_color(px: &[u8], alpha: bool) -> [u8; 4] {
                 let c = ((v >> s) & 0x1F) as u8;
                 (c << 3) | (c >> 2)
             };
-            let a = if alpha && v & 0x8000 == 0 { 0 } else { 255 };
-            [five(10), five(5), five(0), a]
+            [five(10), five(5), five(0), 255]
         }
         3 => [px[2], px[1], px[0], 255],
         _ => [px[2], px[1], px[0], if alpha { px[3] } else { 255 }],
@@ -305,10 +322,13 @@ fn read_map(r: &mut Reader<'_>, h: &Header) -> Result<Vec<[u8; 4]>, FormatError>
 }
 
 /// Expands RLE packets to exactly `pixels` stored pixels. A packet that runs past the last
-/// pixel is cut off (never seen in the data, but harmless).
+/// pixel is cut off (never seen in the data, but harmless). The buffer reserved up front is
+/// what the remaining bytes can expand to at most ([`rle_reserve`]), not what the header
+/// asks for: a huge header over a few bytes fails on the missing packets without a large
+/// allocation.
 fn decode_rle(r: &mut Reader<'_>, pixels: usize, bpp: usize) -> Result<Vec<u8>, FormatError> {
-    let mut out = Vec::with_capacity(pixels * bpp);
     let total = pixels * bpp;
+    let mut out = Vec::with_capacity(rle_reserve(total, r.remaining()));
     while out.len() < total {
         let head = r.u8()?;
         let count = (head & 0x7F) as usize + 1;
@@ -323,6 +343,13 @@ fn decode_rle(r: &mut Reader<'_>, pixels: usize, bpp: usize) -> Result<Vec<u8>, 
     }
     out.truncate(total);
     Ok(out)
+}
+
+/// Most stored bytes RLE packets in `remaining` input bytes can expand to, capped at the
+/// `total` the image needs. A packet's header byte and one pixel (at least 2 bytes) give at
+/// most 128 pixels, so the output is under 128 bytes per input byte.
+fn rle_reserve(total: usize, remaining: usize) -> usize {
+    total.min(remaining.saturating_mul(128))
 }
 
 #[cfg(test)]
@@ -386,10 +413,53 @@ mod tests {
         let mut g = header(3, 8, 0x20, 1, 1);
         g.push(77);
         assert_eq!(decode(&g).unwrap().rgba, [77, 77, 77, 255]);
-        // 16-bit ARGB1555 with 1 alpha bit: pure red, alpha bit clear → transparent.
-        let mut s = header(2, 16, 0x21, 1, 1);
+        // 16-bit ARGB1555 with 1 alpha bit declared: pure red, alpha bit clear → still
+        // opaque (the bit is ignored); set, the same.
+        let mut s = header(2, 16, 0x21, 1, 2);
         s.extend_from_slice(&0x7C00u16.to_le_bytes());
-        assert_eq!(decode(&s).unwrap().rgba, [255, 0, 0, 0]);
+        s.extend_from_slice(&0xFC00u16.to_le_bytes());
+        assert_eq!(decode(&s).unwrap().rgba, [255, 0, 0, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn sixteen_bit_pictures_are_opaque() {
+        // RLE true-colour 16-bit, one alpha bit declared, clear in every pixel: 2×2 of green.
+        let mut f = header(10, 16, 0x21, 2, 2);
+        f.push(0x83);
+        f.extend_from_slice(&0x03E0u16.to_le_bytes());
+        let (h, img) = decode_with_header(&f).unwrap();
+        assert!(h.sixteen_bit_colour());
+        assert!(img.rgba.chunks_exact(4).all(|p| p == [0, 255, 0, 255]));
+        // A colour map of 16-bit entries, alpha bit clear: opaque too.
+        let mut m = vec![0, 1, 1, 0, 0, 2, 0, 16, 0, 0, 0, 0, 2, 0, 1, 0, 8, 0x21];
+        m.extend_from_slice(&0x7C00u16.to_le_bytes());
+        m.extend_from_slice(&0x001Fu16.to_le_bytes());
+        m.extend_from_slice(&[1, 0]);
+        let (h, img) = decode_with_header(&m).unwrap();
+        assert!(h.sixteen_bit_colour());
+        assert_eq!(img.rgba, [0, 0, 255, 255, 255, 0, 0, 255]);
+        // Other depths keep their alpha.
+        assert!(
+            !Header::parse(&header(2, 32, 8, 1, 1))
+                .unwrap()
+                .sixteen_bit_colour()
+        );
+        assert!(
+            !Header::parse(&header(3, 16, 8, 1, 1))
+                .unwrap()
+                .sixteen_bit_colour()
+        );
+    }
+
+    #[test]
+    fn rle_reservation_follows_the_data_not_the_header() {
+        // A header of 8,192 × 8,192 (the largest accepted) over two bytes of packets.
+        assert_eq!(rle_reserve(8192 * 8192 * 4, 2), 256);
+        assert_eq!(rle_reserve(12, 1000), 12);
+        assert_eq!(rle_reserve(usize::MAX, usize::MAX), usize::MAX);
+        let mut f = header(10, 32, 8, 8192, 8192);
+        f.extend_from_slice(&[0xFF, 1, 2, 3, 4]);
+        assert!(decode(&f).is_err());
     }
 
     #[test]

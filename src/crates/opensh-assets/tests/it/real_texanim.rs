@@ -3,8 +3,8 @@
 //! animation in the data"): the survey of the time-driven texture controllers over every
 //! `.dat` of a set. `AnimatedTexture` occurs only in the packs' flag library (OAE 2, GWX 1),
 //! decodes as a 2 × 2 grid of 4 tiles stepped about every 1,111 s over a single picture
-//! (the flag shifts by half a tile then); `Caustics` carries its frame rate on hundreds of
-//! nodes.
+//! whose UVs cover the whole picture (so the flag is not shifted: it stays as drawn);
+//! `Caustics` carries its frame rate on hundreds of nodes.
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_texanim -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
@@ -147,13 +147,14 @@ fn real_texanim_survey() {
     );
 }
 
-/// The packs' flags: the war flag's material plays its animation, shifting the single
-/// picture by half a tile at the first step, about 1,111 s into the game; the picture is
-/// not a sheet of the tiles (the inspection aid says so). The civilian flag's controller
-/// names the second texture stage, which its material lacks: it stays still.
+/// The packs' flags: the war flag's controller steps about every 1,111 s, but its mesh's
+/// UVs cover the whole picture, which a tile shift would wrap round: no material of the
+/// library plays an animation, and the flags stay as drawn however long the game runs. The
+/// picture is not a sheet of the tiles (the inspection aid says so). The civilian flag's
+/// controller names the second texture stage, which its material lacks.
 #[test]
 #[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
-fn real_texanim_flags_shift_slowly() {
+fn real_texanim_flags_stay_still() {
     par_sets(|set, vfs| {
         if !vfs.exists(FLAG_LIBRARY) {
             assert_eq!(set, "stock", "{set}: the packs have the flag library");
@@ -167,29 +168,57 @@ fn real_texanim_flags_shift_slowly() {
             .filter_map(TextureAnimation::from_controller)
             .collect();
         assert!(!animations.is_empty(), "{set}");
-        let mut b = ModelBuilder::new(vfs, &mut cache);
-        b.add_file(FLAG_LIBRARY, Mat4::IDENTITY)
-            .expect("flag library builds");
-        let model = b.finish();
-        let war = model
-            .materials
+        // The controllers' timing as the data has it: a first step after about 1,111 s.
+        let war_anim = animations
             .iter()
-            .find(|m| m.name.to_lowercase().contains("mil") && m.animation.is_some())
-            .expect("the war flag plays its animation");
-        let a = war.animation.expect("animated");
-        let first_step = a.start_delay_s + 1.0 / a.speed;
+            .find(|a| a.unit == TexUnit::Base)
+            .expect("the war flag's controller");
+        let first_step = war_anim.start_delay_s + 1.0 / war_anim.speed;
         assert!(
             (1000.0..1250.0).contains(&first_step),
             "{set}: first tile step at {first_step} s"
         );
-        assert_eq!(a.frame_at(first_step - 1.0), 0, "{set}");
-        assert_eq!(a.frame_at(first_step + 1.0), 1, "{set}");
+        // The nodes carrying the controller: their meshes' UVs span more than one tile.
+        let mut checked = 0;
+        for c in scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == texanim::CLASS)
+        {
+            let (Some(a), Some(mesh)) = (
+                TextureAnimation::from_controller(c),
+                scene.node(c.target).and_then(|n| scene.mesh(n.mesh)),
+            ) else {
+                continue;
+            };
+            if a.unit == TexUnit::Base {
+                assert!(!a.steps_on_mesh(mesh, None), "{set}: a whole picture");
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 0,
+            "{set}: the war flag's controller sits on a mesh node"
+        );
+        let mut b = ModelBuilder::new(vfs, &mut cache);
+        b.add_file(FLAG_LIBRARY, Mat4::IDENTITY)
+            .expect("flag library builds");
+        let model = b.finish();
+        assert!(
+            model.materials.iter().all(|m| m.animation.is_none()),
+            "{set}: no flag material shifts"
+        );
+        let war = model
+            .materials
+            .iter()
+            .find(|m| m.name.to_lowercase().contains("mil") && m.base_texture.is_some())
+            .expect("the war flag's material");
         let flag = war.base_texture.clone().expect("war flag texture");
         for a in animations.iter().filter(|a| a.unit == TexUnit::Base) {
             assert!(!a.is_sheet(&flag), "{set}: the war flag is one picture");
         }
         println!(
-            "{set}: {} AnimatedTexture, flag texture {}x{}: first step at {first_step:.1} s",
+            "{set}: {} AnimatedTexture, flag texture {}x{}: controller step every {first_step:.1} s, not shifted",
             animations.len(),
             flag.width,
             flag.height

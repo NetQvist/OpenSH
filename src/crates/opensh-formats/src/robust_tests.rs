@@ -199,6 +199,22 @@ fn fixtures_are_valid() {
     assert_eq!(MenuLayout::parse(MENU.as_bytes()).items.len(), 2);
 }
 
+/// A run-length picture whose header claims 65,535 × 65,535 pixels, or a size under the
+/// accepted maximum, over a few bytes of packets is a format error. The decoder reserves
+/// only what the remaining bytes can expand to (`tga::decode`), never the header's size, so
+/// the refusal costs no large allocation.
+#[test]
+fn huge_run_length_headers_are_refused() {
+    for (w, h) in [(65_535u16, 65_535u16), (8_192, 8_192), (65_535, 1_024)] {
+        let mut v = vec![0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        v.extend_from_slice(&w.to_le_bytes());
+        v.extend_from_slice(&h.to_le_bytes());
+        v.extend_from_slice(&[32, 8]);
+        v.extend_from_slice(&[0xFF, 1, 2, 3, 255]);
+        assert!(tga::decode(&v).is_err(), "{w}x{h}");
+    }
+}
+
 #[test]
 fn damaged_input_never_panics() {
     let mut failed = Vec::new();

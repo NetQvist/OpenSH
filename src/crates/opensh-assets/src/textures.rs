@@ -99,16 +99,23 @@ impl Fetch<'_> {
     }
 }
 
+/// A decoded texture and whether its picture stores 16-bit colours (`tga::Header::
+/// sixteen_bit_colour`: decoded opaque, its alpha bit ignored).
+type Decoded = (TextureAsset, bool);
+
 /// Decodes a texture's bytes (`None`, logged, if they do not decode).
-fn decode(source: &TextureSource, name: &str, bytes: Option<Vec<u8>>) -> Option<TextureAsset> {
+fn decode(source: &TextureSource, name: &str, bytes: Option<Vec<u8>>) -> Option<Decoded> {
     let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
-    match tga::decode(&bytes?) {
-        Ok(img) => Some(TextureAsset {
-            name: name.to_string(),
-            width: img.width,
-            height: img.height,
-            rgba: img.rgba,
-        }),
+    match tga::decode_with_header(&bytes?) {
+        Ok((header, img)) => Some((
+            TextureAsset {
+                name: name.to_string(),
+                width: img.width,
+                height: img.height,
+                rgba: img.rgba,
+            },
+            header.sixteen_bit_colour(),
+        )),
         Err(e) => {
             tracing::warn!("texture {name} ({source:?}) does not decode: {e}");
             None
@@ -341,12 +348,15 @@ impl TextureLibrary {
         &mut self,
         vfs: &Vfs,
         source: TextureSource,
-        decoded: Option<TextureAsset>,
+        decoded: Option<Decoded>,
     ) -> Option<Arc<TextureAsset>> {
         match decoded {
-            Some(t) => {
+            Some((t, sixteen_bit)) => {
                 let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
                 let t = Arc::new(t);
+                if sixteen_bit {
+                    note_sixteen_bit(&t);
+                }
                 self.decoded_total += 1;
                 live_put(vfs, &source, &t);
                 let bytes = t.rgba.len();
@@ -472,6 +482,31 @@ fn tidy_name(name: &str) -> Option<String> {
     (tidy != name).then_some(tidy)
 }
 
+/// Textures decoded from pictures of 16-bit colours (opaque, their alpha bit ignored), by
+/// address while someone holds them: the textures whose alpha carries nothing although it
+/// is even and opaque ([`keyed_cut_out`]). The data has few such pictures (tens per set).
+fn sixteen_bit_textures() -> std::sync::MutexGuard<'static, Vec<Weak<TextureAsset>>> {
+    static HELD: OnceLock<Mutex<Vec<Weak<TextureAsset>>>> = OnceLock::new();
+    HELD.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes that `t` was decoded from a picture of 16-bit colours.
+fn note_sixteen_bit(t: &Arc<TextureAsset>) {
+    let mut held = sixteen_bit_textures();
+    held.retain(|w| w.strong_count() > 0);
+    held.push(Arc::downgrade(t));
+}
+
+/// True when `t` was decoded from a picture of 16-bit colours. A live entry's address is
+/// still its own, so the address alone tells.
+fn is_sixteen_bit(t: &Arc<TextureAsset>) -> bool {
+    sixteen_bit_textures()
+        .iter()
+        .any(|w| w.strong_count() > 0 && std::ptr::eq(w.as_ptr(), Arc::as_ptr(t)))
+}
+
 /// Least share of a texture's pixels its key colour covers (the kit's leaf textures: 19–76 %).
 const KEY_MIN_SHARE: usize = 10;
 
@@ -479,27 +514,28 @@ const KEY_MIN_SHARE: usize = 10;
 /// (`AlphaMode::Mask(0.5)`), so only a texture its own alpha would cut away whole is keyed.
 const KEY_MAX_ALPHA: u8 = 127;
 
-/// The cut-out of a texture whose alpha carries nothing and would cut it away whole (the
-/// same in every pixel, under [`KEY_MAX_ALPHA`]): the pixels of its background colour (the
-/// colour at most of its corners, at least two, and at least [`KEY_MIN_SHARE`] % of the
-/// picture) become transparent, the rest opaque. `None` when the texture has a varying
-/// alpha, an even alpha that passes the cut-out (drawn whole, as stored), or no such
-/// background.
+/// The cut-out of a texture whose alpha carries nothing: a picture of 16-bit colours
+/// (`sixteen_bit`: decoded opaque, its alpha bit ignored), or an alpha that is the same in
+/// every pixel and under [`KEY_MAX_ALPHA`], so it would cut the texture away whole. The
+/// pixels of its background colour (the colour at most of its corners, at least two, and at
+/// least [`KEY_MIN_SHARE`] % of the picture) become transparent, the rest opaque. `None`
+/// when the texture has a varying alpha, an even alpha that passes the cut-out (drawn whole,
+/// as stored), or no such background.
 ///
-/// The vegetation kit's leaf, palm and bush textures (16-bit with one alpha bit, the bit
+/// The vegetation kit's leaf, palm and bush textures (16-bit, one alpha bit declared and
 /// clear in every pixel) are drawn on a flat background colour that fills their corners
-/// (`notes/formats/forests.md`, "Leaf textures"); read by their stored alpha they vanish.
-/// An evenly opaque cut-out texture is left whole: the packs' helmets, emblems, gun and
-/// glass textures on cut-out materials (24- or 32-bit, alpha even at 128–255) have flat
+/// (`notes/formats/forests.md`, "Leaf textures"); drawn whole they are coloured cards. An
+/// evenly opaque cut-out texture of 24 or 32 bits is left whole: the packs' helmets,
+/// emblems, gun and glass textures on cut-out materials (alpha even at 128–255) have flat
 /// corners too and lost faces or patches when keyed; the kit's one 24-bit winter leaf
 /// texture is drawn as stored with them.
-pub fn colour_key(t: &TextureAsset) -> Option<TextureAsset> {
+pub fn colour_key(t: &TextureAsset, sixteen_bit: bool) -> Option<TextureAsset> {
     let (w, n) = (t.width as usize, t.rgba.len() / 4);
     if w == 0 || n < w || n != w * t.height as usize {
         return None;
     }
     let a0 = t.rgba[3];
-    if a0 > KEY_MAX_ALPHA || t.rgba.chunks_exact(4).any(|p| p[3] != a0) {
+    if !sixteen_bit && (a0 > KEY_MAX_ALPHA || t.rgba.chunks_exact(4).any(|p| p[3] != a0)) {
         return None;
     }
     let rgb = |i: usize| [t.rgba[4 * i], t.rgba[4 * i + 1], t.rgba[4 * i + 2]];
@@ -522,8 +558,9 @@ pub fn colour_key(t: &TextureAsset) -> Option<TextureAsset> {
     Some(TextureAsset { rgba, ..t.clone() })
 }
 
-/// The colour-key cut-out of a cut-out material's texture ([`colour_key`]), made once per
-/// texture of the process; the texture itself when it has none.
+/// The colour-key cut-out of a cut-out material's texture ([`colour_key`]; a texture the
+/// library decoded from a picture of 16-bit colours counts as one whose alpha carries
+/// nothing), made once per texture of the process; the texture itself when it has none.
 pub fn keyed_cut_out(tex: &Arc<TextureAsset>) -> Arc<TextureAsset> {
     type Entry = (std::sync::Weak<TextureAsset>, Option<Arc<TextureAsset>>);
     static KEYED: OnceLock<Mutex<HashMap<usize, Entry>>> = OnceLock::new();
@@ -539,14 +576,16 @@ pub fn keyed_cut_out(tex: &Arc<TextureAsset>) -> Arc<TextureAsset> {
         return k.clone().unwrap_or_else(|| tex.clone());
     }
     map.retain(|_, (w, _)| w.strong_count() > 0);
-    let k = colour_key(tex).map(Arc::new);
+    let k = colour_key(tex, is_sixteen_bit(tex)).map(Arc::new);
     map.insert(at, (Arc::downgrade(tex), k.clone()));
     k.unwrap_or_else(|| tex.clone())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TextureAsset, TextureLibrary, TextureRequest, colour_key, tidy_name};
+    use super::{
+        TextureAsset, TextureLibrary, TextureRequest, colour_key, keyed_cut_out, tidy_name,
+    };
     use std::sync::Arc;
 
     /// An uncompressed 32-bit 2×2 TGA.
@@ -666,19 +705,59 @@ mod tests {
             height: 4,
             rgba,
         };
-        let k = colour_key(&t).unwrap();
+        let k = colour_key(&t, false).unwrap();
         let alpha: Vec<u8> = k.rgba.chunks(4).map(|p| p[3]).collect();
         assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 4);
         assert_eq!((alpha[0], alpha[5]), (0, 255));
-        // An evenly opaque texture is drawn whole, as stored.
+        // An evenly opaque texture is drawn whole, as stored, unless it was a 16-bit
+        // picture (its alpha bit ignored): then it is keyed the same.
         let mut opaque = t.clone();
         for p in opaque.rgba.chunks_exact_mut(4) {
             p[3] = 255;
         }
-        assert!(colour_key(&opaque).is_none());
+        assert!(colour_key(&opaque, false).is_none());
+        assert_eq!(colour_key(&opaque, true).unwrap().rgba, k.rgba);
         // A texture with a varying alpha keeps it.
         let mut own = t;
         own.rgba[3] = 255;
-        assert!(colour_key(&own).is_none());
+        assert!(colour_key(&own, false).is_none());
+    }
+
+    /// A 4 × 4 TGA of 16-bit colours, one alpha bit declared and clear in every pixel: a
+    /// flat background with a 2 × 2 leaf in the middle (the vegetation kit's leaf textures).
+    fn leaf_tga_16() -> Vec<u8> {
+        let mut b = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 16, 0x21];
+        for i in 0..16 {
+            let leaf = matches!(i, 5 | 6 | 9 | 10);
+            let colour: u16 = if leaf { 0x0A68 } else { 0x1D45 };
+            b.extend_from_slice(&colour.to_le_bytes());
+        }
+        b
+    }
+
+    /// The leaf picture decodes opaque, and the cut-out material's key still cuts its
+    /// background away; the same colours in a 24-bit picture (evenly opaque) are drawn whole.
+    #[test]
+    fn sixteen_bit_leaves_decode_opaque_and_are_keyed() {
+        let vfs = opensh_vfs::Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+        let mut lib = TextureLibrary::new();
+        let bytes = leaf_tga_16();
+        let leaf = lib
+            .resolve(&vfs, "leaf16.tga", "data/x.dat", Some(&bytes))
+            .unwrap();
+        assert!(leaf.rgba.chunks_exact(4).all(|p| p[3] == 255));
+        let keyed = keyed_cut_out(&leaf);
+        let alpha: Vec<u8> = keyed.rgba.chunks_exact(4).map(|p| p[3]).collect();
+        assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 4);
+        assert_eq!((alpha[0], alpha[5], alpha[15]), (0, 255, 0));
+        // The same picture stored in 24 bits: evenly opaque, drawn whole.
+        let mut deep = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 24, 0x20];
+        for p in leaf.rgba.chunks_exact(4) {
+            deep.extend_from_slice(&[p[2], p[1], p[0]]);
+        }
+        let card = lib
+            .resolve(&vfs, "leaf24.tga", "data/x.dat", Some(&deep))
+            .unwrap();
+        assert!(Arc::ptr_eq(&keyed_cut_out(&card), &card));
     }
 }
