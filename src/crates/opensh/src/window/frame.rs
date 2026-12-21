@@ -7,6 +7,7 @@
 use super::scene::{SceneClock, SceneInput};
 use super::*;
 use crate::view::ViewFrame;
+use opensh_gamesound::sound_map::DataCamera;
 use opensh_sim::pose::UnitPose;
 
 /// The original HUD's frame: its draw list, the optic's opening and the map page's view.
@@ -398,10 +399,25 @@ impl Game {
         if let (serial, Some(order)) = self.gramophone {
             sound.gramophone(serial, order);
         }
+        // The listening place: the active camera's `Environment` in the camera library
+        // (none behind a screen or page: the view's own place).
+        let covered = screen || self.hud.page.is_some();
+        let camera = match self.scene.interiors.place() {
+            _ if covered => None,
+            Some(place) => Some(room_camera(place)),
+            None => view_camera(frame.mode).map(DataCamera::Named),
+        };
+        let environment = camera.and_then(|c| sound.camera_environment(c));
+        let mut ears = frame.ears(station);
+        ears.listening = opensh_gamesound::sound_map::listening_at(
+            frame.mode.vantage(station),
+            environment,
+            ears.position.y,
+        );
         let audio = AudioFrame {
             snapshot: snap,
             poses,
-            ears: frame.ears(station),
+            ears,
             compression: self.link.compression,
             paused: self.link.paused,
             time,
@@ -434,6 +450,38 @@ pub(in crate::window) fn play_ui_sound(sound: &mut GameAudio, s: &opensh_ui::sou
         UiSound::Click => sound.ui_sound(interface::CLICK),
         UiSound::Check(on) => sound.ui_sound(interface::check(*on)),
         UiSound::Dial(name) => sound.ui_sound(name),
+    }
+}
+
+/// The camera library's camera (its dummy's name without `_Dummy_Cam_`) behind a view, for
+/// the listening place; `None` for OpenSH's own cameras (the orbit, the free camera, the
+/// remote camera), which keep the views' own places. The flak guns' cameras all carry the
+/// same `Environment` (every set), so the 2 cm port gun's stands for them.
+fn view_camera(mode: ViewMode) -> Option<&'static str> {
+    match mode {
+        ViewMode::Bridge => Some("ConningDeck"),
+        ViewMode::Periscope => Some("Periscope"),
+        ViewMode::ObsPeriscope => Some("Obs_Periscope"),
+        ViewMode::Uzo => Some("UZO"),
+        ViewMode::DeckGun => Some("DeckGun"),
+        ViewMode::Flak => Some("AA20mmPortGun"),
+        ViewMode::Ship => Some("ObjectView"),
+        ViewMode::External | ViewMode::Free | ViewMode::Remote => None,
+    }
+}
+
+/// The camera library's camera of a room's place: the fixed eyes by their camera index
+/// (the command room's forward view 3, the radio room 8, the clicked eye points), the free
+/// cameras by name.
+fn room_camera(place: crate::interior::Place) -> DataCamera<'static> {
+    use crate::interior::Place;
+    match place {
+        Place::CommandRoom => DataCamera::Index(3),
+        Place::CommandFree => DataCamera::Named("FreeCommandRoom"),
+        Place::RadioRoom => DataCamera::Index(8),
+        Place::RadioFree => DataCamera::Named("FreeRadioRoom"),
+        Place::TowerFree => DataCamera::Named("FreeConningTower"),
+        Place::Camera(i) => DataCamera::Index(i),
     }
 }
 
@@ -494,7 +542,7 @@ mod tests {
     /// The beds heard with camera `mode` in a storm (wind 20 m/s, heavy rain).
     fn beds(mode: ViewMode, inside: bool) -> Vec<&'static str> {
         let listening = sound_map::listening(mode.vantage(inside), 5.0);
-        sound_map::beds(listening, 20.0, 2)
+        sound_map::beds(listening, 20.0, true)
             .into_iter()
             .map(|(name, _)| name)
             .collect()
@@ -546,8 +594,33 @@ mod tests {
                 assert_eq!(beds(mode, inside), ["Ambient.Interior"], "{mode:?}");
             }
         }
-        // On the bridge the storm is heard.
+        // On the bridge the storm's rain is heard (the wind comes in gusts, not as a bed).
         let deck = beds(ViewMode::Bridge, false);
-        assert!(deck.contains(&"Ambient.Wind") && deck.contains(&"Ambient.RainLocal"));
+        assert!(deck.contains(&"Ambient.RainLocal") && !deck.contains(&"Ambient.Wind"));
+    }
+
+    #[test]
+    fn the_views_and_rooms_name_their_library_cameras() {
+        // The periscopes (data Environment 2) are heard inside, the bridge (3) on deck
+        // above the water and under it when dived; OpenSH's own cameras have none.
+        assert_eq!(view_camera(ViewMode::Periscope), Some("Periscope"));
+        assert_eq!(view_camera(ViewMode::Bridge), Some("ConningDeck"));
+        assert_eq!(view_camera(ViewMode::External), None);
+        assert_eq!(view_camera(ViewMode::Free), None);
+        assert_eq!(view_camera(ViewMode::Remote), None);
+        let at = |mode: ViewMode, env, y| sound_map::listening_at(mode.vantage(false), env, y);
+        assert_eq!(at(ViewMode::Periscope, Some(2), 9.0), Listening::Interior);
+        assert_eq!(at(ViewMode::Bridge, Some(3), 5.0), Listening::Deck);
+        assert_eq!(at(ViewMode::Bridge, Some(3), -0.5), Listening::BelowWater);
+        assert_eq!(at(ViewMode::External, None, 5.0), Listening::AboveWater);
+        assert_eq!(at(ViewMode::External, None, -5.0), Listening::BelowWater);
+        // The rooms: the fixed eyes by index, the free cameras by name.
+        assert_eq!(room_camera(Place::CommandRoom), DataCamera::Index(3));
+        assert_eq!(room_camera(Place::RadioRoom), DataCamera::Index(8));
+        assert_eq!(room_camera(Place::Camera(24)), DataCamera::Index(24));
+        assert_eq!(
+            room_camera(Place::CommandFree),
+            DataCamera::Named("FreeCommandRoom")
+        );
     }
 }

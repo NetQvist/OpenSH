@@ -75,8 +75,9 @@ impl GameAudio {
         let changed = worn.is_some() != self.headphones.worn.is_some();
         self.headphones.worn = worn;
         if changed {
-            // The music and the gramophone go quiet under the headphones (and back).
-            self.apply_buses(crate::ambience::HYDROPHONE_FADE);
+            // The music and the gramophone go quiet under the headphones (and back), in
+            // the time the beds take to switch.
+            self.apply_buses(crate::ambience::SWITCH_SECONDS);
         }
     }
 

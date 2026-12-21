@@ -361,3 +361,80 @@ impl OwnBoat {
 }
 
 // The sound station's headphones (`documentation/game/sound.md`, "Hydrophone station").
+
+#[cfg(test)]
+mod level_guard {
+    use super::*;
+
+    /// A boat on her diesels at the reference revolutions `depth` m down.
+    fn boat(depth: f64, hull_under: bool) -> OwnBoat {
+        OwnBoat {
+            submarine: true,
+            on_diesels: true,
+            shaft_rpm: DIESEL_REFERENCE_RPM,
+            reference_rpm: DIESEL_REFERENCE_RPM,
+            depth,
+            hull_under,
+        }
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    /// The own boat's levels by listening place (*reference*): inside × 0.86; outside above
+    /// the water × clamp(1 − (depth − 2) × 0.0075, 0.97, 1), 0 once the hull is under;
+    /// the wake 1 − (depth − 2) × 0.1525, × 0.97 for a camera under the water; the waves
+    /// lap only for an ear outside above the water.
+    #[test]
+    fn own_boat_levels_by_place_are_pinned() {
+        let screws = |b: &OwnBoat, at| b.mix(OwnLoop::Propeller, at).0;
+        for depth in [0.0, 2.0, 4.0, 10.0] {
+            let b = boat(depth, false);
+            let full = b.engine_level();
+            assert!(full > 0.0);
+            // Inside the hull.
+            assert!(
+                near(screws(&b, Listening::Interior), 0.86 * full),
+                "{depth}"
+            );
+            // Outside above the water.
+            let share = (1.0 - (depth as f32 - 2.0) * 0.0075).clamp(0.97, 1.0);
+            for at in [Listening::AboveWater, Listening::Deck] {
+                assert!(near(screws(&b, at), share * full), "{depth} {at:?}");
+            }
+        }
+        assert!(near(
+            screws(&boat(4.0, false), Listening::AboveWater),
+            0.985 * 0.98
+        ));
+        assert!(near(
+            screws(&boat(10.0, false), Listening::AboveWater),
+            0.97 * 0.98
+        ));
+        // Silent outside once the whole hull is under; still heard inside.
+        let under = boat(12.0, true);
+        assert_eq!(screws(&under, Listening::AboveWater), 0.0);
+        assert!(screws(&under, Listening::Interior) > 0.0);
+        // The wake by depth, × 0.97 with the camera under the water.
+        for depth in [2.0, 3.0, 4.0, 5.5] {
+            let b = boat(depth, false);
+            let g = (1.0 - (depth - 2.0) * 0.1525) as f32;
+            assert!(near(b.wake_depth(), g), "{depth}");
+            let s = screws(&b, Listening::BelowWater);
+            assert!(near(
+                b.mix(OwnLoop::Wake, Listening::BelowWater).0,
+                g * 0.97 * s
+            ));
+        }
+        // The waves lap only outside above the water (lying still on the surface).
+        let still = OwnBoat {
+            shaft_rpm: 0.0,
+            ..boat(0.0, false)
+        };
+        assert!(still.mix(OwnLoop::WaveLap, Listening::AboveWater).0 > 0.0);
+        assert!(still.mix(OwnLoop::WaveLap, Listening::Deck).0 > 0.0);
+        assert_eq!(still.mix(OwnLoop::WaveLap, Listening::Interior).0, 0.0);
+        assert_eq!(still.mix(OwnLoop::WaveLap, Listening::BelowWater).0, 0.0);
+    }
+}

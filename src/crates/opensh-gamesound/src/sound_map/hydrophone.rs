@@ -221,10 +221,20 @@ pub fn compression_mix(compression: u32) -> (f32, f32) {
     }
 }
 
+/// Whether the rain loop is heard: the sky's rain is on (the mission weather's
+/// precipitation level `precip`, 0..2, above 0) and the camera is inside the rain
+/// (`in_rain`: OpenSH draws its rain in a box around the camera wherever it is, so a camera
+/// is always inside it while it rains).
+pub fn rain_heard(precip: i64, in_rain: bool) -> bool {
+    precip > 0 && in_rain
+}
+
 /// The ambience beds for a place and the weather: (table name, volume level factor). Wind
-/// in m/s, precipitation 0..2 (mission weather).
-pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
-    let wind_level = crate::ambience::wind_level(wind);
+/// in m/s; `rain`: the rain is heard ([`rain_heard`]). One background loop per place
+/// (above water the sea, with the rain while it is heard; under water; inside the hull);
+/// the wind is not a bed, its gusts play on their own (`crate::ambience::WindGusts`), and
+/// the radio room's bed and the hydrophone's replace these (`GameAudio`).
+pub fn beds(l: Listening, wind: f64, rain: bool) -> Vec<(&'static str, f32)> {
     let mut v = Vec::new();
     match l {
         Listening::AboveWater | Listening::Deck => {
@@ -236,12 +246,8 @@ pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
             } else {
                 ("Ambient.OceanSkylineLight", 1.0)
             });
-            // From 5 m/s, louder with the wind; the gusts move it (`crate::ambience`).
-            if wind_level > 0.0 {
-                v.push((crate::ambience::WIND_BED, wind_level));
-            }
-            // The rain at its table level whenever it rains.
-            if precip > 0 {
+            // The rain at its table level, only above the water (the local rain on deck).
+            if rain {
                 let rain = if l == Listening::Deck {
                     "Ambient.RainLocal"
                 } else {
@@ -251,7 +257,50 @@ pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
             }
         }
         Listening::BelowWater => v.push(("Ambient.Underwater", 1.0)),
-        Listening::Interior => v.push(("Ambient.Interior", 1.0)),
+        Listening::Interior => v.push((crate::ambience::INTERIOR_BED, 1.0)),
     }
     v
+}
+
+#[cfg(test)]
+mod bed_tests {
+    use super::*;
+
+    #[test]
+    fn no_steady_wind_bed_and_rain_only_above_water() {
+        let places = [
+            Listening::AboveWater,
+            Listening::Deck,
+            Listening::BelowWater,
+            Listening::Interior,
+        ];
+        for l in places {
+            for wind in [0.0, 6.0, 20.0] {
+                let b = beds(l, wind, true);
+                assert!(
+                    !b.iter().any(|(n, _)| *n == crate::ambience::WIND_BED),
+                    "{l:?} {wind}: {b:?}"
+                );
+                assert_eq!(b.iter().filter(|(n, _)| n.contains("Ocean")).count(), {
+                    usize::from(matches!(l, Listening::AboveWater | Listening::Deck))
+                });
+            }
+        }
+        let names = |l, rain| -> Vec<&str> { beds(l, 20.0, rain).iter().map(|b| b.0).collect() };
+        assert_eq!(
+            names(Listening::AboveWater, true),
+            ["Ambient.OceanSkyline", "Ambient.Rain"]
+        );
+        assert_eq!(
+            names(Listening::Deck, true),
+            ["Ambient.OceanSkyline", "Ambient.RainLocal"]
+        );
+        assert_eq!(names(Listening::Deck, false), ["Ambient.OceanSkyline"]);
+        assert_eq!(names(Listening::BelowWater, true), ["Ambient.Underwater"]);
+        assert_eq!(names(Listening::Interior, true), ["Ambient.Interior"]);
+        // Rain is heard while the sky's rain is on and the camera is inside it.
+        assert!(rain_heard(1, true) && rain_heard(2, true));
+        assert!(!rain_heard(0, true));
+        assert!(!rain_heard(2, false));
+    }
 }

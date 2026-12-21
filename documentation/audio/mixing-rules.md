@@ -76,3 +76,21 @@ A blast close to the player's boat rings in the ears (`opensh-gamesound/src/conc
   not held down. Buses and ring follow the envelope with a 0.05 s ramp (*ours*).
 - Headless runs (`GameAudio::tick`) and the window's event drain raise it with each batch
   of events (`GameAudio::concussion_events`).
+
+## Mission start
+
+A mission's sound fades in (`GameAudio::begin_mission`, `start_fade_factor`, *reference*):
+the first update after the start begins a 2 s timer on the shown game time, and the
+effects, ambience and speech buses take the level factor `clamp(100 − 20 × time left, 60,
+100) / 100`, as for a sound at full level (`bank::level_gain`: level 60 is about −37.6 dB),
+rising to full over the 2 s and then 1. The music keeps its own hand-over from the menu
+track (*ours*: no dip under the menu track still playing). Buses follow it with a 0.05 s
+ramp (*ours*); leaving the mission ends it.
+
+## Bed switch
+
+The ambience beds change in five steps of the level table {100, 99, 97, 93, 86, 30}
+(`ambience::Switch`, *reference*; `game/sound.md`, "Ambience"): each step a level factor on
+the bed's own level, taken before the decibel conversion, one step per 1/60 s of the sound
+clock (about 80 ms in all, the same at any frame rate); each step's gain is ramped over the
+step.

@@ -428,20 +428,20 @@ fn places_curves_and_bands() {
     assert_eq!(environment(Listening::Deck).rolloff, 1.0);
     assert_eq!(compression_mix(1), (1.0, 1.0));
     assert_eq!(compression_mix(32), (0.0, 0.0));
-    let b = beds(Listening::Deck, 10.0, 2);
+    let b = beds(Listening::Deck, 10.0, true);
     assert_eq!(b[0].0, "Ambient.OceanSkyline");
     assert!((b[0].1 - crate::ambience::sea_level(10.0)).abs() < 1e-6);
     assert_eq!(
-        beds(Listening::Deck, 3.0, 0)[0],
+        beds(Listening::Deck, 3.0, false)[0],
         ("Ambient.OceanSkylineLight", 1.0)
     );
-    assert_eq!(b[2], ("Ambient.RainLocal", 1.0));
+    assert_eq!(b[1], ("Ambient.RainLocal", 1.0));
     assert_eq!(
-        beds(Listening::AboveWater, 10.0, 1)[2],
+        beds(Listening::AboveWater, 10.0, true)[1],
         ("Ambient.Rain", 1.0)
     );
     assert_eq!(
-        beds(Listening::Interior, 10.0, 2),
+        beds(Listening::Interior, 10.0, true),
         [("Ambient.Interior", 1.0)]
     );
 }

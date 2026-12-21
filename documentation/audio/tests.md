@@ -31,10 +31,12 @@
   telegraph order, surfaced on the bridge and at 30 m inside: the own engine loop's and the
   screws' rate in the mixer equals `engine_pitch` of the order's rpm); the sound map's
   unit tests (`opensh-gamesound` `sound_map::tests` for the engine curves, hydrophone, wrecks,
-  pings and fittings; `ambience` for the wind and bed levels), and real-data beds
-  (`real_sound_beds_cross_fade_and_follow_the_place`, `real_sound_room_clock_follows_the_distance`,
-  `real_sound_wind_gusts_above_five_metres_louder_with_the_wind`,
-  `real_sound_hydrophone_bed_replaces_the_room_quickly`, `real_sound_sinking_hull_fades_in_the_headphones`,
+  pings and fittings; `ambience` for the bed switch, the wind's gusts and the bed levels), and
+  real-data beds (`real_sound_beds_switch_in_five_steps_and_follow_the_place`,
+  `real_sound_radio_room_bed_replaces_the_interior`, `real_sound_room_clock_follows_the_distance`,
+  `real_sound_wind_gusts_with_silences_louder_with_the_wind`,
+  `real_sound_hydrophone_bed_replaces_the_room_quickly`, `real_sound_mission_start_fades_in`,
+  `real_sound_camera_library_places`, `real_sound_sinking_hull_fades_in_the_headphones`,
   `real_sound_a_slow_sinking_is_heard_to_the_end`). Stress: `stress_audio_mixer_voices`.
 - The example browses and plays:
   `cargo run --release -p opensh-audio --example play -- --data ../assets/stock --list [prefix]`,

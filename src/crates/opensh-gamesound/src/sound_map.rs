@@ -519,6 +519,132 @@ pub fn listening(vantage: Vantage, eye_y: f64) -> Listening {
     }
 }
 
+/// The camera library's `CameraParams.Environment` of an exterior camera (*data*: the
+/// bridge, UZO, binoculars, guns and outside cameras carry 3, the rooms 1, the periscopes 2).
+pub const CAMERA_EXTERIOR: i32 = 3;
+
+/// Where the listener is with the active camera's data `environment`
+/// (`CameraParams.Environment` of its camera library node; `None` for a camera the data
+/// does not define): inside the hull for any value but [`CAMERA_EXTERIOR`] (so the
+/// periscopes count as inside), else above or below the water by the camera's height
+/// `eye_y` against the flat sea level 0 (not the waves); above the water on the deck when
+/// the `vantage` is the deck (its rain and channel gains). A camera without data keeps
+/// [`listening`].
+pub fn listening_at(vantage: Vantage, environment: Option<i32>, eye_y: f64) -> Listening {
+    match environment {
+        None => listening(vantage, eye_y),
+        Some(e) if e != CAMERA_EXTERIOR => Listening::Interior,
+        Some(_) if eye_y < 0.0 => Listening::BelowWater,
+        Some(_) if vantage == Vantage::Deck => Listening::Deck,
+        Some(_) => Listening::AboveWater,
+    }
+}
+
+/// The camera library's `CameraParams.Environment` by camera (`data/Library/Cameras.dat`,
+/// through the mod layers): by the camera dummy's name (lower case, without the leading
+/// `_Dummy_Cam_`) and by its `CamUserData.Camera` index.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CameraEnvironments {
+    by_name: std::collections::HashMap<String, i32>,
+    by_index: std::collections::HashMap<i32, i32>,
+}
+
+/// A camera of the camera library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataCamera<'a> {
+    /// By its dummy's name without `_Dummy_Cam_` (`Periscope`, `ConningDeck`).
+    Named(&'a str),
+    /// By its `CamUserData.Camera` index (the rooms' eye points).
+    Index(i32),
+}
+
+impl CameraEnvironments {
+    /// The table of a parsed camera library: each `CameraParams` controller's `Environment`
+    /// on the nearest camera dummy at or above its node (the first one found per camera).
+    pub fn of_scene(scene: &opensh_formats::scene::Scene) -> Self {
+        use opensh_formats::controllers::{self, ControllerBody, Value};
+        let tree = |c: &opensh_formats::scene::Controller| match controllers::decode(c) {
+            Ok(ControllerBody::Tree(t)) => Some(t),
+            _ => None,
+        };
+        // The camera dummy at or above a node.
+        let camera_of = |mut id: opensh_formats::container::ObjectId| {
+            for _ in 0..16 {
+                let name = scene.name(id).unwrap_or("");
+                if let Some(n) = camera_name(name) {
+                    return Some(n);
+                }
+                id = scene.node(id)?.parent;
+            }
+            None
+        };
+        let mut table = Self::default();
+        for c in scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == "CameraParams")
+        {
+            let env = tree(c).and_then(|t| t.get("Environment").and_then(Value::as_i32));
+            if let (Some(env), Some(name)) = (env, camera_of(c.target)) {
+                table.by_name.entry(name).or_insert(env);
+            }
+        }
+        for c in scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == "CamUserData")
+        {
+            let index = tree(c).and_then(|t| t.get("Camera").and_then(Value::as_i32));
+            if let (Some(index), Some(name)) = (index, camera_of(c.target))
+                && let Some(env) = table.by_name.get(&name)
+            {
+                table.by_index.entry(index).or_insert(*env);
+            }
+        }
+        table
+    }
+
+    /// Reads the camera library of the data (an empty table when it is unreadable).
+    pub fn read(vfs: &opensh_vfs::Vfs) -> Self {
+        let scene = vfs
+            .read(opensh_assets::interior::CAMERA_LIBRARY)
+            .ok()
+            .and_then(|b| opensh_formats::scene::Scene::parse(&b).ok());
+        match scene {
+            Some(s) => Self::of_scene(&s),
+            None => {
+                tracing::warn!("camera library unreadable: listening places from the views");
+                Self::default()
+            }
+        }
+    }
+
+    /// The `Environment` of `camera`, if the library defines it.
+    pub fn get(&self, camera: DataCamera<'_>) -> Option<i32> {
+        match camera {
+            DataCamera::Named(n) => self.by_name.get(&n.to_ascii_lowercase()).copied(),
+            DataCamera::Index(i) => self.by_index.get(&i).copied(),
+        }
+    }
+
+    /// Cameras in the table.
+    pub fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    /// The table is empty (no library).
+    pub fn is_empty(&self) -> bool {
+        self.by_name.is_empty()
+    }
+}
+
+/// A camera dummy's name without `_Dummy_Cam_` (lower case); `None` for other nodes.
+fn camera_name(node: &str) -> Option<String> {
+    let lower = node.to_ascii_lowercase();
+    let rest = lower.trim_start_matches('_').strip_prefix("dummy_cam_")?;
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
 /// The mixer environment for a listening place (*our choice* of cut-offs and gains; a
 /// camera under water hears distant sounds fall off more slowly,
 /// [`opensh_audio::spatial::ROLLOFF_WATER`]).
@@ -549,3 +675,68 @@ mod tests;
 pub use dive::*;
 pub use hydrophone::*;
 pub use own_boat::*;
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn the_place_follows_the_cameras_data_environment() {
+        // Not exterior: inside the hull, whatever the height (a periscope, 2, and a room, 1).
+        for y in [-20.0, 0.0, 8.0] {
+            assert_eq!(
+                listening_at(Vantage::Station, Some(2), y),
+                Listening::Interior
+            );
+            assert_eq!(listening_at(Vantage::Deck, Some(1), y), Listening::Interior);
+        }
+        // Exterior (3): by the camera's height against the flat sea level 0.
+        assert_eq!(
+            listening_at(Vantage::Outside, Some(3), 0.01),
+            Listening::AboveWater
+        );
+        assert_eq!(
+            listening_at(Vantage::Outside, Some(3), 0.0),
+            Listening::AboveWater
+        );
+        assert_eq!(
+            listening_at(Vantage::Outside, Some(3), -0.01),
+            Listening::BelowWater
+        );
+        // The bridge (exterior) is the deck above the water, under water below it.
+        assert_eq!(listening_at(Vantage::Deck, Some(3), 5.0), Listening::Deck);
+        assert_eq!(
+            listening_at(Vantage::Deck, Some(3), -2.0),
+            Listening::BelowWater
+        );
+        // The data rules over the view: an exterior camera at a station is outside.
+        assert_eq!(
+            listening_at(Vantage::Station, Some(3), 5.0),
+            Listening::AboveWater
+        );
+        // No data camera: the views' own places.
+        for (v, y) in [
+            (Vantage::Outside, 5.0),
+            (Vantage::Outside, -5.0),
+            (Vantage::Deck, 5.0),
+            (Vantage::Station, 5.0),
+        ] {
+            assert_eq!(listening_at(v, None, y), listening(v, y));
+        }
+    }
+
+    #[test]
+    fn camera_dummy_names() {
+        assert_eq!(
+            camera_name("_Dummy_Cam_Periscope").as_deref(),
+            Some("periscope")
+        );
+        assert_eq!(camera_name("Dummy_Cam_UZO").as_deref(), Some("uzo"));
+        assert_eq!(camera_name("_Dummy_Cam_"), None);
+        assert_eq!(camera_name("Dmy_INTCAM1"), None);
+        let empty = CameraEnvironments::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.get(DataCamera::Named("Periscope")), None);
+        assert_eq!(empty.get(DataCamera::Index(3)), None);
+    }
+}

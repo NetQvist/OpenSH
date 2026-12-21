@@ -3,10 +3,11 @@
 //! at the camera, keeps looping voices on the units (engines, propellers, wakes, running
 //! torpedoes, sinking ships), plays one-shots for simulation events ([`crate::sound_map`]),
 //! the diving and surfacing sounds, hull creaks by depth (`opensh_audio::creaks`), ambience
-//! beds by place and weather, the crew's spoken reports ([`crate::speech`], queued by
+//! beds by place and weather, the wind's gusts, the crew's spoken reports ([`crate::speech`], queued by
 //! `opensh_audio::speaker`) and the music
 //! (`opensh_audio::music`, situation from [`crate::music`]). A blast near the boat rings in
-//! the ears and holds every bus down for a while ([`crate::concussion`]).
+//! the ears and holds every bus down for a while ([`crate::concussion`]). A mission's sound
+//! fades in over its first 2 s ([`start_fade_factor`]).
 //!
 //! Timers run on simulation time (deterministic headless runs); voice lines on the audio
 //! clock. Randomness comes from one seeded generator.
@@ -90,6 +91,31 @@ const MUSIC_MAX_COMPRESSION: u32 = 8;
 const CONCUSSION_RAMP: f32 = 0.05;
 /// The concussion ring's fade when its envelope ends (s; *ours*).
 const RING_STOP_FADE: f32 = 0.1;
+/// Seconds of the mission-start fade-in (*reference*).
+pub const START_FADE_SECONDS: f64 = 2.0;
+/// The mission-start fade's level in per cent: full less [`START_FADE_PER_S`] per second
+/// left (*reference*) ...
+const START_FADE_PER_S: f64 = 20.0;
+/// ... and never below this (*reference*: level 60, about −37.6 dB through the decibel law).
+const START_FADE_FLOOR: f64 = 60.0;
+
+/// The mission-start fade's level factor with `left` seconds of it to go:
+/// `clamp(100 − 20 × left, 60, 100) / 100` (0.6 at the start, full when it ends).
+pub fn start_fade_factor(left: f64) -> f32 {
+    if left.is_nan() {
+        return 1.0;
+    }
+    ((100.0 - START_FADE_PER_S * left.max(0.0)).clamp(START_FADE_FLOOR, 100.0) / 100.0) as f32
+}
+
+/// The mission-start fade ([`GameAudio::begin_mission`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StartFade {
+    /// The shown game time of the mission's first update (`None` until it ran).
+    begun: Option<f64>,
+    /// Its level factor now ([`start_fade_factor`]).
+    level: f32,
+}
 
 /// Where the sound goes (`--audio`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +281,8 @@ pub struct GameAudio {
     concussion: Concussion,
     /// The concussion ring's voice and its record's level.
     ring: Option<(VoiceId, f32)>,
+    /// The mission-start fade while it runs.
+    start_fade: Option<StartFade>,
 }
 
 /// The clocks, the pause and the time compression the mix follows.
@@ -370,6 +398,8 @@ impl GameAudio {
             music.as_ref().map_or(0, |m| m.config().states.len()),
             start.elapsed()
         );
+        // The camera library's places for the listener (`sound_map::listening_at`).
+        let cameras = sound_map::CameraEnvironments::read(&files);
         let mut game = Self {
             audio,
             _device: device,
@@ -398,7 +428,7 @@ impl GameAudio {
                 cast: VoiceCast::default(),
                 speaker: SpeechPlayer::new(SpeechSettings::default()),
             },
-            ambience: Ambience::new(seed),
+            ambience: Ambience::new(seed, cameras),
             boat: Self::boat_sounds(creak_sounds, seed),
             music: MusicState {
                 director: music::new_director(music.as_ref()),
@@ -410,6 +440,7 @@ impl GameAudio {
             one_shot_max: None,
             concussion: Concussion::default(),
             ring: None,
+            start_fade: None,
         };
         let folder = crate::gramophone::Gramophone::folder(&game.audio);
         game.gramophone =
@@ -509,9 +540,38 @@ impl GameAudio {
 
     /// A new mission starts: forgets the previous one's units, beds, voice lines, music
     /// situation and boat state (the loaded sounds and the menu music stay; the
-    /// situation music takes over by the config's timing).
+    /// situation music takes over by the config's timing), and fades its sound in from the
+    /// first update over [`START_FADE_SECONDS`] of shown game time ([`start_fade_factor`]).
     pub fn begin_mission(&mut self) {
         self.forget_mission();
+        self.start_fade = Some(StartFade {
+            begun: None,
+            level: start_fade_factor(START_FADE_SECONDS),
+        });
+        self.apply_buses(0.0);
+    }
+
+    /// The mission-start fade's level factor now (1 when none runs). Tests and traces.
+    pub fn start_fade(&self) -> f32 {
+        self.start_fade.map_or(1.0, |f| f.level)
+    }
+
+    /// Runs the mission-start fade to the shown game time `time`: the first update after
+    /// [`GameAudio::begin_mission`] starts its clock; the buses follow its level until it
+    /// ends.
+    fn update_start_fade(&mut self, time: f64) {
+        let Some(mut fade) = self.start_fade else {
+            return;
+        };
+        let begun = *fade.begun.get_or_insert(time);
+        let left = START_FADE_SECONDS - (time - begun);
+        if left <= 0.0 {
+            self.start_fade = None;
+        } else {
+            fade.level = start_fade_factor(left);
+            self.start_fade = Some(fade);
+        }
+        self.apply_buses(CONCUSSION_RAMP);
     }
 
     /// The mission is left (Exit To Menu, the boat lost, another mission started, the
@@ -560,6 +620,10 @@ impl GameAudio {
             }
         }
         self.listening = None;
+        self.ambience.restart();
+        if self.start_fade.take().is_some() {
+            self.apply_buses(0.3);
+        }
         self.boat.dive = None;
         self.boat.surface_change = None;
         self.boat.creak_last = None;
@@ -587,11 +651,15 @@ impl GameAudio {
 
     /// The master and bus volumes in effect: the options, the mute key, the time
     /// compression's shares, the headphones (music and the gramophone, both on the
-    /// music bus, are muted on the hydrophone: `sound_map::heard_on_headphones`) and the
-    /// concussion's ducking of every bus (`concussion::duck_gain`).
+    /// music bus, are muted on the hydrophone: `sound_map::heard_on_headphones`), the
+    /// concussion's ducking of every bus (`concussion::duck_gain`) and the mission-start
+    /// fade on the game's sounds (effects, ambience, speech; its level factor taken as on a
+    /// sound at full level, `opensh_audio::level_gain`). The music keeps its own hand-over
+    /// from the menu track.
     pub fn bus_volumes(&self) -> (f32, [(Bus, f32); 4]) {
         let o = self.options;
         let duck = concussion::duck_gain(self.concussion.level());
+        let start = opensh_audio::level_gain(self.start_fade());
         let master = if self.muted { 0.0 } else { o.master };
         let music = if self.headphones.worn.is_some()
             && !sound_map::heard_on_headphones(sound_map::MixLayer::Music)
@@ -603,10 +671,10 @@ impl GameAudio {
         (
             master,
             [
-                (Bus::Speech, o.speech * duck),
+                (Bus::Speech, o.speech * duck * start),
                 (Bus::Music, music * duck),
-                (Bus::Effects, o.effects * self.run.mix.0 * duck),
-                (Bus::Ambience, o.ambience * self.run.mix.1 * duck),
+                (Bus::Effects, o.effects * self.run.mix.0 * duck * start),
+                (Bus::Ambience, o.ambience * self.run.mix.1 * duck * start),
             ],
         )
     }
@@ -662,6 +730,7 @@ impl GameAudio {
             }
         }
         self.update_concussion(since);
+        self.update_start_fade(frame.time);
         let ears = frame.ears;
         self.cues.ear = Some(ears.position);
         self.audio.set_listener(Listener {
@@ -739,6 +808,7 @@ impl GameAudio {
             }
         }
         self.ambience.beds.clear();
+        self.ambience.wind = None;
         self.cues.ringing.clear();
         for s in &mut self.loops.sinking {
             s.voice = None;
@@ -926,3 +996,24 @@ fn write_wav(path: &Path, buffer: &PcmBuffer) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod start_fade_tests {
+    use super::*;
+
+    #[test]
+    fn the_mission_fades_in_from_level_60_over_two_seconds() {
+        // Seconds since the mission's first frame → level factor.
+        let at = |t: f64| start_fade_factor(START_FADE_SECONDS - t);
+        assert!((at(0.0) - 0.6).abs() < 1e-6);
+        assert!((at(1.0) - 0.8).abs() < 1e-6);
+        assert!((at(2.0) - 1.0).abs() < 1e-6);
+        assert_eq!(at(5.0), 1.0);
+        assert_eq!(start_fade_factor(10.0), 0.6, "never below level 60");
+        assert_eq!(start_fade_factor(f64::NAN), 1.0);
+        // About −37.6 dB at the start through the decibel law, rising evenly in level.
+        let db = 20.0 * opensh_audio::level_gain(at(0.0)).log10();
+        assert!((db + 37.6).abs() < 0.05, "{db}");
+        assert!(at(0.5) < at(1.5));
+    }
+}
