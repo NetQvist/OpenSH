@@ -210,8 +210,8 @@ impl CareerData {
 
     /// Whether a transfer to flotilla `to` would be approved now (twoteam/
     /// behaviour_spec_two_team.md 4.11 (A)), in the spec's order: the war-end cut first; the
-    /// flotilla must be on the list (active four weeks ahead); a captain with the top rank or
-    /// the Swords passes the rest; else a patrol must be finished, and he must have served
+    /// flotilla must be on the list (active four weeks ahead); a captain with the top rank
+    /// (saved, imported or reached by renown) or the Swords passes the rest; else a patrol must be finished, and he must have served
     /// his time ([`CareerData::served`]). No renown test, no boat test.
     pub fn check_transfer(&self, career: &Career, to: usize) -> Result<(), TransferRefusal> {
         if career.ended.is_some() || career.orders.is_none() {
@@ -418,6 +418,21 @@ mod tests {
         let mut fresh = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
         fresh.rank = crate::career::TOP_RANK;
         assert_eq!(d.check_transfer(&fresh, 1), Ok(()));
+    }
+
+    /// The top rank reached by renown is the saved top rank: the waiting period is skipped.
+    #[test]
+    fn the_top_rank_reached_by_renown_transfers_at_once() {
+        let mut d = two_flotillas();
+        d.rules.patrols_in_flotilla = 9;
+        d.rules.months_in_flotilla = 99;
+        let mut c = with_a_patrol(&d);
+        c.renown_earned = d.rules.rank_levels[3] + 1.0;
+        c.renown = 0.0;
+        c.test_rank(&d.rules);
+        assert_eq!(c.rank, crate::career::TOP_RANK);
+        assert!(c.may_always_transfer());
+        assert_eq!(d.check_transfer(&c, 1), Ok(()));
     }
 
     #[test]

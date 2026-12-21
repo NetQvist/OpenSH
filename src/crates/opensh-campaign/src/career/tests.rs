@@ -69,26 +69,21 @@ fn rules_parse() {
     );
     assert_eq!(r.default_load((0, 0), 1939), vec![(0, 5)]);
     assert_eq!(r.default_load((0, 0), 1942), vec![(0, 1), (2, 3)]);
-    // The ladder (4.5): both lower bounds strict, nothing above `RankLevel3`, a set-back
-    // from the second band to the first.
+    // The ladder: lower bounds strict, the top rank above `RankLevel3`, never lower.
     assert_eq!(r.rank_after(0, 4999.0), 0);
     assert_eq!(r.rank_after(0, 5000.0), 0);
     assert_eq!(r.rank_after(0, 5001.0), 1);
     assert_eq!(r.rank_after(1, 15000.0), 1);
     assert_eq!(r.rank_after(1, 15001.0), 2);
     assert_eq!(r.rank_after(2, 25000.0), 2);
+    assert_eq!(r.rank_after(2, 25001.0), TOP_RANK);
     assert_eq!(
-        r.rank_after(1, 25001.0),
-        1,
-        "no third promotion, none from a jump"
+        r.rank_after(0, 25001.0),
+        TOP_RANK,
+        "a jump promotes to the highest band"
     );
-    assert_eq!(r.rank_after(2, 25001.0), 2);
-    assert_eq!(r.rank_after(2, 9000.0), 1, "spent down: set back one step");
-    assert_eq!(
-        r.rank_after(2, 100.0),
-        2,
-        "below the first band nothing changes"
-    );
+    assert_eq!(r.rank_after(2, 9000.0), 2, "a lower renown never sets back");
+    assert_eq!(r.rank_after(2, 100.0), 2);
     assert_eq!(r.rank_after(TOP_RANK, 100.0), TOP_RANK);
     assert_eq!(class_of("VIIC/41"), "SSTypeVIIC");
 }
@@ -204,8 +199,8 @@ fn neutral_and_own_kills_cost_renown_and_end_careers() {
     assert_eq!(c.renown_earned, 100.0);
 }
 
-/// The career ends on a single patrol below `EndCampaign`, not on the balance; the rank
-/// goes by the current balance (a balance below the first band leaves it).
+/// The career ends on a single patrol below `EndCampaign`, not on the balance; a balance
+/// below the first band leaves the rank.
 #[test]
 fn a_patrol_ends_the_career_and_a_low_balance_leaves_the_rank() {
     let d = data();
@@ -432,6 +427,7 @@ fn rules_read_every_key_zeros_and_the_base_layer() {
     assert_eq!(r.rank_after(0, 4000.0), 1);
     assert_eq!(r.rank_after(0, 9998.0), 1);
     assert_eq!(r.rank_after(1, 17999.0), 2);
+    assert_eq!(r.rank_after(1, 18000.0), TOP_RANK);
     assert_eq!(r.days_in_base, 0, "a zero stay is the data's value");
     assert_eq!((r.patrols_in_flotilla, r.months_in_flotilla), (1, 0));
 
@@ -705,4 +701,123 @@ fn a_late_april_purchase_past_the_war_is_refused() {
     let (y, m, dd, ..) = c.date.ymd_hm();
     assert_eq!((y, m, dd), (1945, 5, 7));
     assert!(c.ended.is_none());
+}
+
+/// A patrol of `renown` (one allied ship of that renown; no `CompletedPatrol`, left at sea)
+/// ended for `c`; the patrol's account is paid in full (every realism switch on).
+fn patrol_of(d: &CareerData, c: &mut Career, renown: f64) {
+    let o = c.orders.clone().unwrap();
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+    t.add_kill(Kill {
+        side: KillSide::Allied,
+        renown_awarded: renown,
+        ..Kill::default()
+    });
+    d.finish_patrol_as(c, &t, o.start.plus_minutes(600.0), 1.0, false, false);
+}
+
+/// Spending renown never lowers the rank: the rank goes by the renown earned.
+#[test]
+fn spending_renown_never_lowers_the_rank() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    c.renown = 0.0;
+    patrol_of(&d, &mut c, 16_000.0);
+    assert_eq!((c.renown, c.renown_earned), (16_000.0, 16_000.0));
+    assert_eq!(c.rank, 2);
+    // Spent into the first band, then below it: the rank holds.
+    c.renown = 6_000.0;
+    assert_eq!(c.test_rank(&d.rules), 2);
+    assert_eq!(c.rank, 2);
+    c.renown = 0.0;
+    patrol_of(&d, &mut c, 100.0);
+    assert_eq!(c.rank, 2, "a small patrol after spending keeps the rank");
+    assert!(
+        !c.log
+            .iter()
+            .any(|e| matches!(e.event, LogEvent::Rank { level } if level < 2)),
+        "no demotion is logged"
+    );
+}
+
+/// Earned renown past `RankLevel3` gives the top rank, even when spent below it.
+#[test]
+fn earned_renown_past_the_third_level_gives_the_top_rank() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    c.renown = 0.0;
+    patrol_of(&d, &mut c, 14_000.0);
+    assert_eq!(c.rank, 1);
+    c.renown = 0.0;
+    patrol_of(&d, &mut c, 11_001.0);
+    assert_eq!(c.renown, 11_001.0, "the balance is far below the level");
+    assert_eq!(c.renown_earned, 25_001.0);
+    assert_eq!(c.rank, TOP_RANK);
+    assert!(c.may_always_transfer());
+}
+
+/// A patrol whose renown jumps from below `RankLevel2` past `RankLevel3` promotes straight
+/// to the top rank, with one rank entry in the log.
+#[test]
+fn a_jump_past_the_third_level_in_one_patrol_gives_the_top_rank() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    c.renown = 0.0;
+    patrol_of(&d, &mut c, 10_000.0);
+    assert_eq!(c.rank, 1);
+    patrol_of(&d, &mut c, 16_000.0);
+    assert_eq!(c.rank, TOP_RANK);
+    let ranks: Vec<usize> = c
+        .log
+        .iter()
+        .filter_map(|e| match e.event {
+            LogEvent::Rank { level } => Some(level),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ranks, vec![1, TOP_RANK]);
+}
+
+/// The starting renown counts while it is unspent: a career that starts above
+/// `RankLevel1` starts promoted.
+#[test]
+fn the_starting_renown_counts_at_the_start() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    c.renown = 5_500.0;
+    c.test_rank(&d.rules);
+    assert_eq!(c.rank, 1);
+    c.renown = 0.0;
+    c.test_rank(&d.rules);
+    assert_eq!(c.rank, 1);
+}
+
+/// A set without `RankLevel3` gives no top rank by renown (the second band is the highest).
+#[test]
+fn without_the_third_level_renown_gives_no_top_rank() {
+    let basic = "[PLAYER_RENOWN]\r\nRankLevel0=0\r\nRankLevel1=10\r\nRankLevel2=20\r\n";
+    let r = CareerRules::parse(&Ini::parse(basic.as_bytes(), Comments::Inline));
+    assert_eq!(r.rank_levels, vec![0.0, 10.0, 20.0]);
+    assert_eq!(r.rank_band(1e9), 2);
+    assert_eq!(r.rank_after(0, 1e9), 2);
+    assert_eq!(r.rank_after(TOP_RANK, 0.0), TOP_RANK);
+}
+
+/// An import keeps the higher of the file's rank level and the band of its renown; a
+/// `PlayerRank` outside the levels is no rank.
+#[test]
+fn an_import_keeps_the_higher_rank() {
+    use crate::import::{imported_rank, rank_level};
+    let r = data().rules;
+    assert_eq!(rank_level("2"), Some(2));
+    assert_eq!(rank_level(" 3.0 "), Some(TOP_RANK));
+    assert_eq!(rank_level("10"), None);
+    assert_eq!(rank_level("1.5"), None);
+    assert_eq!(rank_level("-1"), None);
+    // The file's rank above the renown's band stays.
+    assert_eq!(imported_rank(&r, Some(2), 700.0, 1500.0), 2);
+    // The renown's band above the file's rank wins: earned, or the balance where higher.
+    assert_eq!(imported_rank(&r, Some(1), 25_001.0, 300.0), TOP_RANK);
+    assert_eq!(imported_rank(&r, None, 700.0, 5_001.0), 1);
+    assert_eq!(imported_rank(&r, None, 700.0, 1500.0), 0);
 }

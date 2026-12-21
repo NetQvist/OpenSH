@@ -253,7 +253,7 @@ impl CareerData {
             last_tanker: None,
             patrol_deaths: 0,
         };
-        // The career-start rank test on the flotilla's starting renown (4.5).
+        // The career-start rank test on the flotilla's starting renown.
         c.test_rank(&self.rules);
         c.log(LogEvent::Started);
         self.complete(&mut c);
@@ -368,9 +368,10 @@ impl CareerData {
         };
         career.renown += renown;
         // The decorations' score: the positive items only (4.10); the rank goes by the
-        // current balance after the patrol's renown is added (4.5).
+        // renown earned (or the balance while the starting renown lifts it higher), never
+        // falls, and a patrol across several bands promotes to the highest one reached.
         career.renown_earned += account.positive;
-        let rank = r.rank_after(career.rank, career.renown);
+        let rank = r.rank_after(career.rank, career.rank_renown());
         career.patrols.push(record.clone());
         career.log_at(
             end,

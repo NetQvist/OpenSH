@@ -80,16 +80,23 @@
   read by `CareerData::load` through the layers) of the career's realism switches; the straight
   line between the three points is *ours*.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
-  (above, scaled by the realism); the captain's rank follows the current renown balance,
+  (above, scaled by the realism). The captain's rank follows the renown he has earned,
   tested at the career's start and after each patrol's renown is added
-  (`CareerRules::rank_after`): two promotions only: a balance above `RankLevel1`
-  up to `RankLevel2` gives the first, above `RankLevel2` up to `RankLevel3` the second
-  (both lower bounds strict); nothing above `RankLevel3` (no third promotion; a jump from
-  below `RankLevel2` past `RankLevel3` in one patrol promotes nobody) and nothing below
-  `RankLevel1`; but a captain with the second promotion whose balance lies in the first band
-  (he spent renown) is set back to the first (*guess*: whether the pages show it; the log notes
-  promotions only). `TOP_RANK` (3) is the rank above them, which renown never gives and a
-  test never takes. The crew's promotions and medals follow the patrol's renown and tonnage
+  (`CareerRules::rank_after` on `Career::rank_renown`): the renown earned
+  (`Career::renown_earned`, never lowered by spending), or the balance while that is higher,
+  which it is only while the starting renown (the flotilla's `PlayerStartRenown`, plus the
+  academy bonus) is unspent (*ours*: a captain who starts above `RankLevel1` starts promoted,
+  one who never spends is promoted as by his balance). The bands come from `Basic.cfg`
+  `[PLAYER_RENOWN] RankLevel1..3` (*data*; stock 5000 / 15000 / 25000, OAE 3999 / 9999 /
+  17999, GWX 1499 / 7999 / 14999): above `RankLevel1` up to `RankLevel2` the first promotion,
+  above `RankLevel2` up to `RankLevel3` the second, above `RankLevel3` the top rank
+  (`TOP_RANK`, 3), all lower bounds strict (`CareerRules::rank_band`). The rank is the higher
+  of the current rank and the band reached: it never falls (spending renown in the dockyard
+  keeps it), and a patrol that carries the renown across several bands promotes straight to
+  the highest one, with one rank entry in the log. A set without `RankLevel3` gives no top
+  rank by renown (a warning when the rules are read); the top rank then comes only from a
+  saved or imported record. The top rank reached by renown is the saved one in every way:
+  the transfer's waiting period is skipped (`awards-and-office.md`). The crew's promotions and medals follow the patrol's renown and tonnage
   ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
   scores the captain's decorations. The
   next date is the return day plus the stay (`dockyard.md`, "Time in base": the larger of

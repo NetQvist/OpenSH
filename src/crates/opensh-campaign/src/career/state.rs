@@ -50,12 +50,12 @@ pub struct Career {
     pub hull: String,
     /// Current renown.
     pub renown: f64,
-    /// The positive items of the patrols' renown summed over the career (the decorations'
-    /// score; the rank goes by [`Career::renown`]).
+    /// The positive items of the patrols' renown summed over the career, never lowered by
+    /// spending (the decorations' score and the rank's, [`Career::rank_renown`]).
     #[serde(default)]
     pub renown_earned: f64,
-    /// Player rank level (0 = the starting rank, 1 and 2 the two promotions of the renown
-    /// balance, [`TOP_RANK`] only from a saved record; [`CareerRules::rank_after`]).
+    /// Player rank level (0 = the starting rank, 1 and 2 the two promotions, [`TOP_RANK`]
+    /// the highest; [`CareerRules::rank_after`]). It never falls.
     #[serde(default)]
     pub rank: usize,
     /// Crew.
@@ -238,11 +238,21 @@ impl Career {
         self.rank
     }
 
-    /// The rank test on the current balance ([`CareerRules::rank_after`]): at a career's start
-    /// and after each patrol's renown is added. Returns the rank before it.
+    /// The renown the captain's rank goes by: the renown earned over the career
+    /// ([`Career::renown_earned`], never lowered by spending), or the balance while that is
+    /// higher, which it is only while the starting renown (the flotilla's, plus the academy
+    /// bonus) is still unspent (*ours*: so a captain who starts above `RankLevel1` starts
+    /// promoted, and one who never spends is promoted as by his balance).
+    pub fn rank_renown(&self) -> f64 {
+        self.renown_earned.max(self.renown)
+    }
+
+    /// The rank test ([`CareerRules::rank_after`] on [`Career::rank_renown`]): at a career's
+    /// start and after each patrol's renown is added. The rank never falls. Returns the rank
+    /// before it.
     pub fn test_rank(&mut self, rules: &CareerRules) -> usize {
         let before = self.rank;
-        self.rank = rules.rank_after(before, self.renown);
+        self.rank = rules.rank_after(before, self.rank_renown());
         before
     }
 

@@ -927,6 +927,54 @@ fn real_career_rules_per_set() {
     }
 }
 
+/// The captain's rank ladder of every set reads that set's `[PLAYER_RENOWN] RankLevel1..3`
+/// (stock 5000 / 15000 / 25000, OAE 3999 / 9999 / 17999, GWX 1499 / 7999 / 14999): strict
+/// lower bounds, the top rank above `RankLevel3`, a one-patrol jump to it, and spending
+/// that never lowers the rank.
+#[test]
+#[ignore]
+fn real_career_rank_ladder_per_set() {
+    use opensh_campaign::career::{Kill, KillSide, TOP_RANK};
+    for (label, vfs) in data_sets() {
+        let d = CareerData::load(&vfs);
+        let r = &d.rules;
+        let want: [f64; 3] = match label {
+            "stock" => [5000.0, 15000.0, 25000.0],
+            "oae" => [3999.0, 9999.0, 17999.0],
+            "gwx" => [1499.0, 7999.0, 14999.0],
+            _ => continue,
+        };
+        assert_eq!(&r.rank_levels[1..4], &want, "{label}");
+        for (k, l) in want.iter().enumerate() {
+            assert_eq!(r.rank_band(*l), k, "{label}: at RankLevel{}", k + 1);
+            assert_eq!(
+                r.rank_band(l + 1.0),
+                k + 1,
+                "{label}: above RankLevel{}",
+                k + 1
+            );
+        }
+        // A career: one patrol from nothing past `RankLevel3`, then everything spent.
+        let mut c = d
+            .new_career("K", 0, 0, vec![true; 17], 1)
+            .unwrap_or_else(|| panic!("{label}: no career"));
+        c.renown = 0.0;
+        let o = c.orders.clone().unwrap();
+        let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        t.add_kill(Kill {
+            side: KillSide::Allied,
+            renown_awarded: 1.0e6,
+            ..Kill::default()
+        });
+        d.finish_patrol_as(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false, false);
+        assert!(c.renown_earned > want[2], "{label}: {}", c.renown_earned);
+        assert_eq!(c.rank, TOP_RANK, "{label}");
+        c.renown = 0.0;
+        c.test_rank(r);
+        assert_eq!(c.rank, TOP_RANK, "{label}: spending keeps the rank");
+    }
+}
+
 /// The requests' lines resolve per set: the packs carry every grid answer (2920–2925, the
 /// grant with its `XXXX` grid) and the abandon lines, so both requests are offered; stock
 /// offers neither.

@@ -33,7 +33,7 @@ career). The save is written with the running data profile.
 | Renown | `Renown` |
 | Next patrol | an unfinished last patrol (`End…` 0) sails again: its departure and `PatrolArea` are the orders, same number; else the career's `Crt…` day, else the last return plus `[TIME] NbDaysInBase`, at a seeded hour (`departure_minute`); base and grid otherwise as a new career's (`CareerData::orders`) |
 | Patrols done | each finished `[PATROL n]`: dates, grid, base (`EndLocation` string), boat, orders carried out, hull (`HullIntegrity` %), renown (`DeltaRenown`), ships sunk by count and tonnage (each count at most `KILL_COUNT_CAP`, below) |
-| Renown earned, rank | the finished patrols' `DeltaRenown` summed; the rank by `RankLevel` as always |
+| Renown earned, rank | the finished patrols' `DeltaRenown` summed; the rank is the higher of `PlayerRank` where it is a rank level (a whole number 0 to 3, *ours*) and the band of the renown, by the rule of a rank test (`getting-home-and-renown.md`; `import::imported_rank`) |
 | Fit | `Z01`, `M01`..`S03`, `<slot>Upg` (negative = none); none at all: the year's standard fit |
 | Torpedo load | the tube and internal places (`ForeTube<i>`, `ForeResIntern<i>`, `AftResIntern<i>`), as the data's default loads, with the aft tubes' places dropped and the bow reserve refilled (below); none: the year's default load |
 | Supply | the flotilla's dated entry on the date |
@@ -76,7 +76,7 @@ tanker day and no reply state, as a new one).
 ## Report (`ImportReport`)
 
 Lines `not carried over: …` name what the career cannot hold: the unfinished patrol (sailed
-again), `PlayerRank` and `Experience`, external and extra torpedo places, the stale
+again), a `PlayerRank` that is no rank level (a new captain's 10) and `Experience`, external and extra torpedo places, the stale
 `AftTubes<i>` places, clamped kill counts, a pack's crew record 1, a next departure after the
 war's end, non-zero planes
 downed, crew lost and wounded, medals and promotions of a patrol, systems' damage (repaired

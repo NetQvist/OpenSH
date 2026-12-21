@@ -3,7 +3,7 @@
 //! `Careers_<n>.cfg`, `Patrols_<n>.cfg` and `Crew_Career_<nn>.cfg`, text files in the
 //! shared INI dialect; `notes/formats/career-files.md`) read into an OpenSH [`Career`].
 //!
-//! Carried over: the captain's name, renown, flotilla, boat (type, version, name), the
+//! Carried over: the captain's name, rank, renown, flotilla, boat (type, version, name), the
 //! date, the finished patrols (dates, grid, base, boat, orders carried out, hull, renown,
 //! the ships sunk by count and tonnage), the fit (tower, guns, systems), the torpedo load,
 //! the captain's decorations and the crew (names, grades, experience, patrols,
@@ -20,8 +20,8 @@ use opensh_sim::crew::data::parse_roster;
 use crate::awards::{Decoration, MEDAL_COUNT};
 use crate::barracks::{Barracks, Medal, start_tier};
 use crate::career::{
-    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, LogEvent, PatrolRecord, WAR_END,
-    departure_minute,
+    Career, CareerData, CareerEnd, CareerRules, Kill, KillKind, KillSide, LogEvent, PatrolRecord,
+    TOP_RANK, WAR_END, departure_minute,
 };
 use crate::flotilla::year_month_of;
 use crate::refit::BoatFit;
@@ -470,6 +470,26 @@ const SYSTEMS: [&str; 8] = [
     "DeckGun",
 ];
 
+/// A career file's `PlayerRank` as a captain's rank level: a whole number from 0 to
+/// [`TOP_RANK`] (*ours*); any other value is not one (a new captain's file holds 10, whose
+/// meaning is open).
+pub(crate) fn rank_level(v: &str) -> Option<usize> {
+    let r: f64 = v.trim().parse().ok()?;
+    (r.fract() == 0.0 && (0.0..=TOP_RANK as f64).contains(&r)).then_some(r as usize)
+}
+
+/// An imported career's rank: the higher of the file's rank level (`file_rank`, none: 0) and
+/// the band of the career's renown, by the rule of a rank test after a patrol (the renown
+/// earned, or the balance where higher; [`Career::rank_renown`]).
+pub(crate) fn imported_rank(
+    rules: &CareerRules,
+    file_rank: Option<usize>,
+    renown_earned: f64,
+    renown: f64,
+) -> usize {
+    rules.rank_after(file_rank.unwrap_or(0), renown_earned.max(renown))
+}
+
 /// Imports `old` into a career of `data`: `realism` and `seed` as a new career's. See the
 /// module docs for what is carried over.
 pub fn import(
@@ -537,12 +557,18 @@ pub fn import(
 
     // Renown: the current renown; earned over the career: the finished patrols'
     // `DeltaRenown` (*ours*, unverified: the files keep no total, and the starting renown
-    // may hold the academy's bonus; the rank follows the balance).
+    // may hold the academy's bonus).
     let renown = cs.float_or("Renown", 0.0);
-    for key in ["PlayerRank", "Experience"] {
-        if let Some(v) = cs.get(key) {
-            report.skip(format!("{key}={v} (the rank follows the renown balance)"));
-        }
+    // The rank: the file's `PlayerRank` where it is a rank level, raised to the band of the
+    // career's renown ([`imported_rank`]); any other value is reported.
+    let file_rank = cs.get("PlayerRank").and_then(rank_level);
+    if let Some(v) = cs.get("PlayerRank").filter(|_| file_rank.is_none()) {
+        report.skip(format!(
+            "PlayerRank={v} (not a rank level; the rank follows the renown)"
+        ));
+    }
+    if let Some(v) = cs.get("Experience") {
+        report.skip(format!("Experience={v} (the rank follows the renown)"));
     }
 
     let records = patrol_records(data, &done, boat, &mut report);
@@ -571,7 +597,7 @@ pub fn import(
             .unwrap_or_default(),
         renown,
         renown_earned,
-        rank: data.rules.rank_after(0, renown),
+        rank: imported_rank(&data.rules, file_rank, renown_earned, renown),
         crew: data
             .rules
             .boats

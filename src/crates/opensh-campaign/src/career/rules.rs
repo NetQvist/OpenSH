@@ -39,9 +39,9 @@ pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 /// its first line the torpedo's name (`622=T I (G7a)||Propulsion: ...`).
 pub const TORPEDO_CARD_STRING: u32 = 622;
 
-/// The rank above the two promotions renown gives (twoteam/behaviour_spec_two_team.md 4.5,
-/// 4.11 (A?)): only a career whose saved record carries it has it; it lets a captain transfer
-/// whatever his waiting period.
+/// The highest captain's rank: given when the career's renown passes `RankLevel3`
+/// ([`CareerRules::rank_after`]) or carried by a saved or imported record; it lets a captain
+/// transfer whatever his waiting period.
 pub const TOP_RANK: usize = 3;
 
 /// Crew counts.
@@ -119,7 +119,7 @@ pub struct CareerRules {
     /// `[TIME] NbMonthsInFlotilla`: months in the flotilla after which a transfer may be
     /// asked, whichever of the two comes first (likewise).
     pub months_in_flotilla: u32,
-    /// `[PLAYER_RENOWN] RankLevel0..`: the balances the rank's promotions go by
+    /// `[PLAYER_RENOWN] RankLevel0..`: the renown the rank's promotions go by
     /// ([`CareerRules::rank_after`]).
     pub rank_levels: Vec<f64>,
     /// Boat types.
@@ -227,6 +227,12 @@ impl CareerRules {
             .map_while(|k| num("PLAYER_RENOWN", &format!("RankLevel{k}")))
             .collect();
         if !levels.is_empty() {
+            if levels.len() <= TOP_RANK {
+                tracing::warn!(
+                    levels = levels.len(),
+                    "[PLAYER_RENOWN] has no RankLevel{TOP_RANK}: renown gives no top rank"
+                );
+            }
             r.rank_levels = levels;
         }
         if let Some(n) = num("TIME", "NbPatrolsInFlotilla") {
@@ -323,29 +329,25 @@ impl CareerRules {
         self.base_days().max(1).max(repairs)
     }
 
-    /// The rank after a rank test on the current balance (twoteam/behaviour_spec_two_team.md
-    /// 4.5 (A)): two promotions only. A balance above `RankLevel1` up to `RankLevel2` gives
-    /// the first, above `RankLevel2` up to `RankLevel3` the second (both lower bounds
-    /// strict). A balance below, or above `RankLevel3`, leaves the rank as it is; but a
-    /// captain with the second promotion whose balance lies in the first band is set back to
-    /// the first (A?: whether the pages show it). The rank above the two promotions
-    /// ([`TOP_RANK`]) is never given nor taken by a test.
-    pub fn rank_after(&self, rank: usize, balance: f64) -> usize {
-        if rank >= TOP_RANK {
-            return rank;
-        }
-        let level = |k: usize| self.rank_levels.get(k).copied();
-        let (Some(l1), Some(l2)) = (level(1), level(2)) else {
-            return rank;
-        };
-        let l3 = level(3).unwrap_or(f64::INFINITY);
-        if balance > l1 && balance <= l2 {
-            1
-        } else if balance > l2 && balance <= l3 {
-            2
-        } else {
-            rank
-        }
+    /// The rank band `renown` has reached: the highest `k` (1 to [`TOP_RANK`]) whose
+    /// `RankLevel1..=RankLevelk` it is above (strict lower bounds): above `RankLevel1` up to
+    /// `RankLevel2` the first promotion, above `RankLevel2` up to `RankLevel3` the second,
+    /// above `RankLevel3` the top rank; 0 below. A set without `RankLevel3` has no band above
+    /// the second (without `RankLevel2`, none above the first).
+    pub fn rank_band(&self, renown: f64) -> usize {
+        (1..=TOP_RANK)
+            .take_while(|&k| self.rank_levels.get(k).is_some_and(|l| renown > *l))
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// The rank after a rank test on `renown`, the renown the rank goes by
+    /// ([`Career::rank_renown`](super::Career::rank_renown), never lowered by spending): the
+    /// higher of the current rank and [`CareerRules::rank_band`]. A test never lowers the rank,
+    /// and a patrol that carries the renown across several bands promotes straight to the
+    /// highest one reached.
+    pub fn rank_after(&self, rank: usize, renown: f64) -> usize {
+        rank.max(self.rank_band(renown))
     }
 
     /// The default torpedo load of a boat in `year` (the latest year row at or before it,
