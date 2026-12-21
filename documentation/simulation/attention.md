@@ -29,6 +29,7 @@ such file; the keys read as the highest compression per situation, Likely).
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
 | `FogChanged { fog }` | only with a data set's `AttentionCaps::fog_change`. With `fog_change_near_surface` (both packs): the watch's fog warning (below); without it: fog sets in or lifts at any weather change, at any depth (`SimEventKind::FogChanged`, `weather`) | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface`) |
 | `BottlesOpened` | the player's boat opens her oxygen bottles (`SimEventKind::BottlesOpened`, the packs' air model, `supplies.md`), once per opening | 1 *(reference)* |
+| `EscortsOutOfCharges` | the escorts run out of depth charges and are blinded (`SimEventKind::EscortsOutOfCharges`, sent only when the data set's rule names a message id other than 0; every player boat; `escorts/attack-and-charges.md`, Out of charges) | 1 *(reference)* |
 
 **Fog warning.** At a weather change that moves the weather level (`SimEventKind::
 WeatherLevelChanged { from, to }`, `weather`: natural and forced changes, none while the weather is

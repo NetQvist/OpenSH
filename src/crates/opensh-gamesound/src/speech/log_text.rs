@@ -219,6 +219,9 @@ impl Report {
             // OpenSH's own lines for the mod-added reports.
             Self::IncomingTorpedo => m.text(own::INCOMING_TORPEDO).into(),
             Self::SmokeOnHorizon => m.text(own::SMOKE_ON_HORIZON).into(),
+            // The packs' own lines: the set's string (the log asks for them only where the
+            // set has the line, `Messages::has`).
+            Self::Pack(line) => m.text(line.text_id()).into(),
             _ => unreachable!("{self:?} is in another family"),
         }
     }

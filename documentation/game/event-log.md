@@ -71,7 +71,33 @@ a visibility of at least 10 km), the ship sails with enough enemy ships within 4
 radius *ours*) to make a group of at least `Small Contact Min Size` ships (the data's
 `Contacts.cfg`: stock 3, the packs 4), and the last
 smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one: the career's radio contact plot, each standing report's ship count, given to `EventLog::set_radio_groups` whenever the plot changes) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
-(text only there). Ranges the officers report in metres (the sound man's
+(text only there). After either substituted report the next report of any officer is
+said as itself, voice included: nothing takes its place (test
+`the_report_after_a_substituted_one_is_said_normally`). The smoke line's voice file is the
+watch officer's file at the speech folder's root, found under either pack's spelling
+(OAE `Smoke_Horizon`, GWX `SmokeHorizon`: root lines are matched without underscores,
+`SpeechIndex::path`), so both packs speak it.
+
+**The packs' rule lines** (`Report::Pack`, `speech::PackLine`; the set's own string, said
+only where the set has it, `Messages::has`, so stock shows none; text only, no set ships a
+voice line for them; who says each: the watch officer the fog *reference*, the others *ours*): WO "Fog sighted" / "Fog disappears" (4818 /
+4814) at the watch's fog warning (`SimEventKind::FogWarning { setting_in }`,
+`simulation/attention.md` "Fog warning"); WE the sea holding the tube work (4827) when
+`StoresView::reload_held_by_sea` turns on and "Reloading torpedoes" (4826) when it turns
+off with tube work still under way (the first look and a hold that ends with nothing to do
+say nothing; `EventLog::observe`); CE "Torpedo has hit us!" (4995) when an aircraft's homing
+torpedo hits the boat (`SimEventKind::HomingTorpedoHit`, only with the pack option
+`pack_air_homing_torpedoes` on); the escorts out of depth charges: the line whose id the
+data set's out-of-charges rule names (`SimEventKind::EscortsOutOfCharges { message }`, no
+officer's code; a message id 0, OAE's, says nothing), with time compression dropped to ×1
+(`simulation/attention.md`). The chief's oxygen-limit line (4817, `Report::OxygenLimit`) is
+said when the boat opens her oxygen bottles (`SimEventKind::BottlesOpened`), once per
+opening (`simulation/supplies.md`). A crash dive refused for the deck work (the alarm line
+4822) gives the wait as the started minutes plus one, `floor(s / 60) + 1` (125 s read "3";
+*reference*; `speech::dive_wait_minutes`); a plain dive refused (4823) the minutes rounded
+up; "We can dive now" (4824) when the deck is secured. The minimum key (Shift+N) logs the
+set's own line, 4997 on and 4998 off, where the set has them, else OpenSH's own line with
+the minimum and "on"/"off" (`Messages::minimum_compression`). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
 1000 m to 12 km, 2000 m beyond; stock to the metre; given to `EventLog::new` from `SetRules::reports`). The docking line

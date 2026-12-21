@@ -282,6 +282,18 @@ pub mod id {
     pub const DECK_BAD_WEATHER: u32 = 4821;
     /// The packs only: the deck is secured.
     pub const DECK_CAN_DIVE: u32 = 4824;
+    /// The packs only: the watch reports the heaviest fog lifting.
+    pub const FOG_LIFTING: u32 = 4814;
+    /// The packs only: the watch reports the heaviest fog setting in.
+    pub const FOG_SIGHTED: u32 = 4818;
+    /// The packs only: the tube work goes on after the sea held it.
+    pub const RELOAD_RESUMED: u32 = 4826;
+    /// The packs only: the sea holds the tube work near the surface.
+    pub const RELOAD_HELD_BY_SEA: u32 = 4827;
+    /// The packs only: an aircraft's homing torpedo hit the boat.
+    pub const HOMING_TORPEDO_HIT: u32 = 4995;
+    /// The packs only: the time-compression minimum switched on (+1: off).
+    pub const MINIMUM_COMPRESSION_ON: u32 = 4997;
     /// A radio message arrived (the radio man's log line, observed with the `RA:` prefix).
     pub const RADIO_MESSAGE_RECEIVED: u32 = 4191;
     /// The objectives heading (a newly shown objective's log line).
@@ -466,6 +478,19 @@ impl Messages {
             ],
         );
         line.replace('|', " ")
+    }
+
+    /// The line of the time-compression minimum key switching the minimum `on` or off: the
+    /// set's own line (4997 on, 4998 off) where it has it, else OpenSH's own line with the
+    /// minimum (`minimum`, e.g. 128) and the state word.
+    pub fn minimum_compression(&self, on: bool, minimum: u32) -> String {
+        use crate::text_ids as tx;
+        let data = id::MINIMUM_COMPRESSION_ON + u32::from(!on);
+        if self.has(data) {
+            return self.text(data).to_string();
+        }
+        let state = self.text(if on { tx::ON } else { tx::OFF });
+        self.line(tx::COMPRESSION_MINIMUM, &[&minimum.to_string(), state])
     }
 
     /// The range word (short, medium, long) for a range in metres.
@@ -821,6 +846,29 @@ mod tests {
         );
         assert_eq!(m.text(4920), "#4920");
         assert!(m.has(own::MINE_HIT), "OpenSH's own line");
+    }
+
+    /// The minimum key's line is the set's own (4997 on, 4998 off) where it has it, else
+    /// OpenSH's own line with the minimum and the state word.
+    #[test]
+    fn the_minimum_compression_line_is_the_sets_where_it_has_one() {
+        let packs = Messages::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4997=minimum on\r\n4998=minimum off\r\n",
+        ));
+        assert_eq!(packs.minimum_compression(true, 128), "minimum on");
+        assert_eq!(packs.minimum_compression(false, 128), "minimum off");
+        let stock = Messages::from_table(StringTable::default());
+        let on = stock.minimum_compression(true, 128);
+        let off = stock.minimum_compression(false, 128);
+        assert!(on.contains("128") && !on.starts_with('#'), "{on}");
+        assert_ne!(on, off);
+        assert_eq!(
+            off,
+            stock.line(
+                crate::text_ids::COMPRESSION_MINIMUM,
+                &["128", stock.text(crate::text_ids::OFF)]
+            )
+        );
     }
 
     #[test]

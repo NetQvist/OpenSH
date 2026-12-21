@@ -453,3 +453,41 @@ fn casualty_calls_are_the_weapons_officers_message_lines() {
     assert_eq!(down.first_phrase(), Some("Men_down_on_the_deck"));
     assert!(Report::Medic.is_alarm() && Report::MenDown.is_alarm());
 }
+
+/// The smoke-on-the-horizon line is found under either pack's spelling of its file (with
+/// and without the underscore), at the speech folder's root.
+#[test]
+fn the_smoke_line_resolves_under_either_spelling() {
+    let u = Report::SmokeOnHorizon.utterance().unwrap();
+    assert_eq!(u.role, Role::WatchOfficer);
+    for file in ["WaO_K_Smoke_Horizon.ogg", "WaO_K_SmokeHorizon.ogg"] {
+        let path = format!("data/Sound/Speech/{file}");
+        let idx = SpeechIndex::build("data/Sound/Speech", [path.as_str()]);
+        let (role, files) = resolve_any(&idx, &VoiceCast::default(), &u, Mood::Calm)
+            .unwrap_or_else(|| panic!("{file}"));
+        assert_eq!((role, files), (Role::WatchOfficer, vec![path.clone()]));
+    }
+}
+
+/// The packs' own lines read the set's strings by id, said by their officer; the escorts'
+/// line is the id the data names, no officer's; none has a voice form.
+#[test]
+fn the_pack_lines_read_their_ids() {
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n4818=fog in\n4814=fog out\n4827=held\n4826=on\n4995=hit\n4321=dry\n",
+    ));
+    let text = |l| Report::Pack(l).text(&m);
+    assert_eq!(text(PackLine::Fog { setting_in: true }), "WO: fog in");
+    assert_eq!(text(PackLine::Fog { setting_in: false }), "WO: fog out");
+    assert_eq!(text(PackLine::StormReload { held: true }), "WE: held");
+    assert_eq!(text(PackLine::StormReload { held: false }), "WE: on");
+    assert_eq!(text(PackLine::HomingTorpedoHit), "CE: hit");
+    assert_eq!(text(PackLine::EscortsOutOfCharges(4321)), "dry");
+    for l in [
+        PackLine::Fog { setting_in: true },
+        PackLine::HomingTorpedoHit,
+        PackLine::EscortsOutOfCharges(4321),
+    ] {
+        assert!(Report::Pack(l).utterance().is_none());
+    }
+}

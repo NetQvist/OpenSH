@@ -287,6 +287,7 @@ impl Game {
 
     /// The packs' minimum key (Shift+N): contacts no longer drop compression below the
     /// data set's minimum (×128) while it runs at it or above (`CompressionLimits::minimum`).
+    /// The line is the set's own (4997 / 4998), else OpenSH's (`Messages::minimum_compression`).
     pub(super) fn toggle_minimum(&mut self) {
         let Some(m) = self.link.limits.minimum else {
             return;
@@ -295,9 +296,10 @@ impl Game {
         limits.minimum_on = !limits.minimum_on;
         self.link.set_limits(limits);
         if let Some(snap) = self.link.latest() {
-            let words = self.log.messages();
-            let state = words.text(if limits.minimum_on { tx::ON } else { tx::OFF });
-            let line = words.line(tx::COMPRESSION_MINIMUM, &[&m.to_string(), state]);
+            let line = self
+                .log
+                .messages()
+                .minimum_compression(limits.minimum_on, m);
             self.log.push(snap.tick, line);
         }
     }

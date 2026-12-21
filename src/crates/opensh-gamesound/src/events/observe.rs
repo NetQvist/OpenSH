@@ -205,6 +205,18 @@ impl EventLog {
                 reports.push(Report::DeckWork(DeckWork::CanDive));
             }
         }
+        // The packs' storm rule: the sea holding the tube work (4827) and the work going on
+        // again (4826), once per change, only where the set has the line.
+        let held = p.stores.reload_held_by_sea;
+        if let Some(before) = self.reload_held.replace(held)
+            && before != held
+        {
+            let working =
+                p.stores.tube_work.iter().any(Option::is_some) || !p.stores.restows.is_empty();
+            if held || working {
+                reports.extend(self.pack(crate::speech::PackLine::StormReload { held }));
+            }
+        }
         if let Some(before) = self.silent.replace(p.silent_running)
             && before != p.silent_running
         {
@@ -328,9 +340,10 @@ impl EventLog {
 
     /// The packs' oxygen model: the chief reports the shown value, the oxygen rounded to
     /// the nearest whole percent as the data's `%02.0f` line prints it (half to even), each
-    /// time it falls; the limit (17.5 %, where the bottles take over) once the oxygen is down
-    /// to it; and the return to normal once it is back at a full 21 % after venting.
-    /// Rising, he says nothing until it is back to normal.
+    /// time it falls; and the return to normal once it is back at a full 21 % after venting.
+    /// Rising, he says nothing until it is back to normal. The limit (17.5 %, where the
+    /// bottles take over) is said when the bottles open (`SimEventKind::BottlesOpened`,
+    /// [`EventLog::reports_of`]), once per opening; here it is only noted as said.
     pub(super) fn observe_oxygen(&mut self, oxygen: f64, reports: &mut Vec<Report>) {
         use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
         const EPS: f64 = 1e-6;
@@ -350,11 +363,9 @@ impl EventLog {
             return;
         };
         if now < said {
-            reports.push(if now == limit {
-                Report::OxygenLimit
-            } else {
-                Report::OxygenPercent(now)
-            });
+            if now != limit {
+                reports.push(Report::OxygenPercent(now));
+            }
             self.oxygen_percent = Some(now);
         } else if full && said < normal {
             reports.push(Report::OxygenNormal);

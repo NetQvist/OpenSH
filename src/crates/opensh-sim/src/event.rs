@@ -240,7 +240,8 @@ pub enum SimEventKind {
         count: u32,
     },
     /// The escorts' fire calls kept finding no charge: their sensors are blinded for a while
-    /// (`sensors::impairment`). Only with a data set whose message id is not 0.
+    /// (`sensors::impairment`). Only with a data set whose message id is not 0; the game
+    /// logs that line and `attention` drops time compression to ×1.
     EscortsOutOfCharges {
         /// The menu text's id of the line announcing it (the global tuning file).
         message: u32,

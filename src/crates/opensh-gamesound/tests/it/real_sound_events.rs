@@ -374,3 +374,32 @@ fn real_sound_events_back_in_harbour_is_normal() {
         );
     }
 }
+
+/// The watch officer's smoke-on-the-horizon line is found in both packs under each pack's
+/// own spelling of the file (OAE's with an underscore, GWX's without), and in no voice
+/// folder of stock.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_sound_events_smoke_line_in_both_packs() {
+    let u = Report::SmokeOnHorizon.utterance().expect("a voice form");
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let bank = bank(&vfs);
+        let mut found = false;
+        for german in [false, true] {
+            let index = speech_index(&bank, german);
+            let Some((role, files)) = opensh_gamesound::speech::resolve_any(
+                &index,
+                &VoiceCast::default(),
+                &u,
+                Mood::Calm,
+            ) else {
+                continue;
+            };
+            assert_eq!(role, Role::WatchOfficer, "[{label}]");
+            assert!(vfs.exists(&files[0]), "[{label}] {files:?}");
+            println!("[{label}] German {german}: {files:?}");
+            found = true;
+        }
+        assert_eq!(found, label != "stock", "[{label}]");
+    }
+}

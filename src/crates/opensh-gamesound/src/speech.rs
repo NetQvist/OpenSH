@@ -307,6 +307,55 @@ pub enum DeckWork {
     CanDive,
 }
 
+/// A line of the packs' own rules that the set's menu text carries ([`Report::Pack`]):
+/// text only (no set ships a voice line for them), shown only where the set has the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackLine {
+    /// The watch reports the heaviest fog setting in (string 4818) or lifting (4814;
+    /// `SimEventKind::FogWarning`).
+    Fog {
+        /// The fog sets in (else it lifts).
+        setting_in: bool,
+    },
+    /// The sea holds the tube work near the surface (4827), or the work goes on again
+    /// (4826; `StoresView::reload_held_by_sea`).
+    StormReload {
+        /// The sea holds the work (else it goes on).
+        held: bool,
+    },
+    /// An aircraft's homing torpedo hit the boat (4995; `SimEventKind::HomingTorpedoHit`).
+    HomingTorpedoHit,
+    /// The escorts are out of depth charges: the line of this id, which the data set's
+    /// tuning file names (`SimEventKind::EscortsOutOfCharges`).
+    EscortsOutOfCharges(u32),
+}
+
+impl PackLine {
+    /// The menu text's id of the line.
+    pub fn text_id(self) -> u32 {
+        match self {
+            Self::Fog { setting_in: true } => id::FOG_SIGHTED,
+            Self::Fog { setting_in: false } => id::FOG_LIFTING,
+            Self::StormReload { held: true } => id::RELOAD_HELD_BY_SEA,
+            Self::StormReload { held: false } => id::RELOAD_RESUMED,
+            Self::HomingTorpedoHit => id::HOMING_TORPEDO_HIT,
+            Self::EscortsOutOfCharges(message) => message,
+        }
+    }
+
+    /// Who says it: the watch officer the fog (*reference*); the weapons officer the tube
+    /// work and the chief the damage (*ours*); the escorts' line is a message of the game,
+    /// no officer's (*ours*).
+    pub fn role(self) -> Option<Role> {
+        match self {
+            Self::Fog { .. } => Some(Role::WatchOfficer),
+            Self::StormReload { .. } => Some(Role::WeaponsOfficer),
+            Self::HomingTorpedoHit => Some(Role::ChiefEngineer),
+            Self::EscortsOutOfCharges(_) => None,
+        }
+    }
+}
+
 /// A gun crew's answer to a watch-officer order ([`Report::GunOrder`]; the menu strings
 /// 1056–1062 deck, 1065–1072 flak, and the watch officer's voice files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -509,7 +558,7 @@ pub enum Report {
     /// (twoteam/crew_spec_two_team.md 7.8 (A)).
     AirSpent,
     /// The minutes to wait before a dive (strings 4823, with the alarm 4822; the packs): a
-    /// dive refused while torpedoes come in from the deck containers.
+    /// dive refused while torpedoes come in from the deck containers ([`dive_wait_minutes`]).
     DiveWait {
         /// Whole minutes until the transfer is done.
         minutes: u32,
@@ -614,6 +663,9 @@ pub enum Report {
     /// Smoke of a convoy on the horizon (the watch officer's mod-added line; no data
     /// string).
     SmokeOnHorizon,
+    /// A line of the packs' own rules from the set's menu text (fog warning, the sea
+    /// holding the tube work, an aircraft torpedo hit, the escorts out of charges).
+    Pack(PackLine),
     // Damage.
     /// The hull hit.
     HullDamaged,
@@ -784,6 +836,18 @@ impl Utterance {
 /// A whole compass bearing in degrees from radians (360 reads as 0).
 pub fn whole_degrees(radians: f64) -> u32 {
     compass_degrees(radians).round() as u32 % 360
+}
+
+/// The whole minutes a refused dive announces for a wait of `seconds`: the alarm line of a
+/// crash dive (4822) gives the started minutes plus one, `floor(s / 60) + 1` (125 s read
+/// 3; *reference*); the plain dive's line (4823) the minutes rounded up.
+pub fn dive_wait_minutes(seconds: f64, alarm: bool) -> u32 {
+    let minutes = seconds.max(0.0) / 60.0;
+    if alarm {
+        minutes.floor() as u32 + 1
+    } else {
+        minutes.ceil() as u32
+    }
 }
 
 /// The report for a depth order: surface, periscope depth, snorkel depth or a new depth.

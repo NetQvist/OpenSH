@@ -194,3 +194,38 @@ fn real_messages_follow_the_text_language() {
         );
     }
 }
+
+/// The packs' own lines the log and the minimum key use (fog warning, the sea holding the
+/// tube work, an aircraft torpedo hit, the minimum on / off): in both packs' text, absent
+/// from stock's, where nothing is shown; the minimum key's line is the set's own in the
+/// packs and OpenSH's own line with the minimum in stock.
+#[test]
+#[ignore]
+fn real_messages_pack_lines_by_set() {
+    use opensh_gamesound::messages::id;
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let m = Messages::load(&vfs, "en");
+        let pack = label != "stock";
+        for line in [
+            id::FOG_SIGHTED,
+            id::FOG_LIFTING,
+            id::RELOAD_HELD_BY_SEA,
+            id::RELOAD_RESUMED,
+            id::HOMING_TORPEDO_HIT,
+            id::MINIMUM_COMPRESSION_ON,
+            id::MINIMUM_COMPRESSION_ON + 1,
+        ] {
+            assert_eq!(m.has(line), pack, "[{label}] line {line}");
+        }
+        for on in [true, false] {
+            let line = m.minimum_compression(on, 128);
+            if pack {
+                let own = id::MINIMUM_COMPRESSION_ON + u32::from(!on);
+                assert_eq!(line, m.text(own), "[{label}]");
+            } else {
+                assert!(line.contains("128"), "[{label}] {line:?}");
+            }
+            println!("[{label}] minimum {on}: {line}");
+        }
+    }
+}

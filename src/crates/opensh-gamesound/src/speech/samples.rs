@@ -256,6 +256,13 @@ impl Report {
             Self::UnderAttack,
             Self::IncomingTorpedo,
             Self::SmokeOnHorizon,
+            // The escorts' out-of-charges line has no sample: its id is the data set's
+            // tuning file's, read at run time.
+            Self::Pack(PackLine::Fog { setting_in: true }),
+            Self::Pack(PackLine::Fog { setting_in: false }),
+            Self::Pack(PackLine::StormReload { held: true }),
+            Self::Pack(PackLine::StormReload { held: false }),
+            Self::Pack(PackLine::HomingTorpedoHit),
             Self::HullDamaged,
             Self::TakingDamage,
             Self::Flooding(0),

@@ -138,6 +138,8 @@ pub struct EventLog {
     deck_torpedoes: usize,
     /// Silent running when last seen.
     silent: Option<bool>,
+    /// The sea held the tube work when last seen (`StoresView::reload_held_by_sea`).
+    reload_held: Option<bool>,
     /// Each compartment's flooding calls made, one bit per band (`observe::flooding_line`):
     /// entering a band clears the bands below it, an empty room all three.
     flooding: Vec<u8>,

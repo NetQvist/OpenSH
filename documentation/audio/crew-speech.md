@@ -33,6 +33,15 @@ player.stop_all(&mut audio, 0.2);                      // new mission: everythin
 | Intercom | off by default (`SpeechSettings::filter_intercom`: no intercom filter). When on: 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
 | Volume | `SpeechSettings::volume` per utterance × the Speech bus × master | ours |
 
+**Substituted reports.** In the packs the watch officer's smoke-on-the-horizon line
+replaces a new contact's "Ship spotted", and the sound man's "Incoming torpedo" the homing
+torpedo's drop line (`game/event-log.md`). The report after either is queued and said as
+itself, like any other: no line replaces or silences it. The smoke line's file sits at the
+speech folder's root under a different spelling in each pack (OAE with an underscore
+between the words, GWX without); root lines are matched by their letters and digits without
+the underscores (`SpeechIndex::path`), so the line is spoken in both packs, in each voice
+language whose folder has it (OAE's German folder, GWX's both).
+
 The parts of an utterance are scheduled back to back with start delays (no gap); the
 speaking runs on the player's own clock (the `update` time), the waiting on the game clock
 the caller sets, and the lists are kept per speaker in speaker order, so headless and

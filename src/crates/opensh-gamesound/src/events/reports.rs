@@ -8,7 +8,44 @@ impl EventLog {
         self.weapon_reports(event, snapshot)
             .or_else(|| self.contact_reports(event, snapshot))
             .or_else(|| self.damage_reports(event, snapshot))
+            .or_else(|| self.pack_reports(event, snapshot))
             .unwrap_or_default()
+    }
+
+    /// The reports of the packs' own rules (`None`: not one of them): the watch's fog
+    /// warning, an aircraft's homing torpedo hitting the boat, the escorts out of charges
+    /// (each the set's line, only where the set has it), and the chief's line when the boat
+    /// opens her oxygen bottles (the oxygen limit's line, once per opening).
+    fn pack_reports(&self, event: &SimEvent, snapshot: &Snapshot) -> Option<Vec<Report>> {
+        let player = |id: UnitId| is_player(snapshot, id);
+        Some(match &event.kind {
+            SimEventKind::FogWarning { unit, setting_in } if player(*unit) => self
+                .pack(crate::speech::PackLine::Fog {
+                    setting_in: *setting_in,
+                })
+                .into_iter()
+                .collect(),
+            SimEventKind::HomingTorpedoHit { target, .. } if player(*target) => self
+                .pack(crate::speech::PackLine::HomingTorpedoHit)
+                .into_iter()
+                .collect(),
+            SimEventKind::EscortsOutOfCharges { message }
+                if *message != 0 && snapshot.player.is_some() =>
+            {
+                self.pack(crate::speech::PackLine::EscortsOutOfCharges(*message))
+                    .into_iter()
+                    .collect()
+            }
+            SimEventKind::BottlesOpened { unit } if player(*unit) => vec![Report::OxygenLimit],
+            _ => return None,
+        })
+    }
+
+    /// The report of a pack line, if the set has its string (`Messages::has`).
+    pub(super) fn pack(&self, line: crate::speech::PackLine) -> Option<Report> {
+        self.messages
+            .has(line.text_id())
+            .then_some(Report::Pack(line))
     }
 
     /// The reports of the boat's weapons and orders: torpedoes fired and their ends, decoys,
@@ -68,7 +105,7 @@ impl EventLog {
                 seconds,
                 crash,
             } if player(*unit) => one(Report::DiveWait {
-                minutes: (seconds.max(0.0) / 60.0).ceil() as u32,
+                minutes: crate::speech::dive_wait_minutes(*seconds, *crash),
                 alarm: *crash,
             }),
             // A drop on a loaded tube just springs back (observed by an agent playing the

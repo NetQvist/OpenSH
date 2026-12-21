@@ -212,7 +212,9 @@ impl Report {
             | Self::NetCaught
             | Self::Survivors
             | Self::StarShell
-            | Self::Hedgehog => return None,
+            | Self::Hedgehog
+            // No set ships a voice line for the packs' own lines.
+            | Self::Pack(_) => return None,
             _ => unreachable!("{self:?} is in another family"),
         })
     }

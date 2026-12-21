@@ -125,6 +125,7 @@ impl Report {
                 }
             },
             Self::Refusal(r) => return refusal_role(*r),
+            Self::Pack(line) => return line.role(),
             Self::CrewShort(_) | Self::AirSpent => return None,
             Self::BoatDestroyed => return None,
         })
@@ -260,6 +261,7 @@ impl Report {
             | Self::UnderAttack
             | Self::IncomingTorpedo
             | Self::SmokeOnHorizon
+            | Self::Pack(_)
             | Self::StarShell
             | Self::Hedgehog
             | Self::MineHit

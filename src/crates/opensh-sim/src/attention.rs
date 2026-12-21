@@ -83,6 +83,9 @@ pub enum AttentionReason {
     },
     /// The player's boat opened her oxygen bottles (`SimEventKind::BottlesOpened`).
     BottlesOpened,
+    /// The escorts ran out of depth charges and are blinded for a while
+    /// (`SimEventKind::EscortsOutOfCharges`, only sent with a non-zero message id).
+    EscortsOutOfCharges,
 }
 
 /// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
@@ -122,6 +125,10 @@ pub const DIESEL_OVERLOAD: u32 = 1;
 /// model). *Reference.*
 pub const BOTTLES_OPENED: u32 = 1;
 
+/// Largest compression when the escorts run out of depth charges (a data set whose
+/// out-of-charges rule names a message). *Reference.*
+pub const ESCORTS_OUT_OF_CHARGES: u32 = 1;
+
 /// The weather level of the heaviest fog (the mission's `Fog` 3): the data's fog table
 /// (`EnvSim.FogDistances[]`, the sky scene) has its shortest fog ends in the fourth entry
 /// in every set (stock, OAE and GWX). *Data.*
@@ -160,6 +167,7 @@ impl AttentionReason {
             Self::MissionStatus { .. } => caps.radio_report,
             Self::FogChanged { .. } => caps.fog_change.unwrap_or(u32::MAX),
             Self::BottlesOpened => BOTTLES_OPENED,
+            Self::EscortsOutOfCharges => ESCORTS_OUT_OF_CHARGES,
         }
         .max(1)
     }
@@ -305,6 +313,10 @@ fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut
             SimEventKind::BottlesOpened { unit } if unit == player => {
                 Some(AttentionReason::BottlesOpened)
             }
+            // The escorts' line names no boat: every player boat's compression drops.
+            SimEventKind::EscortsOutOfCharges { message } if message != 0 => {
+                Some(AttentionReason::EscortsOutOfCharges)
+            }
             _ => None,
         };
         if let Some(r) = reason {
@@ -437,6 +449,43 @@ mod tests {
             events[1].kind,
             SimEventKind::Attention {
                 reason: AttentionReason::DieselOverload,
+                ..
+            }
+        ));
+    }
+
+    /// The escorts out of charges drop compression to x1 for every player boat when the
+    /// data names a message; with message 0 nothing happens.
+    #[test]
+    fn the_escorts_out_of_charges_drop_to_real_time_with_a_message() {
+        let mut state = SimState::new(1);
+        let boat = state.add_class(UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            true,
+            Body::default(),
+        );
+        let dry = |message| SimEvent {
+            tick: Tick(1),
+            kind: SimEventKind::EscortsOutOfCharges { message },
+        };
+        let mut events = vec![dry(0)];
+        update(&state, 0, &mut events);
+        assert_eq!(events.len(), 1, "message 0 raises nothing");
+        let mut events = vec![dry(4321)];
+        update(&state, 0, &mut events);
+        assert_eq!(limit(&events), Some(1));
+        assert!(matches!(
+            events[1].kind,
+            SimEventKind::Attention {
+                reason: AttentionReason::EscortsOutOfCharges,
                 ..
             }
         ));

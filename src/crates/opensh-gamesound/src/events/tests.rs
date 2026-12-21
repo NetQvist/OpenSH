@@ -501,9 +501,10 @@ fn torpedo_fired_then_running_and_battery_steps() {
 }
 
 /// The shown value is the oxygen rounded half to even (`%02.0f`): the first 10-minute
-/// step of a dive (20.94 %) still shows 21; the limit only at or below 17.5 %, normal only at 21 %.
+/// step of a dive (20.94 %) still shows 21; normal only at 21 %. The limit (at or below
+/// 17.5 %) is not said here: the bottles' opening says it.
 #[test]
-fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
+fn packs_oxygen_reports_each_percent_and_normal() {
     let mut log = test_log();
     let mut said = Vec::new();
     for o in [
@@ -517,7 +518,6 @@ fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
             Report::OxygenPercent(20),
             Report::OxygenPercent(19),
             Report::OxygenPercent(18),
-            Report::OxygenLimit,
             Report::OxygenPercent(16),
             Report::OxygenNormal,
         ]
@@ -712,4 +712,222 @@ fn a_deck_transfer_dropped_by_a_dive_is_not_reported_reloaded() {
     log.observe(&frame(4, None, false));
     // (The second start repeats the first line within its repeat time: not said again.)
     assert_eq!(texts(&log, 5), ["WO: reloading", "WO: reloaded"]);
+}
+
+/// A log over the packs' lines (our own words, the data's ids).
+fn pack_log() -> EventLog {
+    const TABLE: &[u8] = b"[STRINGS]\n4814=fog lifts\n4818=fog in\n4826=reload on\n\
+        4827=reload held\n4995=torpedo hit us\n4817=limit\n4321=escorts dry\n\
+        4822=alarm wait %2.0f min\n";
+    EventLog::new(
+        Messages::from_table(StringTable::parse(TABLE)),
+        ReportRules::default(),
+    )
+}
+
+/// A log over a set without the packs' lines (stock); missing lines are not shown.
+fn stock_log() -> EventLog {
+    EventLog::new(
+        Messages::from_table(StringTable::parse(b"[STRINGS]\n801=near\n")),
+        ReportRules::default(),
+    )
+}
+
+/// The packs' event lines: the watch's fog warning (4818 / 4814), an aircraft torpedo
+/// hitting the boat (4995), the escorts out of charges (the data's id; 0 says nothing) and
+/// the bottles opening (the limit line), each once per event, only in a set with the line.
+#[test]
+fn the_packs_event_lines_come_only_where_the_set_has_them() {
+    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let fog = |setting_in| {
+        event(
+            1,
+            SimEventKind::FogWarning {
+                unit: UnitId(0),
+                setting_in,
+            },
+        )
+    };
+    let hit = event(
+        1,
+        SimEventKind::HomingTorpedoHit {
+            target: UnitId(0),
+            position: glam::DVec3::ZERO,
+        },
+    );
+    let dry = |message| event(1, SimEventKind::EscortsOutOfCharges { message });
+    let bottles = event(1, SimEventKind::BottlesOpened { unit: UnitId(0) });
+    let mut log = pack_log();
+    log.extend(
+        &[fog(true), hit.clone(), dry(4321), dry(0), bottles],
+        Some(&s),
+    );
+    assert_eq!(
+        texts(&log, 10),
+        [
+            "WO: fog in",
+            "CE: torpedo hit us",
+            "escorts dry",
+            "CE: limit"
+        ]
+    );
+    // Another boat's fog warning or bottles are not ours.
+    let other = event(
+        1,
+        SimEventKind::FogWarning {
+            unit: UnitId(1),
+            setting_in: false,
+        },
+    );
+    assert!(log.reports_of(&other, &s).is_empty());
+    assert_eq!(
+        log.reports_of(&fog(false), &s),
+        vec![Report::Pack(crate::speech::PackLine::Fog {
+            setting_in: false
+        })]
+    );
+    // None of them has a voice form (no set ships one).
+    assert!(log.take_spoken().is_empty());
+    let mut stock = stock_log();
+    stock.extend(&[fog(true), fog(false), hit, dry(4321)], Some(&s));
+    assert!(stock.is_empty(), "{:?}", texts(&stock, 10));
+}
+
+/// The sea holding the tube work (4827) and the work going on again (4826): once per
+/// change; the first look says nothing; the hold ending with no work left says nothing;
+/// a set without the lines says nothing.
+#[test]
+fn the_storm_reload_lines_follow_the_hold_once_per_change() {
+    use opensh_sim::weapons::TubeWork;
+    let frame = |tick, held: bool, working: bool| {
+        let mut p = player(EngineOrder::Stop, None, 0.0);
+        p.stores.reload_held_by_sea = held;
+        p.stores.tube_work = vec![working.then_some(TubeWork {
+            type_index: Some(0),
+            unloading: false,
+            work_left: 60.0,
+            work_total: 120.0,
+            started: true,
+        })];
+        snap(tick, p, 0.0, vec![])
+    };
+    let mut log = pack_log();
+    let mut stock = stock_log();
+    for (t, held, working) in [
+        (0, true, true),
+        (1, true, true),
+        (300, false, true),
+        (301, false, true),
+        (600, true, true),
+        (900, false, false),
+    ] {
+        log.observe(&frame(t * u64::from(TICKS_PER_SECOND), held, working));
+        stock.observe(&frame(t * u64::from(TICKS_PER_SECOND), held, working));
+    }
+    assert_eq!(
+        texts(&log, 10),
+        ["WE: reload on", "WE: reload held"],
+        "the first look and a hold ending with nothing to do say nothing"
+    );
+    assert!(stock.is_empty());
+}
+
+/// The alarm line of a crash dive refused for the deck work gives the started minutes plus
+/// one: 125 s read 3, 120 s read 3, 59 s read 1; the plain dive's line rounds up.
+#[test]
+fn the_crash_dive_wait_reads_the_started_minutes_plus_one() {
+    use crate::speech::dive_wait_minutes;
+    assert_eq!(dive_wait_minutes(125.0, true), 3);
+    assert_eq!(dive_wait_minutes(120.0, true), 3);
+    assert_eq!(dive_wait_minutes(59.0, true), 1);
+    assert_eq!(dive_wait_minutes(120.0, false), 2);
+    assert_eq!(dive_wait_minutes(125.0, false), 3);
+    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let mut log = pack_log();
+    let refused = event(
+        1,
+        SimEventKind::DiveRefused {
+            unit: UnitId(0),
+            seconds: 125.0,
+            crash: true,
+        },
+    );
+    log.extend(&[refused], Some(&s));
+    assert_eq!(texts(&log, 1), ["WO: alarm wait 3 min"]);
+}
+
+/// After a substituted report (smoke on the horizon for "Ship spotted", "Incoming torpedo"
+/// for the drop's line) the next report is said as itself, voice included: nothing takes
+/// its place.
+#[test]
+fn the_report_after_a_substituted_one_is_said_normally() {
+    let mut s = snap(
+        2,
+        player(EngineOrder::Stop, None, 0.0),
+        0.0,
+        vec![ContactView {
+            target: UnitId(1),
+            bearing: 0.0,
+            range: 9_000.0,
+        }],
+    );
+    if let Some(p) = s.player.as_mut() {
+        p.surfaced = true;
+    }
+    s.units[1].position = glam::DVec3::new(0.0, 0.0, -9_000.0);
+    s.units[1].category = opensh_sim::state::ShipCategory::Merchant;
+    let mut log = test_log();
+    log.set_rules(ReportRules {
+        smoke: Some(SmokeRule {
+            group: 1,
+            interval: 12.0 * 3600.0,
+        }),
+        incoming_torpedo: true,
+        ..ReportRules::default()
+    });
+    let seen = event(
+        2,
+        SimEventKind::ContactGained {
+            observer: UnitId(0),
+            target: UnitId(1),
+        },
+    );
+    let dropped = event(
+        2,
+        SimEventKind::HomingTorpedoDropped {
+            aircraft: UnitId(1),
+            target: UnitId(0),
+        },
+    );
+    let pinged = event(
+        2,
+        SimEventKind::Pinged {
+            by: UnitId(1),
+            target: UnitId(0),
+        },
+    );
+    let charges = event(
+        2,
+        SimEventKind::DepthChargesInWater {
+            escort: UnitId(1),
+            count: 6,
+        },
+    );
+    log.extend(&[seen, pinged, dropped, charges], Some(&s));
+    let spoken: Vec<Report> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
+    assert_eq!(
+        spoken,
+        vec![
+            Report::SmokeOnHorizon,
+            Report::Pinging,
+            Report::IncomingTorpedo,
+            Report::DepthCharges,
+        ]
+    );
+    for (r, phrase) in [
+        (Report::Pinging, "Enemy_is_pinging_us_sir"),
+        (Report::DepthCharges, "Depth_charges_in_the_water_sir"),
+    ] {
+        assert_eq!(r.utterance().unwrap().first_phrase(), Some(phrase));
+    }
 }
