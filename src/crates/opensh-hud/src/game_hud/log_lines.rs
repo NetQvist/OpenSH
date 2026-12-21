@@ -38,6 +38,7 @@ pub fn lines(log: &EventLog, info: &MissionInfo) -> SharedList<LogLine> {
                 time: (t.hour, t.minute),
                 role: role.to_string(),
                 text: text.to_string(),
+                ..LogLine::default()
             }
         })
         .collect()

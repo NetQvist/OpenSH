@@ -162,8 +162,9 @@ impl BoardReader {
         self.revision = b.revision;
         out.changed = true;
         *orders = Some(orders_of(&b));
-        for (t, text) in b.radio.iter().skip(self.radio_seen) {
+        for (t, raw) in b.radio.iter().skip(self.radio_seen) {
             let (_, _, _, h, m) = t.ymd_hm();
+            let (category, text) = radio_category(raw);
             // Headquarters' messages: the data's layout, headed by their kind
             // (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
             let e = b.radio_format.entry(text);
@@ -171,6 +172,7 @@ impl BoardReader {
                 time: (h as u8, m as u8),
                 role: e.heading,
                 text: e.text.clone(),
+                category,
             });
             out.new_radio
                 .push((opensh_campaign::world::plain(text).to_string(), e.log_line));
@@ -189,6 +191,27 @@ pub(crate) fn hq_line(texts: &WorldTexts, line: &str) -> String {
     texts.hq_line(line)
 }
 
+/// Marks a patrol radio line as the player's own (a status or weather report sent, or not
+/// sent): an invisible character in front, read by [`radio_category`]. Lines without it
+/// (headquarters, the living world, and every line of a save written before the mark)
+/// are received.
+const SENT_MARK: char = '\u{2064}';
+
+/// A patrol radio line the player sent ([`SENT_MARK`]): the radio messages page's lower
+/// list.
+pub(crate) fn sent_line(line: String) -> String {
+    format!("{SENT_MARK}{line}")
+}
+
+/// The radio page's list of a patrol radio line and the line without the mark.
+pub(crate) fn radio_category(raw: &str) -> (opensh_ui::hud::model::RadioCategory, &str) {
+    use opensh_ui::hud::model::RadioCategory;
+    match raw.strip_prefix(SENT_MARK) {
+        Some(line) => (RadioCategory::Sent, line),
+        None => (RadioCategory::Received, raw),
+    }
+}
+
 /// The orders page of a board.
 pub fn orders_of(b: &PatrolBoard) -> opensh_ui::hud::OrdersModel {
     let grid = b.goal.as_ref().map_or("-", |g| g.name.as_str());
@@ -201,5 +224,44 @@ pub fn orders_of(b: &PatrolBoard) -> opensh_ui::hud::OrdersModel {
             .iter()
             .map(|(_, d)| if *d { done } else { open }.clone())
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_ui::hud::model::RadioCategory;
+
+    #[test]
+    fn the_players_reports_go_to_the_sent_list_and_the_rest_are_received() {
+        let board = Arc::new(Mutex::new(PatrolBoard {
+            radio: Arc::from(vec![
+                (CampaignTime(0), "Proceed to your grid.".to_string()),
+                (CampaignTime(60), sent_line("Report sent.".to_string())),
+            ]),
+            ..PatrolBoard::default()
+        }));
+        let mut reader = BoardReader::new(board);
+        let mut orders = None;
+        let mut radio = opensh_ui::hud::SharedList::default();
+        let s = reader.sync(&mut orders, &mut radio);
+        let got: Vec<(RadioCategory, &str)> = radio
+            .iter()
+            .map(|l| (l.category, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (RadioCategory::Received, "Proceed to your grid."),
+                (RadioCategory::Sent, "Report sent."),
+            ]
+        );
+        // The message log gets the line without the mark.
+        assert_eq!(s.new_radio[1].0, "Report sent.");
+        // A line of an older save (no mark) is received.
+        assert_eq!(
+            radio_category("Report sent."),
+            (RadioCategory::Received, "Report sent.")
+        );
     }
 }

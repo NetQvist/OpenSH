@@ -148,6 +148,7 @@ impl Game {
                     time: (t.hour, t.minute),
                     role: String::new(),
                     text: text.clone(),
+                    category: opensh_ui::hud::model::RadioCategory::Sent,
                 });
                 self.log.push(snap.tick, text);
             }

@@ -2,12 +2,15 @@
 //! `data/Menu/cfg/game/damage_<n>.cfg` places them per boat type (`notes/content/rules/damage-page.md`):
 //! compartment states (`[IDk]`), the small repair silhouette (`[ICONk]`, a click sends the
 //! damage-control team there), flooding (`[FLk]`, filled from the bottom), damaged
-//! equipment (`[SUBS<slot>]`) and the countdown positions (`[CLK_DAMk]`, `[CLK_FLk]`).
+//! equipment (`[SUBS<slot>]`), the countdown positions (`[CLK_DAMk]`, `[CLK_FLk]`) and the
+//! icons beside them (`[ICON_DAMk]`, `[ICON_FLk]`).
 //!
 //! The layout carries one template item per overlay (ids `0x27A5_00nn` compartments,
 //! `0x27A6_00nn` repair icons, `0x27A7_00nn` flooding, `0x27A8_00nn` equipment, `nn` = crew
 //! compartment id + 1 or slot + 1, laid out for one boat); the cfg's picture, crop and
-//! position replace the template's for the boat in play.
+//! position replace the template's for the boat in play. The icons beside the clocks are
+//! the page's own pictures (`0x6700_0369 + k` repair, `0x6700_0379 + k` flooding, each
+//! one cell of `icons.tga`); the cfg gives only their places.
 
 use std::collections::HashMap;
 
@@ -40,6 +43,15 @@ const SILHOUETTE: u32 = 0x0000_0329;
 const TEAM_TARGET: u32 = 0x0000_0328;
 /// The team panel's hammer (`ciocan.tga`, `Display=5`: turned about its centre).
 const HAMMER: u32 = 0x0000_0325;
+/// The icon beside crew compartment `k + 1`'s repair clock: item `REPAIR_ICON + k` (the
+/// layout's first cell of `icons.tga`; the place `[ICON_DAMk]`).
+const REPAIR_ICON: u32 = 0x0000_0369;
+/// The icon beside crew compartment `k + 1`'s flooding clock: item `FLOOD_ICON + k` (the
+/// layout's second cell of `icons.tga`; the place `[ICON_FLk]`).
+const FLOOD_ICON: u32 = 0x0000_0379;
+/// Compartments with clocks and clock icons: crew ids 1..=8 (radio room to stern torpedo
+/// room; the cfgs' `k` 0..7).
+const CLOCK_ROOMS: std::ops::RangeInclusive<u8> = 1..=8;
 /// The hammer's swing while the team works (*ours*: neither the data nor an observation
 /// gives one): degrees either side and seconds per stroke.
 const HAMMER_SWING: (f32, f64) = (30.0, 0.8);
@@ -101,6 +113,10 @@ pub struct DamageLayout {
     pub repair_clocks: HashMap<u8, Rect>,
     /// `[CLK_FLk]`, by crew compartment id `k + 1`.
     pub flood_clocks: HashMap<u8, Rect>,
+    /// `[ICON_DAMk]` (beside the repair clock), by crew compartment id `k + 1`.
+    pub repair_icons: HashMap<u8, Rect>,
+    /// `[ICON_FLk]` (beside the flooding clock), by crew compartment id `k + 1`.
+    pub flood_icons: HashMap<u8, Rect>,
 }
 
 /// `x, y, w, h` (y-up from the canvas bottom, the rect's top edge) to a top-down rect.
@@ -177,8 +193,16 @@ impl DamageLayout {
                 if let Some(r) = pos() {
                     out.flood_clocks.insert(k as u8 + 1, r);
                 }
+            } else if let Some(k) = num(&name, "ICON_DAM") {
+                if let Some(r) = pos() {
+                    out.repair_icons.insert(k as u8 + 1, r);
+                }
+            } else if let Some(k) = num(&name, "ICON_FL") {
+                if let Some(r) = pos() {
+                    out.flood_icons.insert(k as u8 + 1, r);
+                }
             } else if name.starts_with("ICON_") {
-                // Icons beside the clocks: their pictures are not known yet.
+                // Another icon place: none known.
             } else if let Some(k) = num(&name, "ICON") {
                 if let Some(s) = sprite(sec, "") {
                     out.icons.insert(k as u8, s);
@@ -231,6 +255,28 @@ pub fn state_index(level: u8, hovered: bool, selected: bool) -> Option<usize> {
     }
 }
 
+/// The clock icons to show: `(crew compartment id, flooding, cfg place)` for each room
+/// whose repair clock (`clock_time`) or flooding clock (`flood_time`) runs and whose
+/// cfg places the icon.
+pub fn clock_icons(m: &DamageModel, layout: &DamageLayout) -> Vec<(u8, bool, Rect)> {
+    let mut out = Vec::new();
+    for c in m
+        .compartments
+        .iter()
+        .filter(|c| CLOCK_ROOMS.contains(&c.id))
+    {
+        for (flooding, time, places) in [
+            (false, c.clock_time, &layout.repair_icons),
+            (true, c.flood_time, &layout.flood_icons),
+        ] {
+            if let (Some(_), Some(&r)) = (time, places.get(&c.id)) {
+                out.push((c.id, flooding, r));
+            }
+        }
+    }
+    out
+}
+
 /// `mm:ss`, or `h:mm:ss` from an hour on.
 pub fn clock_text(seconds: f32) -> String {
     let s = seconds.max(0.0).round() as u64;
@@ -272,6 +318,9 @@ pub(crate) struct DamagePage {
     flooding: HashMap<u8, ItemId>,
     /// Equipment templates by slot.
     systems: HashMap<u16, ItemId>,
+    /// The clock icons by crew compartment id (1..8): repair, flooding.
+    repair_icons: HashMap<u8, ItemId>,
+    flood_icons: HashMap<u8, ItemId>,
     silhouette: Option<ItemId>,
     team_target: Option<ItemId>,
     hammer: Option<ItemId>,
@@ -332,6 +381,15 @@ impl DamagePage {
         d.silhouette = exists(pid | SILHOUETTE);
         d.team_target = exists(pid | TEAM_TARGET);
         d.hammer = exists(pid | HAMMER);
+        for k in CLOCK_ROOMS {
+            let low = u32::from(k) - 1;
+            if let Some(id) = exists(pid | (REPAIR_ICON + low)) {
+                d.repair_icons.insert(k, id);
+            }
+            if let Some(id) = exists(pid | (FLOOD_ICON + low)) {
+                d.flood_icons.insert(k, id);
+            }
+        }
         d.layouts = (0..BOAT_TYPES)
             .map(|t| {
                 ui.vfs
@@ -355,6 +413,8 @@ impl DamagePage {
             .chain(self.icons.values())
             .chain(self.flooding.values())
             .chain(self.systems.values())
+            .chain(self.repair_icons.values())
+            .chain(self.flood_icons.values())
             .chain(&self.hammer)
             .copied()
     }
@@ -419,6 +479,7 @@ impl DamagePage {
         }
         // Flooding: the overlay's lower part, as high as the water.
         self.show_flooding(state, m, layout);
+        self.show_clock_icons(state, m, layout);
         // Equipment that does not work as it should.
         for (&slot, &id) in &self.systems {
             let sys = m.systems.iter().find(|s| s.slot == slot && s.status > 0);
@@ -473,6 +534,25 @@ impl DamagePage {
             state.set_canvas_rect(id, Some(rect));
             state.set_image(id, Some(p.path.clone()));
             state.set_image_crop(id, Some([c[0], c[1] + c[3] * (1.0 - f), c[2], c[3] * f]));
+        }
+    }
+
+    /// The icons beside the clocks: each at its cfg place while its clock runs (the
+    /// layout's own picture).
+    fn show_clock_icons(&self, state: &mut UiState, m: &DamageModel, layout: &DamageLayout) {
+        for &id in self.repair_icons.values().chain(self.flood_icons.values()) {
+            state.set_visible(id, false);
+        }
+        for (k, flooding, r) in clock_icons(m, layout) {
+            let items = if flooding {
+                &self.flood_icons
+            } else {
+                &self.repair_icons
+            };
+            if let Some(&id) = items.get(&k) {
+                state.set_visible(id, true);
+                state.set_canvas_rect(id, Some(self.on_page(r)));
+            }
         }
     }
 
@@ -549,7 +629,11 @@ impl DamagePage {
         };
         let mut out = Vec::new();
         // Only the rooms inside the hull (radio room to stern torpedo room) have clocks.
-        for c in m.compartments.iter().filter(|c| (1..=8).contains(&c.id)) {
+        for c in m
+            .compartments
+            .iter()
+            .filter(|c| CLOCK_ROOMS.contains(&c.id))
+        {
             for (flooding, time, rects) in [
                 (false, c.clock_time, &layout.repair_clocks),
                 (true, c.flood_time, &layout.flood_clocks),

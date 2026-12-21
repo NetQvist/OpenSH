@@ -99,10 +99,10 @@ impl CareerRun {
                 // Sent at radio depth only (*ours*, as the grid request).
                 if !surfaced {
                     let line = self.texts.text(REPORT_FAILED);
-                    self.radio(t, line);
+                    self.radio(t, sent_line(line));
                 } else {
                     let line = self.texts.text(REPORT_SENT);
-                    self.radio(t, line);
+                    self.radio(t, sent_line(line));
                     sent = true;
                     // One answer, late (from 10 minutes, by the hour; one report answered
                     // per two hours): `hq::StatusReplies`, chosen when due (`kills.rs`).
@@ -115,10 +115,10 @@ impl CareerRun {
                 // Sent at radio depth only (*ours*, as the status report).
                 if !surfaced {
                     let line = self.texts.text(REPORT_FAILED);
-                    self.radio(t, line);
+                    self.radio(t, sent_line(line));
                 } else {
                     let line = self.texts.text(REPORT_SENT);
-                    self.radio(t, line);
+                    self.radio(t, sent_line(line));
                     sent = true;
                     if let Some(l) = opensh_campaign::career::hq::weather_reply(&self.texts) {
                         self.radio(t, l);

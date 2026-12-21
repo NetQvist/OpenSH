@@ -766,6 +766,7 @@ mod tests {
             time: (9, 5),
             role: role.into(),
             text: "Ship|spotted".into(),
+            ..LogLine::default()
         };
         assert_eq!(log_line(&l("WO")), "09:05 WO: Ship spotted");
         assert_eq!(log_line(&l("")), "09:05 Ship spotted");

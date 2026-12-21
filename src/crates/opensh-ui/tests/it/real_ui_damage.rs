@@ -1,7 +1,7 @@
 //! The damage page on real data: the four boat types' damage cfgs parse, the crew
 //! screen's overlay templates bind, a damaged Type VII draws its compartment, flooding and
 //! equipment overlays from the cfg, a click on the small silhouette sends the team, and the
-//! countdowns are placed. A screenshot per data set goes to
+//! countdowns and the icons beside them are placed. A screenshot per data set goes to
 //! `tools/local/ui-hud/<set>-damage-crew.png` (repository root). Ignored by default; run
 //! with `cargo test -p opensh-ui --release --test real_ui_damage -- --ignored --nocapture`.
 
@@ -30,19 +30,34 @@ fn real_ui_damage_cfgs_parse() {
             let l = DamageLayout::parse_bytes(&bytes);
             println!(
                 "[{label}] damage_{t}: {} compartments, {} icons, {} flooding, {} equipment \
-                 sprites, clocks {}/{}",
+                 sprites, clocks {}/{}, clock icons {}/{}",
                 l.compartments.len(),
                 l.icons.len(),
                 l.flooding.len(),
                 l.systems.len(),
                 l.repair_clocks.len(),
-                l.flood_clocks.len()
+                l.flood_clocks.len(),
+                l.repair_icons.len(),
+                l.flood_icons.len()
             );
             // Types II and XXI show seven locations (the II has no stern torpedo room).
             let n = if t == 0 || t == 3 { 7 } else { 8 };
             assert!(l.compartments.len() >= n, "[{label}] {t}");
             assert!(l.icons.len() >= n && l.flooding.len() >= n, "[{label}] {t}");
             assert!(l.systems.len() >= 20, "[{label}] {t}");
+            // Every clock has its icon place beside it.
+            assert!(
+                l.repair_icons.len() >= n && l.flood_icons.len() >= n,
+                "[{label}] {t}: clock icons"
+            );
+            for (clocks, icons) in [
+                (&l.repair_clocks, &l.repair_icons),
+                (&l.flood_clocks, &l.flood_icons),
+            ] {
+                for k in clocks.keys() {
+                    assert!(icons.contains_key(k), "[{label}] {t}: icon of clock {k}");
+                }
+            }
             for s in l.compartments.values().chain(l.icons.values()) {
                 assert_eq!(s.pictures.len(), 11, "[{label}] {t}");
             }
@@ -152,7 +167,7 @@ fn real_ui_damage_page() {
             })
             .map(|p| p.to_ascii_lowercase())
             .collect();
-        for want in ["comp-7", "fludin-7", "repar7_1", "ssistem"] {
+        for want in ["comp-7", "fludin-7", "repar7_1", "ssistem", "icons"] {
             assert!(
                 drawn.iter().any(|p| p.contains(want)),
                 "[{label}] {want} not drawn"
@@ -178,6 +193,22 @@ fn real_ui_damage_page() {
             hud.take_damage_commands(),
             vec![DamageCommand::AssignTeam(Some(8))],
             "[{label}]"
+        );
+        // The icons beside the clocks: the command room repairs (no water), the diesel
+        // room repairs and floods; the radio room has no clock, so no icon.
+        let icon = |low: u32| hud.item_rect(&ui, opensh_formats::menu::ItemId(0x6700_0000 | low));
+        assert!(icon(0x36A).is_some(), "[{label}] command room repair icon");
+        assert!(
+            icon(0x37A).is_none(),
+            "[{label}] command room flooding icon"
+        );
+        assert!(
+            icon(0x36B).is_some() && icon(0x37B).is_some(),
+            "[{label}] diesels"
+        );
+        assert!(
+            icon(0x369).is_none() && icon(0x379).is_none(),
+            "[{label}] radio room"
         );
         let clocks = hud.damage_clocks(&ui, Viewport::new(W, H));
         println!("[{label}] clocks: {clocks:?}");
@@ -343,6 +374,16 @@ fn real_ui_damage_overlays_on_the_cutaway() {
                     }
                 }
                 assert!(seen >= 14, "{what}: {seen} overlays drawn");
+                // The icons beside the clocks, on the cutaway.
+                let mut icons = 0;
+                for low in (0x369..=0x370u32).chain(0x379..=0x380) {
+                    if let Some(r) = hud.item_rect(&ui, ItemId(0x6700_0000 | low)) {
+                        icons += 1;
+                        assert!(inside(&r, false), "{what}: icon {low:#x} at {r:?}");
+                    }
+                }
+                let rooms = if t == 0 || t == 3 { 7 } else { 8 };
+                assert!(icons >= 2 * rooms, "{what}: {icons} clock icons drawn");
                 let clocks = hud.damage_clocks(&ui, Viewport::new(w, h));
                 assert!(!clocks.is_empty(), "{what}: clocks");
                 for c in &clocks {

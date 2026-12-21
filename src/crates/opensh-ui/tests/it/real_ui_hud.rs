@@ -27,6 +27,7 @@ fn log(lines: &[(&str, &str)]) -> SharedList<LogLine> {
             time: (13, 40 + i as u8),
             role: role.to_string(),
             text: text.to_string(),
+            ..LogLine::default()
         })
         .collect()
 }
@@ -378,11 +379,13 @@ fn real_ui_hud_pages() {
                 time: (8, 15),
                 role: "BdU".into(),
                 text: "Proceed to grid AN47.|Report contacts.".into(),
+                ..LogLine::default()
             },
             LogLine {
                 time: (13, 2),
                 role: String::new(),
                 text: "Weather report: wind 4, visibility good.".into(),
+                category: opensh_ui::hud::model::RadioCategory::Sent,
             },
         ]
         .into();
@@ -390,6 +393,7 @@ fn real_ui_hud_pages() {
             time: (13, 45),
             role: String::new(),
             text: "A line without a role".into(),
+            ..LogLine::default()
         });
         m.crew = Some(crew());
         for s in [Station::CaptainsLog, Station::RadioMessages, Station::Crew] {

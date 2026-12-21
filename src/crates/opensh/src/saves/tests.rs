@@ -400,3 +400,49 @@ fn truncated_and_bit_flipped_saves_are_refused_with_a_reason() {
     assert!(e.contains("cut.patrol") && e.contains("cut off"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn radio_lines_keep_their_list_and_an_older_save_loads_them_received() {
+    use opensh_ui::hud::LogLine;
+    use opensh_ui::hud::model::RadioCategory;
+    let new_log = || {
+        opensh_gamesound::events::EventLog::new(
+            opensh_gamesound::messages::Messages::from_table(
+                opensh_formats::menu::StringTable::default(),
+            ),
+            opensh_gamesound::events::ReportRules::default(),
+        )
+    };
+    let radio = [
+        LogLine {
+            time: (8, 15),
+            role: "Radio Message".into(),
+            text: "Proceed to your grid.".into(),
+            category: RadioCategory::Received,
+        },
+        LogLine {
+            time: (9, 2),
+            role: String::new(),
+            text: "Report sent.".into(),
+            category: RadioCategory::Sent,
+        },
+    ];
+    let saved = save_log(&new_log(), &radio, &[]);
+    let (mut log, mut back, mut captains) = (
+        new_log(),
+        opensh_ui::hud::SharedList::default(),
+        opensh_ui::hud::SharedList::default(),
+    );
+    load_log(&mut log, &mut back, &mut captains, &saved).unwrap();
+    assert_eq!(&back[..], &radio[..]);
+    // A save written with (time, sender, text) lines: every line received.
+    let old = opensh_save::json!({
+        "lines": [],
+        "radio": [[[9, 2], "", "Report sent."]],
+        "captains_log": [],
+    });
+    load_log(&mut log, &mut back, &mut captains, &old).unwrap();
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].category, RadioCategory::Received);
+    assert_eq!(back[0].text, "Report sent.");
+}

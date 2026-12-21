@@ -38,6 +38,50 @@ fn parses_the_sections() {
     assert_eq!(l.repair_clocks[&1], Rect::new(600.0, 168.0, 20.0, 12.0));
     assert_eq!(l.flood_clocks[&4].x, 300.0);
     assert!(!l.icons.contains_key(&0));
+    // `[ICON_DAM0]` is the radio room's repair-clock icon, not a silhouette icon.
+    assert_eq!(l.repair_icons[&1], Rect::new(600.0, 148.0, 20.0, 32.0));
+    assert!(l.flood_icons.is_empty());
+}
+
+#[test]
+fn a_clock_icon_shows_only_while_its_clock_runs() {
+    let l = DamageLayout::parse(
+        "[ICON_DAM0]\nPos=593,539,20,32\n[ICON_FL0]\nPos=615,539,20,32\n\
+         [ICON_DAM4]\nPos=740,539,20,32\n[ICON_FL4]\nPos=808,539,20,32\n",
+    );
+    let room = |id: u8, clock: Option<f32>, flood: Option<f32>| {
+        crate::hud::model::DamageCompartmentModel {
+            id,
+            level: 1,
+            clock_time: clock,
+            flood_time: flood,
+            ..Default::default()
+        }
+    };
+    let mut m = DamageModel {
+        compartments: vec![
+            // The radio room: repairing, dry.
+            room(1, Some(600.0), None),
+            // The bow torpedo room: damaged below its clock's limit, flooding.
+            room(5, None, Some(90.0)),
+            // The bridge has no clock places.
+            room(0, Some(60.0), Some(60.0)),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        clock_icons(&m, &l),
+        vec![
+            (1, false, Rect::new(593.0, 229.0, 20.0, 32.0)),
+            (5, true, Rect::new(808.0, 229.0, 20.0, 32.0)),
+        ]
+    );
+    // The clocks stop: no icon.
+    for c in &mut m.compartments {
+        c.clock_time = None;
+        c.flood_time = None;
+    }
+    assert!(clock_icons(&m, &l).is_empty());
 }
 
 #[test]

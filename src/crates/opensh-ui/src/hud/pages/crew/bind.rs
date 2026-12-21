@@ -423,8 +423,8 @@ fn hidden_at_sea(
             let hide = (kind == ItemKind::BitmapArray && parked && !figures.contains(&id))
                 || m.contains("crew_sign")
                 // The row of item squares over the cutaway (`icons.tga`, a layout
-                // template; observed never shown: the damaged equipment shows through
-                // the damage overlays).
+                // template, observed hidden on the crew page: the clock icons, which the
+                // damage page shows at its cfg's places while a clock runs, `hud::damage`).
                 || m.ends_with("icons.tga")
                 || m.contains("qsmall")
                 // Per-compartment overlays over the cutaways (damage states, Likely;

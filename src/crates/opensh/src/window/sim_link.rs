@@ -502,7 +502,7 @@ impl Game {
     }
 
     /// Mission messages also go to the radio messages page (`F10`/`radio-messages`) with
-    /// the radio man's code.
+    /// the radio man's code, in the received list.
     pub(super) fn mission_radio(&mut self, events: &[opensh_sim::SimEvent]) {
         for e in events {
             if let opensh_sim::SimEventKind::MissionMessage { text, .. } = &e.kind {
@@ -511,6 +511,7 @@ impl Game {
                     time: (t.hour, t.minute),
                     role: "RA".to_string(),
                     text: text.trim().to_string(),
+                    category: opensh_ui::hud::model::RadioCategory::Received,
                 });
                 self.hud.dirty = true;
             }

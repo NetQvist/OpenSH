@@ -92,7 +92,9 @@ sends nothing.
 - **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
   the radio page's "Send Status Report"): sent surfaced with the radio aerial up ("Report
   sent!", 4811; submerged or the aerial down "Could not send report!", 4812: *ours*, as the
-  grid request; `simulation/fittings.md`). Headquarters answers it exactly once, late
+  grid request; `simulation/fittings.md`; either line goes to the radio page's sent list,
+  `board::sent_line`, and headquarters' answers to the received list). Headquarters answers
+  it exactly once, late
   (`hq::StatusReplies`, `hq::status_reply_delay`): from 10 minutes after the report a check
   every 91 s of game time answers with 6 in 100, the first check at 60 minutes or later
   always (*reference*; the checks' phase against the report is ours): the first possible
@@ -121,7 +123,8 @@ sends nothing.
     always the whole patrol's. A line the set lacks altogether falls back to stock's
     answer (*ours*).
 - **Weather report** (`WeatherReport`, all sets; the radio man's "Send weather report"):
-  sent surfaced as the status report; in the packs headquarters acknowledges it with
+  sent surfaced as the status report (its line in the radio page's sent list); in the
+  packs headquarters acknowledges it with
   "Short-signal received. Expect next status- and weather- news in 24h." (4853,
   `hq::weather_reply`, *ours*); nothing else follows (`simulation/sensors-light-weather.md` Weather).
 - **Report contacts** (`NearestContact`, stock; the world's): the nearest contact report

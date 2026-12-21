@@ -27,15 +27,27 @@ pub struct TubeModel {
     pub torpedo_type: Option<u8>,
 }
 
-/// One line of the message log.
+/// Which of the radio messages page's two lists a line goes to (the message log ignores it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RadioCategory {
+    /// Received: headquarters, other boats, mission messages (the upper list).
+    #[default]
+    Received,
+    /// Sent by the player: status, contact and weather reports (the lower list).
+    Sent,
+}
+
+/// One line of the message log or of the radio messages page.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LogLine {
     /// Game clock (hours, minutes).
     pub time: (u8, u8),
-    /// Role code (`CE`, `WE`, `SO`, `WO`, ...).
+    /// Role code (`CE`, `WE`, `SO`, `WO`, ...); on the radio page the sender's heading.
     pub role: String,
     /// The report.
     pub text: String,
+    /// The radio page's list of the line (received unless the player sent it).
+    pub category: RadioCategory,
 }
 
 /// The torpedo data computer's dials (attack map station; also the periscope notepad).

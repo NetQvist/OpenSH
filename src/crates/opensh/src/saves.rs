@@ -875,8 +875,48 @@ pub fn load_map(map: &mut crate::map::MapState, saved: &Value) -> Result<(), Sav
 #[serde(default)]
 struct SavedLog {
     lines: Vec<(opensh_sim::Tick, String)>,
-    radio: Vec<((u8, u8), String, String)>,
+    radio: Vec<SavedRadioLine>,
     captains_log: Vec<String>,
+}
+
+/// A radio messages page line as saved: time, sender, text and whether the player sent it
+/// (the lower list); a save written before the lists were split has the first three only
+/// and loads with every line received (*ours*).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum SavedRadioLine {
+    Line((u8, u8), String, String, bool),
+    Received((u8, u8), String, String),
+}
+
+impl SavedRadioLine {
+    fn of(l: &opensh_ui::hud::LogLine) -> Self {
+        use opensh_ui::hud::model::RadioCategory;
+        SavedRadioLine::Line(
+            l.time,
+            l.role.clone(),
+            l.text.clone(),
+            l.category == RadioCategory::Sent,
+        )
+    }
+
+    fn line(self) -> opensh_ui::hud::LogLine {
+        use opensh_ui::hud::model::RadioCategory;
+        let (time, role, text, sent) = match self {
+            SavedRadioLine::Line(time, role, text, sent) => (time, role, text, sent),
+            SavedRadioLine::Received(time, role, text) => (time, role, text, false),
+        };
+        opensh_ui::hud::LogLine {
+            time,
+            role,
+            text,
+            category: if sent {
+                RadioCategory::Sent
+            } else {
+                RadioCategory::Received
+            },
+        }
+    }
 }
 
 /// The message log, the radio messages page and the captain's log (`log`).
@@ -887,10 +927,7 @@ pub fn save_log(
 ) -> Value {
     opensh_save::to_value(&SavedLog {
         lines: log.recent(usize::MAX).cloned().collect(),
-        radio: radio
-            .iter()
-            .map(|l| (l.time, l.role.clone(), l.text.clone()))
-            .collect(),
+        radio: radio.iter().map(SavedRadioLine::of).collect(),
         captains_log: captains_log.to_vec(),
     })
 }
@@ -914,11 +951,7 @@ pub fn load_log(
         fresh.push(tick, text);
     }
     *log = fresh;
-    *radio = s
-        .radio
-        .into_iter()
-        .map(|(time, role, text)| opensh_ui::hud::LogLine { time, role, text })
-        .collect();
+    *radio = s.radio.into_iter().map(SavedRadioLine::line).collect();
     *captains_log = s.captains_log.into();
     Ok(())
 }

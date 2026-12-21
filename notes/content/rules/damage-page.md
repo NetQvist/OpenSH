@@ -31,8 +31,8 @@ cutaway again).
 | `[FLk]` | Flooding overlay of crew compartment id `k + 1` (`FL0` radio room .. `FL7` stern torpedo). | One material, `Fludin-<type>.tga`. |
 | `[SUBS<slot>]` | Mark of equipment slot `<slot>` (the `Basic.cfg` slot index; the comment names the slot). | `Pos`, `Materials`, `Mat 0`, `Crop 0`; or `Nb=<n>` variants with `NameIdx<i>` (menu string of the variant: 1270–1288 hydrophones, radars, sonars), `Pos<i>`, `Materials<i>`, `Mat<i> 0`, `Crop<i> 0`. Sheets `SSistem.tga`, `Coning.tga`, `Snorkel.tga`. One Type VII radar variant writes `Crop 0` for `Crop0 0` (a data slip; read as the variant's crop). |
 | `[CLK_DAMk]` | "clock damage till 30 %": a countdown's place for compartment `k + 1`. | `Pos` (20 × 12). |
-| `[ICON_DAMk]` | "icon damage till 30 %" beside it. | `Pos` (20 × 32); picture Unknown. |
-| `[CLK_FLk]`, `[ICON_FLk]` | "clock floodingmax" and its icon. | As above. |
+| `[ICON_DAMk]` | "icon damage till 30 %" beside it. | `Pos` (20 × 32) only; the picture is the crew page's item `0x6700_0369 + k` (below). |
+| `[CLK_FLk]`, `[ICON_FLk]` | "clock floodingmax" and its icon. | As above; the icon's picture is item `0x6700_0379 + k`. |
 | `[Snorkel]`, `[Hydrophone]`, `[Hydrophone_Rec]`, `[SONAR]`, `[Radar]`, `[Decoy_Launcher]` | Sensor/fitting variants per type ("poate fi doar unul pe un anumit tip de submarin": only one per boat type). | Not bound yet. |
 
 ## Art states (Likely)
@@ -64,9 +64,11 @@ for the Type II sheet `comp-2`):
 | `0x6700_0325` | Hammer (`ciocan.tga`, 32 × 64, head at the centre, handle down; `Display=5`, turned about the rect's centre at run time) at canvas 291, 92 (top-down), right of the small silhouette. *Our reading*: it swings while the team works at a location. |
 | `0x6700_031B` | The team title's badge (`QBig.tga` cell, 22 × 22 at 55, 9 top-down), left of "damage control team". |
 | `0x6700_0416` | Validate button. |
+| `0x6700_0369..0370`, `0x6700_0379..0380` | `Static bmp` 24 × 32 on `icons.tga` (64 × 32, two 24-px cells): `0369 + k` the first cell (`Crop 0=0,0,0.375,1`), `0379 + k` the second (`0.375,0,0.375,1`); at y 543, in the same x order as the cfgs' `[ICON_DAMk]` / `[ICON_FLk]` (Likely: the clock icons, `k` by id). Same in all three sets. |
+| `0x6700_0349..0350`, `0x6700_0359..0360` | `Static text` 24 × 12, `Text=0`, at y 522 above those icons (Likely: the clocks' text places; OpenSH draws the clocks itself at the cfg's `[CLK_*]`). |
 
-There are no text items at the clock positions: the engine draws the countdowns itself
-(Likely).
+The layout's text items above the clock icons are empty and sit at a template boat's
+places; OpenSH draws the countdowns itself at the cfg's `[CLK_*]` places.
 
 ## Strings (`en_menu.txt`)
 
@@ -119,8 +121,10 @@ fuel tank, compressor, snorkel 3.
 ## Open questions
 
 - Which art row is hover and which selected; whether the big overlays react to the pointer.
-- What `[ICON_DAMk]` / `[ICON_FLk]` show and the clocks' format (OpenSH: stock `mm:ss`; the
-  packs' estimates in whole hours, `hh:mm`, rounded up: mod-pack documentation).
+- Which state each clock icon's picture stands for (OpenSH: by the places' names, the
+  first cell beside the repair clock, the second beside the flooding clock) and the
+  clocks' format (OpenSH: stock `mm:ss`; the packs' estimates in whole hours, `hh:mm`,
+  rounded up: mod-pack documentation).
 - Whether `TimeRecovery` changes the repair speed at all (OpenSH uses one pace for every
   repair, `documentation/simulation/damage.md` "Damage control").
 - How the page chooses the sensor variant (`Nb`): our reading, the variant whose `NameIdx`

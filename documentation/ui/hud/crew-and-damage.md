@@ -159,13 +159,27 @@
   the packs (`DamageModel::estimate_hours`, from `Tuning::repair_estimate_step`) read whole
   hours rounded up as `hh:mm` ("01:00" even for a short job; `hud::damage::estimate_text`);
   flooding clocks keep `mm:ss`.
+  Beside each clock an icon shows while that clock runs (`hud::damage::clock_icons`): the
+  repair-clock icon while the room's repair clock counts (`clock_time`), the flooding-clock
+  icon while it floods (`flood_time`), hidden otherwise. Places from the cfg's
+  `[ICON_DAMk]` / `[ICON_FLk]` (*data*, 20 × 32, crew compartment `k + 1`; 8 of each for
+  Types VII and IX, 7 for II and XXI in all three sets), moved like the overlays
+  (`on_page`); pictures are the crew page's own `Static bmp` items, `0x6700_0369 + k`
+  (the first cell of `icons.tga`, `Crop 0=0,0,0.375,1`) for the repair clock and
+  `0x6700_0379 + k` (the second cell, `Crop 0=0.375,0,0.375,1`) for the flooding clock
+  (*data*, the `Page barracks` items of the menu layout, the same in all three sets; which
+  item belongs to which place is Likely: the items' ids follow the places' `k` and their
+  layout x order matches the cfg's). The crew page hides these items at sea; the damage
+  page shows them after it.
 
 Tests: `tests/it/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
-pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
-of the silhouette sends the team, the clocks are placed.
+pictures exist, and every clock has its icon place; a damaged Type VII draws its
+overlays, a click on the stern torpedo room of the silhouette sends the team, the clocks
+are placed and the clock icons show only for rooms whose clock runs.
 `real_ui_damage_overlays_on_the_cutaway`: on every set, boat type and at 1920 × 1080 and
 1440 × 1080, with every location damaged and flooding and all equipment damaged, the
-compartment and flooding overlays and the clocks lie inside the drawn cutaway, the
+compartment and flooding overlays, the clocks and the clock icons lie inside the drawn
+cutaway, the
 equipment marks on it or at most a strip's height above it (masts; the Type XXI's
 `[SUBS25]` stands wholly above it in every set), the repair icons on the small silhouette;
 stills to `tools/local/ui-hud/crewdamage/`.
@@ -175,7 +189,8 @@ stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
 of the title (stock: at 55, 9), the hammer hidden idle, at its layout place
 and swinging at work (stills in `tools/local/team/`), the lower panel letting
 `1 - round(15 a) / 15` of the background through (stock 8/15).
-Unit tests: `hud::pages::crew` (the marks' offsets and size from a layout's pairs, the
+Unit tests: `hud::damage` (the cfg's sections, the clock icons only while their clock
+runs), `hud::pages::crew` (the marks' offsets and size from a layout's pairs, the
 corner without pairs, every marked man of a room, seats included, while marks last),
 `hud::model::panels` (a man's file text), `opensh-hud` `game_hud::model` (the per-man
 fatigue, wound, mark and file from a crew view), `opensh-sim` `crew::view` (the needs-rest
@@ -201,8 +216,8 @@ back below unmanned, refused dived.
 
 Gaps: the damage
 overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
-cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
-`[ICON_FLk]`) are not bound; the team box shows the men only; hover states of the big
+cfg places for Types VII–XXI (hidden); the clock icons' meaning (repair against
+flooding) is read from the places' names; the team box shows the men only; hover states of the big
 overlays follow the small icons only. The crew counts (`TOTAL CREW`, string 81, and `Min
 Max Crt`) stay hidden at sea (the boat's crew limits, `[SUBMARINEn]` `NrMin*` / `NrMax*`,
 are read by the barracks only); per-type leader seats

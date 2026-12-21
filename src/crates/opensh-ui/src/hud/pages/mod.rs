@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
-use super::model::{HudModel, PageCommand};
+use super::model::{HudModel, LogLine, PageCommand, RadioCategory};
 use super::{Hot, find};
 use crate::Ui;
 use crate::state::UiState;
@@ -105,16 +105,47 @@ fn area(tree: &UiTree, n: NodeIndex) -> f32 {
     tree.nodes[n].rect.map_or(0.0, |r| r.w * r.h)
 }
 
-/// Radio messages page: the received messages in the upper list (newest first); a
-/// chosen message shows in the text item over the lists, `BackB` goes back (GWX names it
-/// "back to messages"). The lower list is left empty (its use is not known). The two
-/// buttons send a status (4030) or contact (4031) report.
+/// Radio messages page: two lists over one text item. The upper list holds the received
+/// messages (headquarters, other boats, mission messages), the lower one the player's own
+/// status, contact and weather reports (*ours*: which list holds which is our reading),
+/// each newest first; a chosen message of either list shows in the text item over both
+/// (its time and sender, a line break, the message), `BackB` goes back (GWX names it
+/// "back to messages"). The two buttons send a status (4030) or contact (4031) report.
 #[derive(Debug, Default)]
 pub(crate) struct Radio {
+    /// The list boxes, top to bottom (the first two get [`RADIO_LISTS`]).
     pub lists: Vec<(NodeIndex, ItemId)>,
     pub text: Option<ItemId>,
     /// The messages' revision and the open message last shown (set again only on change).
     pub shown: Cell<Option<(u64, Option<usize>)>>,
+}
+
+/// The category each list box shows, top to bottom (*ours*); further lists stay empty.
+pub(crate) const RADIO_LISTS: [RadioCategory; 2] = [RadioCategory::Received, RadioCategory::Sent];
+
+/// The messages of `category`, newest first, as indices into `lines`.
+pub(crate) fn radio_rows(lines: &[LogLine], category: RadioCategory) -> Vec<usize> {
+    (0..lines.len())
+        .rev()
+        .filter(|&i| lines[i].category == category)
+        .collect()
+}
+
+/// A list row: the time and the message's first line.
+pub(crate) fn radio_row_text(m: &LogLine) -> String {
+    let first = m.text.split('|').next().unwrap_or("");
+    format!("{:02}:{:02}  {}", m.time.0, m.time.1, first)
+}
+
+/// The text item's content for an open message: the time and sender, a line break (`|`),
+/// the message.
+pub(crate) fn radio_message_text(m: &LogLine) -> String {
+    let head = if m.role.is_empty() {
+        format!("{:02}:{:02}", m.time.0, m.time.1)
+    } else {
+        format!("{:02}:{:02}  {}", m.time.0, m.time.1, m.role)
+    };
+    format!("{head}|{}", m.text)
 }
 
 impl Radio {
@@ -156,19 +187,15 @@ impl Radio {
             if !changed {
                 continue;
             }
-            let rows = if i == 0 {
-                model
-                    .radio_messages
-                    .iter()
-                    .rev()
-                    .map(|m| {
-                        let first = m.text.split('|').next().unwrap_or("");
-                        format!("{:02}:{:02}  {}", m.time.0, m.time.1, first)
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let rows: Vec<String> = RADIO_LISTS
+                .get(i)
+                .map(|&c| {
+                    radio_rows(&model.radio_messages, c)
+                        .into_iter()
+                        .map(|k| radio_row_text(&model.radio_messages[k]))
+                        .collect()
+                })
+                .unwrap_or_default();
             if state.list(id).is_none_or(|l| l.rows != rows) {
                 state.set_rows(id, rows);
             }
@@ -176,18 +203,13 @@ impl Radio {
         if let Some(t) = self.text {
             state.set_visible(t, shown.is_some());
             if changed && let Some(m) = shown {
-                let head = if m.role.is_empty() {
-                    format!("{:02}:{:02}", m.time.0, m.time.1)
-                } else {
-                    format!("{:02}:{:02}  {}", m.time.0, m.time.1, m.role)
-                };
-                state.set_text(t, format!("{head}||{}", m.text));
+                state.set_text(t, radio_message_text(m));
             }
         }
     }
 
-    /// The message row under a point of the upper list, as an index into
-    /// `model.radio_messages` (the list is newest first).
+    /// The message row under a point of either list, as an index into
+    /// `model.radio_messages`.
     pub fn row_at(
         &self,
         ui: &Ui,
@@ -197,14 +219,18 @@ impl Radio {
         x: f32,
         y: f32,
     ) -> Option<usize> {
-        let &(node, id) = self.lists.first()?;
-        let p = placed.iter().rev().find(|p| p.node == node)?;
-        let layout = crate::widgets::list(&ui.tree.layout.items[node], p.rect, p.scale);
-        let row = layout.rows.iter().position(|r| r.contains(x, y))?;
-        let first = state.list(id).map_or(0, |l| l.first);
-        let n = model.radio_messages.len();
-        let i = first + row;
-        (i < n).then(|| n - 1 - i)
+        self.lists
+            .iter()
+            .zip(RADIO_LISTS)
+            .find_map(|(&(node, id), category)| {
+                let p = placed.iter().rev().find(|p| p.node == node)?;
+                let layout = crate::widgets::list(&ui.tree.layout.items[node], p.rect, p.scale);
+                let row = layout.rows.iter().position(|r| r.contains(x, y))?;
+                let first = state.list(id).map_or(0, |l| l.first);
+                radio_rows(&model.radio_messages, category)
+                    .get(first + row)
+                    .copied()
+            })
     }
 }
 
@@ -312,5 +338,47 @@ impl Manual {
         if let Some(s) = self.selected {
             state.set_selected(s, p.selected);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(minute: u8, text: &str, category: RadioCategory) -> LogLine {
+        LogLine {
+            time: (10, minute),
+            role: String::new(),
+            text: text.into(),
+            category,
+        }
+    }
+
+    #[test]
+    fn received_and_sent_go_to_their_lists_newest_first() {
+        use RadioCategory::{Received, Sent};
+        let lines = [
+            line(0, "orders", Received),
+            line(5, "status sent", Sent),
+            line(7, "convoy", Received),
+            line(9, "contact sent", Sent),
+        ];
+        assert_eq!(RADIO_LISTS, [Received, Sent], "upper received, lower sent");
+        assert_eq!(radio_rows(&lines, Received), vec![2, 0]);
+        assert_eq!(radio_rows(&lines, Sent), vec![3, 1]);
+        // An old line without a category is received.
+        assert_eq!(LogLine::default().category, Received);
+    }
+
+    #[test]
+    fn a_row_shows_the_first_line_and_the_open_message_the_sender_then_the_body() {
+        let mut m = line(7, "Convoy sighted|Grid AN47", RadioCategory::Received);
+        assert_eq!(radio_row_text(&m), "10:07  Convoy sighted");
+        assert_eq!(radio_message_text(&m), "10:07|Convoy sighted|Grid AN47");
+        m.role = "Radio Message".into();
+        assert_eq!(
+            radio_message_text(&m),
+            "10:07  Radio Message|Convoy sighted|Grid AN47"
+        );
     }
 }

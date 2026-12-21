@@ -29,7 +29,8 @@
   `stopwatch_running` (the stopwatch items' second frame), `recognition_manual`, `log`
   (`LogLine{time, role, text}`, newest last; an empty `role` drops the role column),
   `orders` (mission orders text), `captains_log` (entries, `|` = line break),
-  `radio_messages` (`LogLine`s, newest last); the three lists are `SharedList`s: the game
+  `radio_messages` (`LogLine`s, newest last, each with its `category`, received or sent:
+  the radio page's upper or lower list; the message log ignores it); the three lists are `SharedList`s: the game
   keeps them between frames and each model copies a pointer; a change gives a list a new
   revision, and the HUD lays a list's text out again only on a new revision (readouts are
   formatted again only when their value changed), `recognition` (`RecognitionModel{entry,

@@ -36,6 +36,19 @@
 - A preview starts with modal pop-ups hidden (`UiState::hide_modal_groups`: groups that
   cover 90 % of the canvas, i.e. dialogs with their click-capture layer).
 
+## Message box
+The message box (`Page message`: a 296 × 142 paper picture, `CBS03.tga`, with a title,
+the text and up to four answers) stands at one fixed point, (320, 300) counted from the
+bottom-left of a 1024 × 768 area (*reference*; stock and OAE give the group that `Pos`,
+GWX gives 0, 0 and is moved there too, *data*), every part keeping its layout offset from
+it and the shown answers placed afresh by their number (`screens::place_dialog`,
+`DIALOG_POINT`). On stock's 1024 × 768 page that puts the box about 64 px left of the
+centre and a little below it. On a larger canvas (the packs' 1920 × 1080 pages) the
+1024 × 768 area is the canvas's middle (*ours*), so the box stays near the screen's centre:
+counted from the canvas's own corner, the same point would put it low on the left of the
+page. The front end and the HUD's burial question place it so; the game keeps running and
+drawing behind a HUD dialog.
+
 ## Ticker placement
 The main menu's scrolling text lives on its own page (`fore`, laid out at stock
 coordinates in every data set and put on the stock 1024x768 canvas in the mod sets by their
