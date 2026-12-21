@@ -25,7 +25,7 @@ use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
 use opensh_ui::screens::mod_options::{ModOptionRow, ModOptionsData};
 use opensh_vfs::Vfs;
 
-use opensh_hud::periscope::{Optic, OpticSet};
+use opensh_hud::periscope::{EngineReticle, Optic, OpticSet};
 
 mod compression;
 mod readers;
@@ -127,12 +127,17 @@ pub struct SetRules {
     pub reports: opensh_gamesound::events::ReportRules,
     /// The plotting tools' digits and marks ([`tool_style`]).
     pub map_tools: opensh_map::ToolStyle,
-    /// The optics ([`read_optics`]).
+    /// The optics ([`read_optics`]) with the profile's engine-drawn marks
+    /// ([`engine_reticle`]).
     pub optics: std::sync::Arc<OpticSet>,
     /// The surfaced stations' cameras ([`crate::station_eye::read_cameras`]).
     pub cameras: std::sync::Arc<crate::station_eye::StationCameras>,
     /// The interface pages put back on the stock canvas ([`ui_stock_pages`]).
     pub ui_stock_pages: Vec<String>,
+    /// The optic pages' stopwatch items ([`stopwatch_items`]).
+    pub stopwatch_items: Vec<opensh_formats::menu::ItemId>,
+    /// The mouse-look turn per pixel ([`mouse_look_factor`]).
+    pub mouse_look_factor: f32,
 }
 
 impl SetRules {
@@ -143,9 +148,13 @@ impl SetRules {
             world: world_rules(&profile.settings),
             reports: report_rules(vfs, &profile.settings),
             map_tools: tool_style(&profile.settings),
-            optics: std::sync::Arc::new(read_optics(vfs)),
+            optics: std::sync::Arc::new(
+                read_optics(vfs).with_engine_reticle(engine_reticle(&profile.settings)),
+            ),
             cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
             ui_stock_pages: ui_stock_pages(&profile.settings),
+            stopwatch_items: stopwatch_items(&profile.settings),
+            mouse_look_factor: mouse_look_factor(&profile.settings),
         }
     }
 
@@ -364,6 +373,70 @@ pub fn ui_stock_pages_of(profile: ProfileId) -> Vec<String> {
     ui_stock_pages(&ProfileSettings::load(profile, None))
 }
 
+/// The marks the engine draws over the optics' view (`opensh_hud::periscope::EngineReticle`):
+/// profile `[OPTICS] EngineReticle`, `all`, `none` or a list of the parts `centre`,
+/// `graduations`, `bearing`, `lock`, `stadimeter` (the key is *ours*; the built-in
+/// profiles' values are *reference*: a set whose optic pages carry their own reticle art
+/// hides the engine's marks). Missing key or an unknown part: all (with a warning).
+pub fn engine_reticle(settings: &ProfileSettings) -> EngineReticle {
+    let Some(r) = settings.get_list("OPTICS", "EngineReticle") else {
+        return EngineReticle::ALL;
+    };
+    match EngineReticle::from_names(r.value.iter().map(String::as_str)) {
+        Ok(marks) => {
+            log_value("EngineReticle", &r);
+            marks
+        }
+        Err(part) => {
+            tracing::warn!("profile [OPTICS] EngineReticle: unknown part {part:?}; all marks");
+            EngineReticle::ALL
+        }
+    }
+}
+
+/// The optic pages' stopwatch items: profile `[OPTICS] StopwatchItem`, the layout's item
+/// ids (`0x` hexadecimal or decimal, comma-separated) whose click works the chronometer's
+/// stopwatch as its face does (`opensh_ui::hud::Hud::bind_stopwatch_items`). Missing key:
+/// none; an id that does not read is skipped with a warning.
+pub fn stopwatch_items(settings: &ProfileSettings) -> Vec<opensh_formats::menu::ItemId> {
+    let Some(r) = settings.get_list("OPTICS", "StopwatchItem") else {
+        return Vec::new();
+    };
+    log_value("StopwatchItem", &r);
+    r.value
+        .iter()
+        .filter_map(|v| {
+            let v = v.trim();
+            let id = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => v.parse().ok(),
+            };
+            if id.is_none() {
+                tracing::warn!("profile [OPTICS] StopwatchItem: {v:?} is not an item id");
+            }
+            id.map(opensh_formats::menu::ItemId)
+        })
+        .collect()
+}
+
+/// The mouse-look turn per pixel of mouse motion: profile `[CONTROLS] MouseLookFactor`
+/// (a positive number; missing: 1; not positive: 1 with a warning). A speed only: the view
+/// still turns the way the mouse moves (`opensh_app::drag_look::DragLook::set_turn_factor`).
+pub fn mouse_look_factor(settings: &ProfileSettings) -> f32 {
+    let Some(r) = settings.get_f64("CONTROLS", "MouseLookFactor") else {
+        return 1.0;
+    };
+    if !(r.value.is_finite() && r.value > 0.0) {
+        tracing::warn!(
+            "profile [CONTROLS] MouseLookFactor {} is not a positive speed; 1",
+            r.value
+        );
+        return 1.0;
+    }
+    log_value("MouseLookFactor", &r);
+    r.value as f32
+}
+
 /// The plotting tools' digits and ruler marks: profile `[MAP]` `ToolDecimals` (five whole
 /// numbers: ruler start, ruler marks, ruler length, dividers' radius, protractor angle) and
 /// `RulerMarks` (missing keys: the defaults of [`opensh_map::ToolStyle`]).
@@ -412,5 +485,63 @@ mod ui_tests {
                 "{id:?}: the pages a pack moved stay on its canvas"
             );
         }
+    }
+
+    /// The optics and mouse-look keys of the built-in profiles: stock draws every engine
+    /// mark, OAE none, GWX the centre cross and the stadimeter line; the packs bind a
+    /// stopwatch item on both periscope pages; GWX looks round at half speed.
+    #[test]
+    fn optics_and_mouse_look_of_the_built_in_profiles() {
+        let s = |id| ProfileSettings::load(id, None);
+        assert_eq!(engine_reticle(&s(ProfileId::Stock)), EngineReticle::ALL);
+        assert_eq!(engine_reticle(&s(ProfileId::Oae)), EngineReticle::NONE);
+        assert_eq!(
+            engine_reticle(&s(ProfileId::Gwx)),
+            EngineReticle {
+                centre: true,
+                stadimeter: true,
+                ..EngineReticle::NONE
+            }
+        );
+        assert!(stopwatch_items(&s(ProfileId::Stock)).is_empty());
+        for id in [ProfileId::Oae, ProfileId::Gwx] {
+            let items = stopwatch_items(&s(id));
+            let pages: Vec<u8> = items.iter().map(|i| i.page()).collect();
+            assert_eq!(pages, vec![0x26, 0x2B], "{id:?}: {items:?}");
+        }
+        assert_eq!(mouse_look_factor(&s(ProfileId::Stock)), 1.0);
+        assert_eq!(mouse_look_factor(&s(ProfileId::Oae)), 1.0);
+        assert_eq!(mouse_look_factor(&s(ProfileId::Gwx)), 0.5);
+    }
+
+    #[test]
+    fn optics_keys_read_and_fall_back() {
+        let mut s = ProfileSettings::load(ProfileId::Stock, None);
+        s.add_user_layer(
+            "user.ini".into(),
+            b"[OPTICS]\r\nEngineReticle=lock, bearing\r\nStopwatchItem=0x260D0004, 42, nope\r\n\
+              [CONTROLS]\r\nMouseLookFactor=-2\r\n",
+        );
+        assert_eq!(
+            engine_reticle(&s),
+            EngineReticle {
+                lock: true,
+                bearing_scale: true,
+                ..EngineReticle::NONE
+            }
+        );
+        assert_eq!(
+            stopwatch_items(&s),
+            vec![
+                opensh_formats::menu::ItemId(0x260D_0004),
+                opensh_formats::menu::ItemId(42)
+            ]
+        );
+        assert_eq!(mouse_look_factor(&s), 1.0, "never inverted or stopped");
+        s.add_user_layer(
+            "typo.ini".into(),
+            b"[OPTICS]\r\nEngineReticle=centre,crosshair\r\n",
+        );
+        assert_eq!(engine_reticle(&s), EngineReticle::ALL);
     }
 }

@@ -147,6 +147,7 @@ impl Shell {
         }
         let (roots, lang) = (self.vfs.roots().to_vec(), lang.clone());
         let stock_pages = self.rules.ui_stock_pages.clone();
+        let stopwatch_items = self.rules.stopwatch_items.clone();
         let (tx, rx) = mpsc::channel();
         let job_lang = lang.clone();
         let spawned = std::thread::Builder::new()
@@ -156,6 +157,7 @@ impl Shell {
                 let hud = crate::memory::with_tag(crate::memory::Tag::HUD, || {
                     GameHud::load(&roots, &lang).map(|mut h| {
                         h.ui.tree.recentre_stock_pages(&stock_pages);
+                        h.hud.bind_stopwatch_items(&h.ui, &stopwatch_items);
                         h
                     })
                 })
@@ -308,6 +310,9 @@ impl Shell {
             game.apply_debug_options(&self.settings.debug);
             game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
             game.input.keymap = self.key_map();
+            game.input
+                .look
+                .set_turn_factor(self.rules.mouse_look_factor);
             self.game = Some(game);
             self.load = Some(Load::Models);
             SCENARIO_SHARE

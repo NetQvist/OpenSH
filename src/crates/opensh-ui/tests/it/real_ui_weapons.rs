@@ -1,7 +1,9 @@
 //! The weapons screen on real data: dragging torpedoes, the red extra-reserve places, the
-//! "Auto Loading" tick. Screenshots of a drag in progress in
-//! `tools/local/ui-hud/<set>-weapons-drag.jpg` (repository root). Ignored by default; run
-//! with `cargo test -p opensh-ui --release --test real_ui_weapons -- --ignored --nocapture`.
+//! "Auto Loading" tick; and two optic pages' parts: the observation periscope's opening
+//! (GWX's from its frame picture's alpha) and the profile's stopwatch items. Screenshots
+//! of a drag in progress in `tools/local/ui-hud/<set>-weapons-drag.jpg` (repository
+//! root). Ignored by default; run with
+//! `cargo test -p opensh-ui --release --test real_ui_weapons -- --ignored --nocapture`.
 
 use crate::common::data;
 
@@ -322,4 +324,184 @@ fn real_ui_weapons_outline_and_progress() {
         );
         println!("[{label}] outline, progress and wrecked room drawn");
     }
+}
+
+/// The observation periscope's opening in every set, at 1920 × 1080: GWX's page has no lens
+/// item, so the opening is the see-through hole of its frame picture (a lens cut flat at
+/// the top and bottom, the field the circle's width); the view shows through it and the
+/// frame round it is art. Stills in `tools/local/ui-hud/<set>-obs-periscope.png`.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_weapons_observation_periscope_opening() {
+    const BG: [u8; 4] = [255, 0, 255, 255];
+    let dir = data::repo_root().join("tools/local/ui-hud");
+    std::fs::create_dir_all(&dir).expect("output folder");
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        hud.update(
+            &ui,
+            HudModel {
+                station: Station::ObsPeriscope,
+                periscope_raised: true,
+                periscope_cover: Some(1.0),
+                ..Default::default()
+            },
+        );
+        let list = hud.draw(&mut ui, Viewport::new(W, H));
+        let img = raster::rasterize(&list, &ui.textures, W, H, BG);
+        let path = dir.join(format!("{label}-obs-periscope.png"));
+        crate::common::save_image(&path, &img).expect("still");
+        let view = hud
+            .view_area(&ui)
+            .unwrap_or_else(|| panic!("[{label}] no observation periscope opening"));
+        let v = view.rect;
+        println!(
+            "[{label}] opening {:.0},{:.0} {:.0}x{:.0}, circular {}, field {:.0} ({})",
+            v.x,
+            v.y,
+            v.w,
+            v.h,
+            view.circular,
+            view.field,
+            path.display()
+        );
+        assert!(
+            v.w > W as f32 * 0.2 && v.h > H as f32 * 0.2,
+            "[{label}] opening too small: {v:?}"
+        );
+        assert!(
+            v.x >= 0.0 && v.y >= 0.0 && v.right() <= W as f32 && v.bottom() <= H as f32,
+            "[{label}] opening off screen: {v:?}"
+        );
+        if label == "gwx" {
+            assert!(
+                !view.circular && v.w > v.h * 1.1,
+                "[{label}] a flat-cut lens: {v:?}"
+            );
+            assert!(
+                (view.field - v.w / 2.0).abs() < 1.0,
+                "[{label}] field {}",
+                view.field
+            );
+        }
+        let px = |x: f32, y: f32| {
+            let (x, y) = (
+                x.clamp(0.0, W as f32 - 1.0) as u32,
+                y.clamp(0.0, H as f32 - 1.0) as u32,
+            );
+            let k = ((y * W + x) * 4) as usize;
+            [img.pixels[k], img.pixels[k + 1], img.pixels[k + 2]]
+        };
+        // The view (the magenta clear colour, maybe under tinted glass) inside; art outside.
+        let see_through = |[r, g, b]: [u8; 3]| r > 40 && b > 40 && g < r / 2;
+        let (cx, cy) = (v.x + v.w * 0.5, v.y + v.h * 0.5);
+        let inside = (0..8)
+            .filter(|i| {
+                let a = (22.5 + 45.0 * *i as f32).to_radians();
+                see_through(px(cx + a.sin() * v.w * 0.3, cy - a.cos() * v.h * 0.3))
+            })
+            .count();
+        assert!(
+            inside >= 6,
+            "[{label}] the view shows at {inside} of 8 points"
+        );
+        let outside = [
+            (v.x - 0.05 * v.w, cy),
+            (v.right() + 0.05 * v.w, cy),
+            (cx, v.y - 0.05 * v.h),
+            (cx, v.bottom() + 0.05 * v.h),
+        ]
+        .into_iter()
+        .filter(|&(x, y)| {
+            (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&y) && see_through(px(x, y))
+        })
+        .count();
+        assert!(
+            outside <= 1,
+            "[{label}] the view shows round the opening ({outside})"
+        );
+    });
+}
+
+/// The profile's stopwatch items (`[OPTICS] StopwatchItem`): stock names none; each pack
+/// names the speed sheet's "Start chrono" item of its attack and observation periscope
+/// pages, and a click on it (the sheet open) works the stopwatch.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_weapons_stopwatch_items() {
+    use opensh_app::profile::{ProfileId, ProfileSettings};
+    use opensh_formats::menu::{ItemId, ItemKind};
+    data::par_data_sets(|label, vfs| {
+        let id = ProfileId::parse(label).expect("profile");
+        let settings = ProfileSettings::load(id, None);
+        let ids: Vec<ItemId> = settings
+            .get_list("OPTICS", "StopwatchItem")
+            .map(|r| r.value)
+            .unwrap_or_default()
+            .iter()
+            .map(|v| {
+                let hex = v.trim().trim_start_matches("0x").trim_start_matches("0X");
+                ItemId(u32::from_str_radix(hex, 16).expect("a hex item id"))
+            })
+            .collect();
+        if label == "stock" {
+            assert!(ids.is_empty(), "[{label}] {ids:?}");
+            return;
+        }
+        assert_eq!(ids.len(), 2, "[{label}] {ids:?}");
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        assert_eq!(hud.bind_stopwatch_items(&ui, &ids), 2, "[{label}]");
+        for item in ids {
+            let station = match item.page() {
+                0x26 => Station::AttackPeriscope,
+                0x2B => Station::ObsPeriscope,
+                p => panic!("[{label}] {item:?} on page {p:#04X}"),
+            };
+            let tree = &ui.tree;
+            let node = tree
+                .node(item)
+                .unwrap_or_else(|| panic!("[{label}] {item:?}"));
+            assert_eq!(
+                tree.layout.items[node].name.as_deref().map(str::trim),
+                Some("Start chrono"),
+                "[{label}] {item:?}"
+            );
+            // The speed sheet opens with its button among the solution's rows.
+            let sheet_button = tree
+                .layout
+                .items
+                .iter()
+                .find(|it| {
+                    it.id.page() == item.page()
+                        && it.kind == ItemKind::Button
+                        && it.name.as_deref().map(str::trim) == Some("Speed")
+                })
+                .map(|it| it.id)
+                .unwrap_or_else(|| panic!("[{label}] {station:?}: no speed sheet button"));
+            let model = HudModel {
+                station,
+                ..Default::default()
+            };
+            let click = |hud: &mut Hud, ui: &mut Ui, id: ItemId| {
+                hud.update(ui, model.clone());
+                hud.draw(ui, Viewport::new(W, H));
+                let r = hud
+                    .item_rect(ui, id)
+                    .unwrap_or_else(|| panic!("[{label}] {station:?}: {id:?} drawn"));
+                let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                hud.handle(ui, &Input::PointerMoved { x, y });
+                hud.handle(ui, &Input::PointerDown { x, y });
+                hud.handle(ui, &Input::PointerUp { x, y });
+                hud.take_page_commands()
+            };
+            click(&mut hud, &mut ui, sheet_button);
+            assert_eq!(
+                click(&mut hud, &mut ui, item),
+                vec![PageCommand::Chronometer],
+                "[{label}] {station:?}"
+            );
+        }
+    });
 }

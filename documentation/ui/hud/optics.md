@@ -10,8 +10,13 @@
   about square (OAE's two binocular lenses side by side are not one circle: no circular
   mask cuts them). A hole wider than tall whose top and bottom rows are each one long
   chord about the middle is a round lens cut flat (OAE's and GWX's observation
-  periscopes; `HoleShape::FlatCut`). Render the 3D view there (scissor or a circular mask);
-  everything else of the page is opaque art. `ViewArea::field` is the radius of the circle
+  periscopes; `HoleShape::FlatCut`). A page without a lens item (no `Viewport`, no surround
+  pieces, as GWX's observation periscope, `Page night periscope`) takes its opening from its
+  frame picture's alpha this way (`hole_in`: the transparent region's bounding box on a
+  4-texel grid, the circle's diameter its width when cut flat); each picture is measured
+  once per process (`HOLES`, keyed by the file on disk, its crop and the item's size, at
+  most 256 pictures). Render the 3D view there (scissor or a circular mask); everything else
+  of the page is opaque art. `ViewArea::field` is the radius of the circle
   the optic's field fills: half the opening's height, half the smaller side of a circle,
   half the width of a flat-cut lens (GWX's "10°" reticle marks fit the width within 6 %,
   the height 28 % off). The game aims the camera at the opening's centre and fits the field
@@ -20,7 +25,10 @@
   opening and the view was aimed at the screen centre with the default radius (GWX's lens
   sits left of centre, so its baked-in reticle did not mark the look).
   `real_ui_hud_binoculars_show_their_view` (all sets, 2492 × 1319 and 1920 × 1080, day and
-  night): the opening is found and the view shows through it.
+  night): the opening is found and the view shows through it;
+  `real_ui_weapons_observation_periscope_opening` (all sets, 1920 × 1080; GWX: a flat-cut
+  lens, field half its width): the observation periscope's opening, the view through it,
+  art round it (stills in `tools/local/ui-hud/<set>-obs-periscope.png`).
 - The day surround (`Black`: `redmask.tga` quarters tinted black at alpha 100; the UZO's
   `Filter`: `Binocular.tga` pieces at alpha 140; GWX's `Dark Mask`) of a page that has its
   own frame picture (`Background`: stock `Periscope.tga`, `uzo.tga`; the mods' frames) is
@@ -49,6 +57,13 @@
   scale (0–5000 m, ticks every 500 m) with `GunPanel.range` (the distance to the gun's
   target) as an orange bar and the metres above it, shown and set only there (the
   stock open view at 1× shows only the aim mark; its scale is not in the data). Fitted to the stock views.
+- Stopwatch items (`Hud::bind_stopwatch_items`, called once the HUD is loaded with the
+  profile's `[OPTICS] StopwatchItem` ids, `game/periscope-and-tdc.md`): each id on an optic
+  station's page becomes a `PageCommand::Chronometer` like the chronometer's face, and shows
+  frame 1 while `HudModel::stopwatch_running`, else frame 0. The packs bind their speed
+  sheet's `Start chrono` on the attack and observation periscope pages; stock binds none.
+  `real_ui_weapons_stopwatch_items` checks the ids name that item and a click on it, with
+  the speed sheet open, works the stopwatch.
 - Periscope lever, height scale and cover (`hud::scope`):
   - The lever (`Periscope move`, the tooltip area, and `Periscope btn`, the handle) is held,
     not clicked: a press on the upper half of the item sends `PeriscopeLever(1)` (raise

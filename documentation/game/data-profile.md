@@ -22,7 +22,15 @@ file next to the settings file. From the data set:
 - Optics (`read_optics`, held by each view, `View::optics`): zoom levels and field angle of the attack
   and observation periscopes, the UZO and the binoculars from `data/Library/Cameras.dat`
   (`Optical.ZoomLevels`, `CameraParams.AngularAngle` of the `_Dummy_Cam_*` nodes); the
-  stock values where a node has none.
+  stock values where a node has none. With them the profile's `[OPTICS] EngineReticle`
+  (`engine_reticle` → `EngineReticle`, on every optic: the marks the engine draws over the
+  view; stock `all`, OAE `none`, GWX `centre,stadimeter`, *reference*;
+  `game/periscope-and-tdc.md`, "Engine-drawn reticle").
+- Interface and controls (`SetRules`): `[OPTICS] StopwatchItem` (`stopwatch_items`: the
+  layout's item ids that work the stopwatch, bound when the HUD loads; OAE and GWX
+  `0x260D0004,0x2B0D0004`, stock none) and `[CONTROLS] MouseLookFactor`
+  (`mouse_look_factor`: the mouse-look turn per pixel, set on the window's `DragLook`;
+  stock and OAE 1, GWX 0.5, *reference*; `game/controls.md`).
 - Simulation tuning (`load_tuning` → `opensh_sim::tuning::Tuning`, set on the scenario's
   state before the simulation thread starts, headless before the first tick): the attention
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the

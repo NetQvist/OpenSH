@@ -45,7 +45,12 @@ without the system's pointer acceleration. A mouse that gives no raw motion (a p
 remote desktop) turns the view by the cursor's moves, uncaptured; the sound station's dial
 keeps the visible cursor; quiet mode (`OPENSH_QUIET`) never hides or holds the cursor. One
 place does it: `opensh_app::drag_look::DragLook` (the game's `window/input.rs`, the viewer's
-`window.rs`). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
+`window.rs`). The turn per pixel is the data set's: the motion times the profile's
+`[CONTROLS] MouseLookFactor` (`DragLook::set_turn_factor`; stock and OAE 1, GWX 0.5:
+mouse-look at half speed, *reference*), by raw motion and by the cursor alike, for the view,
+a room's eye and a gun laid by hand; the factor is a speed only (zero, negative or missing:
+1), so the view still turns the way the mouse moves, and the 4 px click slop counts the
+mouse's own pixels. **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
 `Toggle_radar_view` (the packs' R, which also starts a sweep), `Radar_one_sweep`,
 `Radar_continuous_sweep`, `Radar_turn_off`, `Rise_snorkel`, `Lower_snorkel`, `Deploy_decoys`,
 GWX's `Rise_UZO` / `Lower_whole_UZO` (Shift+U the UZO view, Ctrl+U back to the bridge; *ours*),

@@ -48,7 +48,8 @@ fn real_set_rules_parallel_sets_keep_their_own() {
         );
         assert_eq!(
             *rules.optics,
-            opensh::profile::read_optics(vfs),
+            opensh::profile::read_optics(vfs)
+                .with_engine_reticle(opensh::profile::engine_reticle(&chosen.settings)),
             "{label}: optics"
         );
         println!("{label}: {:?} world {:?}", rules.profile, rules.world);

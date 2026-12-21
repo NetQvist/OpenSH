@@ -50,6 +50,10 @@ impl HudShot {
         ghud.ui
             .tree
             .recentre_stock_pages(&crate::profile::ui_stock_pages(&profile.settings));
+        ghud.hud.bind_stopwatch_items(
+            &ghud.ui,
+            &crate::profile::stopwatch_items(&profile.settings),
+        );
         tracing::info!("HUD loaded in {:.2?}", start.elapsed());
         let orders = args
             .mission

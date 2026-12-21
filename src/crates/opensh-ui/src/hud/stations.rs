@@ -101,6 +101,8 @@ pub(crate) struct StationView {
     pub briefing_tab: bool,
     pub briefing_button: Option<ItemId>,
     pub orders_button: Option<ItemId>,
+    /// The optic page's stopwatch items ([`super::Hud::bind_stopwatch_items`]).
+    stopwatch: Vec<ItemId>,
 }
 
 impl StationView {
@@ -212,6 +214,10 @@ impl StationView {
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, ps: &PageState) {
         if let Some(o) = &self.optic {
             o.update(ui, state, model, ps);
+        }
+        // A stopwatch item shows its second frame while the stopwatch runs.
+        for &id in &self.stopwatch {
+            state.set_value(id, usize::from(model.stopwatch_running));
         }
         for g in &self.guns {
             g.update(state, model.gun.as_ref());
@@ -389,6 +395,38 @@ impl StationView {
     }
 }
 
+impl super::Hud {
+    /// Binds the data set's stopwatch items (profile `[OPTICS] StopwatchItem`): each id
+    /// that names an item of an optic station's page works the chronometer's stopwatch as
+    /// a click on its face does ([`PageCommand::Chronometer`]: start, stop, reset) and shows
+    /// its second frame while the stopwatch runs. Ids on no optic page are skipped with a
+    /// warning. Returns how many were bound.
+    pub fn bind_stopwatch_items(&mut self, ui: &Ui, ids: &[ItemId]) -> usize {
+        let tree = &ui.tree;
+        let mut bound = 0;
+        for &id in ids {
+            let view = tree.node(id).and_then(|_| {
+                self.stations.values_mut().find(|v| {
+                    v.optic.is_some()
+                        && v.pages
+                            .iter()
+                            .any(|&p| tree.layout.items[p].id.page() == id.page())
+                })
+            });
+            let Some(view) = view else {
+                tracing::warn!("hud: stopwatch item {:#010X} is on no optic page", id.0);
+                continue;
+            };
+            if !view.stopwatch.contains(&id) {
+                view.stopwatch.push(id);
+            }
+            self.hot.insert(id, Hot::Page(PageCommand::Chronometer));
+            bound += 1;
+        }
+        bound
+    }
+}
+
 /// A tint that draws nothing (the item stays placed).
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
 
@@ -413,33 +451,96 @@ pub(crate) enum HoleShape {
     Other,
 }
 
-/// The largest see-through region (alpha below 192: GWX tints its periscope lens with a
-/// half-transparent dark glass, alpha 129) of an item's first material,
-/// as a fraction of the item, and its shape ([`HoleShape`]). Found on a coarse grid (4
-/// texels), so good to a few pixels.
+/// The largest see-through region of an item's first material, as a fraction of the item,
+/// and its shape ([`hole_in`]). Measured once per picture, crop and item size: the result is
+/// kept for the process ([`HOLES`], keyed by the file on disk, so each data set its own).
 fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<Hole> {
     let mat = tree.layout.items[node].materials.first()?.as_ref()?;
-    let file = crate::assets::material_file(&mat.path);
-    let bytes = vfs.read(&opensh_vfs::normalise(file)).ok()?;
-    let img = opensh_formats::tga::decode(&bytes).ok()?;
-    let (tw, th) = (img.width as f32, img.height as f32);
-    let (u, v, w, h) = mat
+    let path = opensh_vfs::normalise(crate::assets::material_file(&mat.path));
+    let crop = mat
         .crop
         .map_or((0.0, 0.0, 1.0, 1.0), |c| (c[0], c[1], c[2], c[3]));
+    let item = tree.nodes[node].rect.map(|r| (r.w, r.h));
+    let key = vfs.entry(&path).map(|e| HoleKey {
+        file: e.real.clone(),
+        size: e.size,
+        crop: [crop.0, crop.1, crop.2, crop.3].map(f32::to_bits),
+        item: item.map(|(w, h)| [w.to_bits(), h.to_bits()]),
+    });
+    let cached = |k: &HoleKey| {
+        HOLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(|m| m.get(k).copied())
+    };
+    if let Some(hole) = key.as_ref().and_then(cached) {
+        return hole;
+    }
+    let hole = vfs
+        .read(&path)
+        .ok()
+        .and_then(|bytes| opensh_formats::tga::decode(&bytes).ok())
+        .and_then(|img| hole_in(&img.rgba, img.width, img.height, crop, item));
+    if let Some(k) = key {
+        let mut holes = HOLES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let map = holes.get_or_insert_with(HashMap::new);
+        // A handful of frame pictures per data set; a full cache starts again.
+        if map.len() >= HOLE_CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(k, hole);
+    }
+    hole
+}
+
+/// A frame picture measured by [`hole_of`]: the file on disk (with its size), the crop and
+/// the item's size (the shape depends on how the picture is stretched).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HoleKey {
+    file: std::path::PathBuf,
+    size: u64,
+    crop: [u32; 4],
+    item: Option<[u32; 2]>,
+}
+
+/// The frame pictures' holes measured so far (bind time only; never on a frame's path).
+static HOLES: std::sync::Mutex<Option<HashMap<HoleKey, Option<Hole>>>> =
+    std::sync::Mutex::new(None);
+
+/// Most pictures [`HOLES`] keeps (each a few dozen bytes; the three sets' optic frames
+/// are about a dozen).
+const HOLE_CACHE_LIMIT: usize = 256;
+
+/// The largest see-through region (alpha below 192: GWX tints its periscope lens with a
+/// half-transparent dark glass, alpha 129) of an RGBA picture `width` × `height`, within
+/// `crop` (u, v, w, h as fractions of the picture), as a fraction of the crop, and its shape
+/// ([`HoleShape`]); `item` is the item's size on its canvas (the crop's size if unknown).
+/// Found on a coarse grid (4 texels), so good to a few pixels. This is how an optic page
+/// without a lens item gets its opening: from its frame picture's alpha.
+fn hole_in(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    crop: (f32, f32, f32, f32),
+    item: Option<(f32, f32)>,
+) -> Option<Hole> {
+    let (tw, th) = (width as f32, height as f32);
+    let (u, v, w, h) = crop;
     let (x0, y0, cw, ch) = (u * tw, v * th, (w * tw).abs(), (h * th).abs());
     const STEP: f32 = 4.0;
     let (gw, gh) = ((cw / STEP) as usize, (ch / STEP) as usize);
-    if gw < 4 || gh < 4 {
+    if gw < 4 || gh < 4 || width == 0 || height == 0 {
         return None;
     }
     let clear: Vec<bool> = (0..gw * gh)
         .map(|i| {
             let x = (x0 + (i % gw) as f32 * STEP) as usize;
             let y = (y0 + (i / gw) as f32 * STEP) as usize;
-            let k = (y.min(img.height as usize - 1) * img.width as usize
-                + x.min(img.width as usize - 1))
-                * 4;
-            img.rgba.get(k + 3).is_some_and(|&a| a < 192)
+            let k = (y.min(height as usize - 1) * width as usize + x.min(width as usize - 1)) * 4;
+            rgba.get(k + 3).is_some_and(|&a| a < 192)
         })
         .collect();
     // The region of each cell (`usize::MAX`: not clear or not reached yet).
@@ -488,7 +589,7 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<Hole
     let fill = count as f32 / (bw * bh) as f32;
     // A circle's box is square on the canvas (the art may be stretched); the binoculars'
     // two lenses side by side are not one circle.
-    let (iw, ih) = tree.nodes[node].rect.map_or((cw, ch), |r| (r.w, r.h));
+    let (iw, ih) = item.unwrap_or((cw, ch));
     let square = (bw as f32 / gw as f32 * iw) / (bh as f32 / gh as f32 * ih).max(1.0);
     // A flat cut: the top and bottom rows of the hole are each one long chord centred in
     // the box (thin reticle lines aside); two lenses side by side leave two short runs.
@@ -522,59 +623,4 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<Hole
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn depth_scale_calibration() {
-        let p = calibration("Gradation (4,33)(10,228)(20,412)");
-        assert_eq!(p, vec![(4.0, 33.0), (10.0, 228.0), (20.0, 412.0)]);
-        assert_eq!(interpolate(&p, 10.0), Some(228.0));
-        assert_eq!(interpolate(&p, 15.0), Some(320.0));
-        assert_eq!(interpolate(&p, 7.0), Some(130.5));
-        assert!(interpolate(&p, 2.0).unwrap() < 33.0, "extrapolated");
-        assert!(calibration("Gradation").is_empty());
-    }
-
-    /// The bearing strip follows the look: the centre of the shown window is the look's
-    /// texel on a 0–360° strip, and the window wraps past 360° into 0°.
-    #[test]
-    fn bearing_strip_scrolls_to_the_look() {
-        // A 1024-texel strip shown 180 texels wide (stock attack periscope) at 2× scale.
-        let src = Rect::new(0.0, 0.0, 180.0, 16.0);
-        let dst = Rect::new(546.0, 136.0, 360.0, 32.0);
-        let centre_deg = |pieces: &[(Rect, Rect, (f32, f32))]| {
-            // The texel under the screen centre, as degrees.
-            let cx = dst.x + dst.w / 2.0;
-            let (s, d, _) = pieces
-                .iter()
-                .find(|(_, d, _)| d.x <= cx && cx <= d.x + d.w)
-                .expect("a piece under the centre");
-            (s.x + (cx - d.x) / d.w * s.w) / 1024.0 * 360.0
-        };
-        for look in [0.0_f32, 45.0, 170.0, 300.0] {
-            let p = bearing_strip_pieces(1024.0, src, dst, look, 1);
-            let got = centre_deg(&p);
-            let err = (got - look + 540.0).rem_euclid(360.0) - 180.0;
-            assert!(err.abs() < 0.1, "look {look}: centre at {got}");
-            let width: f32 = p.iter().map(|(_, d, _)| d.w).sum();
-            assert!((width - dst.w).abs() < 0.01, "covers the item");
-            assert!(p.iter().all(|(s, _, _)| s.x >= 0.0 && s.x + s.w <= 1024.01));
-        }
-        // At 0° the window straddles the wrap: two pieces, the right end of the texture
-        // then its left end.
-        let p = bearing_strip_pieces(1024.0, src, dst, 0.0, 1);
-        assert_eq!(p.len(), 2);
-        assert!((p[0].0.x - (1024.0 - 90.0)).abs() < 0.01);
-        assert!(p[1].0.x.abs() < 0.01);
-        // At 170° one piece, not the texture's start (the bug: a static 0–60° window).
-        let p = bearing_strip_pieces(1024.0, src, dst, 170.0, 1);
-        assert_eq!(p.len(), 1);
-        assert!(p[0].0.x > 300.0);
-        // The faded ink cuts it into parts, each knowing its share of the strip.
-        let p = bearing_strip_pieces(1024.0, src, dst, 170.0, STRIP_FADE_PIECES);
-        assert_eq!(p.len(), STRIP_FADE_PIECES);
-        assert_eq!(p[0].2.0, 0.0);
-        assert_eq!(p[STRIP_FADE_PIECES - 1].2.1, 1.0);
-    }
-}
+mod tests;

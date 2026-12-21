@@ -13,7 +13,8 @@
 //!   camera, so they behave the same at every aspect ratio.
 //! - **Drawing**: the reticle with the manual's graduations, a relative-bearing scale, the
 //!   bearing readout, the lock marker and the stadimeter line on the overlay canvas, then
-//!   the mask around the optic straight into the finished image ([`apply_mask`]).
+//!   the mask around the optic straight into the finished image ([`apply_mask`]). Which of
+//!   the marks show is the data set's ([`EngineReticle`], [`Optic::marks`]).
 
 use std::borrow::Cow;
 
@@ -28,6 +29,9 @@ use opensh_sim::sensors::ContactView;
 use opensh_sim::{Snapshot, UnitKind};
 
 use crate::camera::{CameraView, ViewMode};
+
+mod marks;
+pub use marks::*;
 
 /// Optic circle radius as a fraction of the screen height (optics sized by the
 /// screen height; the attack periscope's circle is about 0.37 of the height, tuned).
@@ -86,6 +90,8 @@ pub struct Optic {
     pub binocular: bool,
     /// On the bridge: usable only with the boat surfaced (manual p. 18–19).
     pub surfaced_only: bool,
+    /// The engine-drawn marks this data set shows over the view (stock: all).
+    pub marks: EngineReticle,
 }
 
 /// The attack periscope (stock data: zoom 1.5× / 6×, angle 57.265°).
@@ -96,6 +102,7 @@ pub const ATTACK_PERISCOPE: Optic = Optic {
     reticle: Reticle::Periscope,
     binocular: false,
     surfaced_only: false,
+    marks: EngineReticle::ALL,
 };
 /// The observation periscope (stock data: zoom 1× / 4×, angle 57.265°).
 pub const OBSERVATION_PERISCOPE: Optic = Optic {
@@ -105,6 +112,7 @@ pub const OBSERVATION_PERISCOPE: Optic = Optic {
     reticle: Reticle::Periscope,
     binocular: false,
     surfaced_only: false,
+    marks: EngineReticle::ALL,
 };
 /// The UZO on the bridge (stock data: zoom 7×, angle 57.265°).
 pub const UZO: Optic = Optic {
@@ -114,6 +122,7 @@ pub const UZO: Optic = Optic {
     reticle: Reticle::Uzo,
     binocular: true,
     surfaced_only: true,
+    marks: EngineReticle::ALL,
 };
 /// The bridge binoculars (stock data: zoom 7×, angle 91.8°).
 pub const BINOCULARS: Optic = Optic {
@@ -123,6 +132,7 @@ pub const BINOCULARS: Optic = Optic {
     reticle: Reticle::Cross,
     binocular: true,
     surfaced_only: false,
+    marks: EngineReticle::ALL,
 };
 
 impl Optic {
@@ -165,6 +175,22 @@ pub struct OpticSet {
     pub uzo: Optic,
     /// Bridge binoculars.
     pub binoculars: Optic,
+}
+
+impl OpticSet {
+    /// The set with `marks` as every optic's engine-drawn marks (profile `[OPTICS]
+    /// EngineReticle`).
+    pub fn with_engine_reticle(mut self, marks: EngineReticle) -> Self {
+        for o in [
+            &mut self.attack,
+            &mut self.observation,
+            &mut self.uzo,
+            &mut self.binoculars,
+        ] {
+            o.marks = marks;
+        }
+        self
+    }
 }
 
 impl Default for OpticSet {
@@ -420,7 +446,7 @@ pub struct OpticMarks<'a> {
 }
 
 /// Draws the reticle, bearing scale, readout, lock marker and stadimeter line (the words:
-/// `words`).
+/// `words`); of the marks only those of `optic.marks`.
 pub fn draw_optic(
     c: &mut OverlayCanvas,
     g: &OpticGeometry,
@@ -445,11 +471,14 @@ pub fn draw_optic(
         let y = g.cy + 0.7 * g.radius;
         centred_text(c, g.cx, y, words.text(note), SCALE_TEXT, text_scale);
     }
-    if !optic.binocular || optic.reticle != Reticle::Cross {
+    let marks = optic.marks;
+    if marks.bearing_scale && (!optic.binocular || optic.reticle != Reticle::Cross) {
         draw_bearing_scale(c, g, m.relative, t, text_scale);
     }
-    draw_lock(c, g, m, words.text(tx::LOCK), t, text_scale);
-    if let Some(elevation) = m.stadimeter {
+    if marks.lock {
+        draw_lock(c, g, m, words.text(tx::LOCK), t, text_scale);
+    }
+    if let Some(elevation) = m.stadimeter.filter(|_| marks.stadimeter) {
         let y = g.y_at(elevation);
         let half = g.half_chord(y);
         if half > 0.0 {
@@ -517,17 +546,27 @@ fn draw_reticle(
 ) {
     let half = g.half_chord(g.cy);
     let (cx, cy) = (g.cx as i32, g.cy as i32);
-    c.fill_rect((g.cx - half) as i32, cy, (2.0 * half) as u32, t, RETICLE);
+    let marks = optic.marks;
+    if marks.centre {
+        c.fill_rect((g.cx - half) as i32, cy, (2.0 * half) as u32, t, RETICLE);
+    }
     let Some((small, large)) = optic.graduations(magnification) else {
         // Plain cross.
-        let len = (g.radius * 0.15) as i32;
-        c.fill_rect(cx, cy - len, t, (2 * len) as u32, RETICLE);
+        if marks.centre {
+            let len = (g.radius * 0.15) as i32;
+            c.fill_rect(cx, cy - len, t, (2 * len) as u32, RETICLE);
+        }
         return;
     };
     // Vertical centre line (lower part, like a periscope's post) and a short upper part.
     let r = g.radius as i32;
-    c.fill_rect(cx, cy, t, (r as f64 * 0.85) as u32, RETICLE);
-    c.fill_rect(cx, cy - r / 6, t, (r / 6) as u32, RETICLE);
+    if marks.centre {
+        c.fill_rect(cx, cy, t, (r as f64 * 0.85) as u32, RETICLE);
+        c.fill_rect(cx, cy - r / 6, t, (r / 6) as u32, RETICLE);
+    }
+    if !marks.graduations {
+        return;
+    }
     let per_large = (large / small).round().max(1.0) as i64;
     let max = (g.half_field.to_degrees() / small).ceil() as i64;
     let tick = (g.radius * 0.025).max(3.0);
@@ -780,6 +819,75 @@ mod tests {
         assert!((r - 1718.7).abs() < 1.0, "{r}");
         assert_eq!(stadimeter_range(30.0, 0.0), None);
         assert_eq!(stadimeter_range(0.0, 0.1), None);
+    }
+
+    /// The data set's engine marks: all (stock), none (the view carries only the page's own
+    /// art), or the centre cross and the stadimeter line alone.
+    #[test]
+    fn the_engine_marks_follow_the_data_set() {
+        let snap = Snapshot::capture(&opensh_sim::SimState::new(0));
+        let words = Messages::default();
+        let (w, h) = (800, 600);
+        let draw = |marks: EngineReticle| {
+            let optic = Optic {
+                marks,
+                ..ATTACK_PERISCOPE
+            };
+            let g = OpticGeometry::new(w, h, &optic, 1.5);
+            let mut c = OverlayCanvas::new(w, h);
+            let m = OpticMarks {
+                snap: &snap,
+                view_bearing: 0.0,
+                relative: 0.0,
+                magnification: 1.5,
+                stadimeter: Some(0.02),
+                mast: None,
+                blind: None,
+                blurred: false,
+                awash: None,
+            };
+            draw_optic(&mut c, &g, &optic, &m, &words);
+            (c.image().clone(), g)
+        };
+        let inked = |img: &RgbaImage, x: f64, y: f64| img.pixel(x as u32, y as u32)[3] > 0;
+        let tick = |g: &OpticGeometry| (g.radius * 0.025).max(3.0);
+        // Probes: the centre line, a 5° graduation, the bearing scale's pointer, the
+        // stadimeter line (away from the centre post).
+        let probes = |img: &RgbaImage, g: &OpticGeometry| {
+            [
+                inked(img, g.cx + 0.5 * g.radius, g.cy),
+                inked(img, g.x_at(5f64.to_radians()) + 0.5, g.cy + 1.5 * tick(g)),
+                inked(img, g.cx, g.cy - 0.8 * g.radius + 1.0),
+                inked(img, g.cx + 0.3 * g.radius, g.y_at(0.02)),
+            ]
+        };
+        let (all, g) = draw(EngineReticle::ALL);
+        assert_eq!(probes(&all, &g), [true; 4]);
+        let (none, g) = draw(EngineReticle::NONE);
+        assert_eq!(probes(&none, &g), [false; 4]);
+        // Nothing at all inside the view (the readout sits under it).
+        let r2 = (0.98 * g.radius).powi(2);
+        let drawn = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let (dx, dy) = (f64::from(x) + 0.5 - g.cx, f64::from(y) + 0.5 - g.cy);
+                dx * dx + dy * dy < r2 && none.pixel(x, y)[3] > 0
+            })
+            .count();
+        assert_eq!(drawn, 0, "no engine mark in the view");
+        let cross_and_line = EngineReticle {
+            centre: true,
+            stadimeter: true,
+            ..EngineReticle::NONE
+        };
+        let (some, g) = draw(cross_and_line);
+        assert_eq!(probes(&some, &g), [true, false, false, true]);
+        // Every optic of a set takes the set's marks.
+        let set = OpticSet::default().with_engine_reticle(cross_and_line);
+        for o in [&set.attack, &set.observation, &set.uzo, &set.binoculars] {
+            assert_eq!(o.marks, cross_and_line, "{}", o.name);
+        }
+        assert_eq!(OpticSet::default().uzo.marks, EngineReticle::ALL);
     }
 
     #[test]

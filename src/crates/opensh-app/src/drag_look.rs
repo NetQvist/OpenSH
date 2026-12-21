@@ -8,6 +8,11 @@
 //! [`CursorGrabMode::Confined`] with the cursor put back at the start after each move
 //! (Windows). Turned off (quiet mode) it never touches the cursor and the drag turns by
 //! the cursor's own moves, as before.
+//!
+//! The turn is the mouse's motion times the data set's mouse-look factor (profile
+//! `[CONTROLS] MouseLookFactor`, [`DragLook::set_turn_factor`]): a speed, never a
+//! direction, so the view still turns the way the mouse moves
+//! (`documentation/game/controls.md`).
 
 use winit::dpi::PhysicalPosition;
 use winit::window::{CursorGrabMode, Window};
@@ -60,6 +65,8 @@ pub struct DragLook {
     ops: Vec<CursorOp>,
     /// The window's grab is a lock (`None`: no capture applied yet).
     locked: Option<bool>,
+    /// The turn per pixel of motion ([`Self::set_turn_factor`]; `None`: 1).
+    factor: Option<f32>,
 }
 
 impl DragLook {
@@ -69,6 +76,24 @@ impl DragLook {
             enabled,
             ..Self::default()
         }
+    }
+
+    /// Sets the turn per pixel of mouse motion (profile `[CONTROLS] MouseLookFactor`): a
+    /// positive speed; anything else (zero, negative, not a number) keeps 1, so the
+    /// direction never inverts.
+    pub fn set_turn_factor(&mut self, factor: f32) {
+        self.factor = (factor.is_finite() && factor > 0.0).then_some(factor);
+    }
+
+    /// The turn per pixel of mouse motion.
+    pub fn turn_factor(&self) -> f32 {
+        self.factor.unwrap_or(1.0)
+    }
+
+    /// The turn for a motion of `(dx, dy)` pixels.
+    fn turn(&self, dx: f64, dy: f64) -> (f32, f32) {
+        let k = self.turn_factor();
+        (dx as f32 * k, dy as f32 * k)
     }
 
     /// Whether a drag is held.
@@ -93,8 +118,9 @@ impl DragLook {
     }
 
     /// Raw mouse motion (`DeviceEvent::MouseMotion`, counts that match pixels at the
-    /// system's normal pointer speed): the turn to apply, in pixels, while a drag is held.
-    /// The first motion hides and holds the cursor (a click without movement never does).
+    /// system's normal pointer speed): the turn to apply, in pixels times the turn factor,
+    /// while a drag is held. The first motion hides and holds the cursor (a click without
+    /// movement never does).
     pub fn raw_motion(&mut self, dx: f64, dy: f64) -> Option<(f32, f32)> {
         if !self.enabled {
             return None;
@@ -108,12 +134,12 @@ impl DragLook {
         } else if let Some(at) = p.start {
             self.ops.push(CursorOp::Hold { at });
         }
-        Some((dx as f32, dy as f32))
+        Some(self.turn(dx, dy))
     }
 
-    /// The cursor moved to `at`: the turn to apply, in pixels, if the drag turns by the
-    /// cursor (quiet mode, or no raw motion from this mouse); none while raw motion drives
-    /// it or no drag is held.
+    /// The cursor moved to `at`: the turn to apply, in pixels times the turn factor, if the
+    /// drag turns by the cursor (quiet mode, or no raw motion from this mouse); none while
+    /// raw motion drives it or no drag is held.
     pub fn cursor_moved(&mut self, at: Point) -> Option<(f32, f32)> {
         let raw = self.enabled && self.raw_seen;
         let p = self.press.as_mut()?;
@@ -127,7 +153,7 @@ impl DragLook {
         let (lx, ly) = last?;
         let (dx, dy) = (at.0 - lx, at.1 - ly);
         p.travel += dx.hypot(dy);
-        Some((dx as f32, dy as f32))
+        Some(self.turn(dx, dy))
     }
 
     /// The button came up: the drag ends, the cursor shows again where it started.
@@ -244,6 +270,28 @@ mod tests {
         let mut c = DragLook::new(false);
         c.press(Some((0.0, 0.0)));
         assert_eq!(c.cursor_moved((10.0, -4.0)), Some((dx, dy)));
+    }
+
+    /// A data set's mouse-look factor of 0.5: a drag of 100 px turns half as far, the same
+    /// way, by raw motion and by the cursor; the click slop still counts real pixels.
+    #[test]
+    fn the_turn_factor_scales_the_turn_never_its_direction() {
+        let mut d = DragLook::new(true);
+        d.set_turn_factor(0.5);
+        d.press(Some((0.0, 0.0)));
+        assert_eq!(d.raw_motion(100.0, -40.0), Some((50.0, -20.0)));
+        assert!((d.release().unwrap().travel - 100f64.hypot(40.0)).abs() < 1e-9);
+        let mut c = DragLook::new(false);
+        c.set_turn_factor(0.5);
+        c.press(Some((0.0, 0.0)));
+        assert_eq!(c.cursor_moved((-100.0, 0.0)), Some((-50.0, 0.0)));
+        // A factor that would stop or invert the turn keeps 1.
+        for bad in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            c.set_turn_factor(bad);
+            assert_eq!(c.turn_factor(), 1.0, "{bad}");
+        }
+        assert_eq!(c.cursor_moved((-90.0, 0.0)), Some((10.0, 0.0)));
+        assert_eq!(DragLook::default().turn_factor(), 1.0);
     }
 
     #[test]

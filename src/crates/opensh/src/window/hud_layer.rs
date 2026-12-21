@@ -133,6 +133,7 @@ impl Game {
             attack_target: self.map.attack_target_on_screen(),
         });
         model.compression_at_max = self.link.compression >= self.link.limits.maximum;
+        model.stopwatch_running = self.hud.chronometer_start.is_some();
         model.expert_targeting = snap
             .player
             .as_ref()

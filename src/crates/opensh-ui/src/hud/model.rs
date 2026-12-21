@@ -140,6 +140,9 @@ pub struct HudModel {
     pub night: bool,
     /// Stopwatch on the chronometer (seconds).
     pub chronometer: f32,
+    /// The stopwatch runs: the optic pages' stopwatch items show their second frame
+    /// (`Hud::bind_stopwatch_items`).
+    pub stopwatch_running: bool,
     /// The recognition manual is open.
     pub recognition_manual: bool,
     /// Message log, oldest first (shared between frames, [`SharedList`]).
@@ -233,6 +236,7 @@ impl Default for HudModel {
             zoom: 1.5,
             night: false,
             chronometer: 0.0,
+            stopwatch_running: false,
             recognition_manual: false,
             log: SharedList::default(),
             orders: None,

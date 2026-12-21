@@ -44,6 +44,19 @@ once, the station stays dark as for a scope out of action, and the outside views
 draw that mast (`PeriscopeView::destroyed`, `rendering/periscope.md` Periscope masts). With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
+**Engine-drawn reticle.** Which of the marks above the engine draws is the data set's
+(`periscope::EngineReticle`, on every `Optic` of the set as `Optic::marks`): profile
+`[OPTICS] EngineReticle` (`all`, `none`, or the parts `centre` (the centre line and post, or
+the binoculars' cross), `graduations` (the ruler ticks and their numbers), `bearing` (the
+relative-bearing scale and its pointer), `lock` (the brackets) and `stadimeter` (its line and
+reading); `profile::engine_reticle`, "Data profile"). Stock draws all of them; OAE none (its
+optic pages carry their own reticle art); GWX the centre cross and the stadimeter line
+(its pages carry the graduations; *reference*). The readout under the optic and the notes
+(blind, blurred, awash) always show. Missing key, or a part name OpenSH does not know: all,
+with a warning. On the data layout's pages the engine-drawn reticle, bearing strip and
+lock mark are bound to the stock pages' look only (`ui/hud/optics.md`), so the packs' pages
+show their own art there in any case.
+
 **Each periscope its own aim.** The attack and observation periscopes are separate
 instruments: each keeps its own train (bearing relative to the bow), elevation and power
 (`view::Aim`, `View::scope_aims`; the data gives each its own zoom levels). Leaving a
@@ -159,7 +172,13 @@ clock 8.0 kn AOB 53 P, sent at 121 s with a course within 1° of the true interc
 
 **Chronometer and launched torpedoes**. A click on the chronometer's face starts the stopwatch, the next stops it, the third
 resets it (`PageCommand::Chronometer`; held at 59:59; it no longer starts by itself at a
-launch). The launched-torpedo icons (`Torp1`..`Torp6`, up to six) are clickable
+launch). The packs also bind the speed sheet's "Start chrono" item of the attack and the
+observation periscope pages to the stopwatch: profile `[OPTICS] StopwatchItem` lists the
+layout's item ids (OAE and GWX `0x260D0004`, `0x2B0D0004`; stock none), and
+`Hud::bind_stopwatch_items` makes a click on each work the stopwatch as a click on the face
+does; the item shows its second frame while the stopwatch runs
+(`HudModel::stopwatch_running`). The launched-torpedo icons (`Torp1`..`Torp6`, up to six)
+are clickable
 (`PageCommand::SelectTorpedo`): the selected one is tinted and the red needle (dials 40/41,
 `DIAL_TORP_ESTIM_*`) counts down its time left, the TDC's run-time estimate at the moment
 of firing (`Game::torpedo_estimates`) minus the time since, so a wrong range makes the

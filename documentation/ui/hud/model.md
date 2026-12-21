@@ -26,7 +26,7 @@
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
   `periscope_raised`, `periscope_cover` (the periscope cover's share slid off the view,
   `None`: shown or hidden by `periscope_raised`), `zoom`, `night`, `chronometer`,
-  `recognition_manual`, `log`
+  `stopwatch_running` (the stopwatch items' second frame), `recognition_manual`, `log`
   (`LogLine{time, role, text}`, newest last; an empty `role` drops the role column),
   `orders` (mission orders text), `captains_log` (entries, `|` = line break),
   `radio_messages` (`LogLine`s, newest last); the three lists are `SharedList`s: the game

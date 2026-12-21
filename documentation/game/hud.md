@@ -243,10 +243,11 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   on a map page with the data's tool buttons (`Hud::map_view`, `MapState::set_page`) our
   chart leaves out its own tool strip and info panel and fits its paper, scale bar and zoom
   to the page's chart rectangle.
-- **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
-  the GWX observation periscope has no opening, so it shows the scene without a mask; no
-  stadimeter line or optic reticle of ours in the stock optics (the page art has its
-  own). Not gaps: the gun pages' shell sheets and the deck gun's `Range` box
+- **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown); no
+  stadimeter line of ours on the data layout's optic pages (the overlay HUD draws it,
+  `game/periscope-and-tdc.md`, "Engine-drawn reticle"). The GWX observation periscope's
+  opening comes from its frame picture's alpha (`ui/hud/optics.md`). Not gaps: the gun
+  pages' shell sheets and the deck gun's `Range` box
   (`PageCommand::GunShell` / `GunRange`, `ui/hud/dials-and-tdc.md` "Gun pages"), the
   headquarters' messages of a career patrol in the radio list (`radio::RadioSchedule`,
   `campaign/careers/flotilla-and-grids.md`) and the right mouse button's return to the
