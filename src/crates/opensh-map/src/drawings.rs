@@ -5,7 +5,7 @@ use glam::DVec2;
 
 use super::draw::{Canvas, Rgba};
 use super::font::{ChartFont, chart_text, chart_text_height, chart_text_width};
-use super::palette::{DRAW, DRAW_TEXT, LABEL_BACK, PENDING};
+use super::palette::{DRAW_TEXT, LABEL_BACK};
 use super::render::Plot;
 use super::tools::{Drawing, Tool, speed_course};
 use super::view::duration_text;
@@ -16,13 +16,15 @@ use opensh_sim::mission_info::MissionInfo;
 
 impl MapState {
     /// The tools' ink: the newest drawing red, as it was made; earlier ones black lines
-    /// with grey writing (observed).
+    /// with grey writing (observed; the red and the black are the data set's tool and
+    /// drawn colours, [`super::MapColours`]).
     pub(super) fn ink(&self, newest: bool) -> Ink<'_> {
+        let ink = self.tool_style.colours;
         Ink {
             font: self.art.pencil.as_ref().or(self.art.font.as_ref()),
             scale: self.text_scale(),
-            line: if newest { PENDING } else { DRAW },
-            text: if newest { PENDING } else { DRAW_TEXT },
+            line: if newest { ink.tool } else { ink.drawn },
+            text: if newest { ink.tool } else { DRAW_TEXT },
             style: self.tool_style,
         }
     }
@@ -39,8 +41,9 @@ impl MapState {
                     marks += 1;
                     let s = to(f.pos);
                     let k = 3.5 * ink.scale.max(1.0);
-                    c.line(s - DVec2::splat(k), s + DVec2::splat(k), 1.5, DRAW);
-                    c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 1.5, DRAW);
+                    let drawn = self.tool_style.colours.drawn;
+                    c.line(s - DVec2::splat(k), s + DVec2::splat(k), 1.5, drawn);
+                    c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 1.5, drawn);
                     let n = marks.to_string();
                     let text = self.messages.line(menu_id::MARK, &[n.as_str()]);
                     let at = s + DVec2::new(k + 3.0, -ink.height() * 0.5);
@@ -95,6 +98,7 @@ impl MapState {
         };
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
         let cur = p.cam.to_plane(cursor, p.size);
+        let colours = self.tool_style.colours;
         let ink = self.ink(true);
         match self.tools.tool {
             Tool::Ruler => ruler(
@@ -112,14 +116,16 @@ impl MapState {
             }
             // The first arm, once placed, black; the arm being swung red (observed).
             Tool::Protractor => match self.tools.pending.get(1) {
-                Some(ahead) => protractor(c, ink, DRAW, to(first.pos), to(ahead.pos), cursor),
+                Some(ahead) => {
+                    protractor(c, ink, colours.drawn, to(first.pos), to(ahead.pos), cursor)
+                }
                 None => {
-                    c.line(to(first.pos), cursor, 1.0, PENDING);
-                    arrowhead(c, to(first.pos), cursor, 9.0, PENDING);
+                    c.line(to(first.pos), cursor, 1.0, colours.tool);
+                    arrowhead(c, to(first.pos), cursor, 9.0, colours.tool);
                 }
             },
             Tool::Speed => {
-                c.line(to(first.pos), cursor, 1.5, PENDING);
+                c.line(to(first.pos), cursor, 1.5, colours.tool);
                 let elapsed = self.time - first.time;
                 let mut text = format!("timer {}", duration_text(elapsed));
                 if elapsed > 0.0 {
@@ -130,7 +136,7 @@ impl MapState {
                     cursor.x as i32 + 10,
                     cursor.y as i32,
                     &text,
-                    DRAW,
+                    colours.drawn,
                     LABEL_BACK,
                     1,
                 );

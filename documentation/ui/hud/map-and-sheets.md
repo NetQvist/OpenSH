@@ -14,9 +14,13 @@
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
   each redraw: only the bands of 16 rows that differ from the last upload are written
   (a moved contact or cursor a few bands, not the 8 MB screen; `changed_rows`).
-- The plotting tools' digits and the ruler's dots follow the data set: `opensh_map::ToolStyle`
-  (profile `[MAP]` `ToolDecimals`, `RulerMarks`; `game/maps.md`, "The tools' digits by data
-  set"), handed to the map when a mission loads; the HUD's tool buttons are not affected.
+- The plotting tools' digits and the ruler's dots follow the data set, and so do the chart's
+  inks (the tools and highlight, finished drawings, the course, the equator and meridian, the
+  degree labels): `opensh_map::ToolStyle` (profile `[MAP]` `ToolDecimals`, `RulerMarks`,
+  `ToolColour`, `DrawnColour`, `CourseColour`, `EquatorColour`, `MeridianColour`,
+  `DegreeLabelColour`, `DegreeLabelInset`; `game/maps.md`, "The tools' digits by data set" and
+  "The chart's inks by data set"), handed to the map when a mission loads; the HUD's tool
+  buttons are not affected.
 - Night filter on the navigation map: `map_view`'s `night_filter` (`NightFilter`) is set at
   night when the page's `… night filter` picture has no alpha (stock and OAE: an opaque
   24-bit lamp glow over the whole chart; a 16-bit picture counts as opaque, its alpha bit
@@ -57,11 +61,25 @@
   extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
   This collapses the stock stations column and map tool strip and the mods' extra panels
   (attack disc, big compass, rudder/depth, GWX TDC dials), so the stock buttons are free.
+- Pull-out handles on the navigation map (`slides::pull_out`, `Slides::bind_pull_outs`,
+  `SlideKind::Click`): a `Drag=true` item without a picture of its own whose `Drag=true`
+  sheets each show less than half their area on the canvas, the whole group at most a
+  quarter (*ours*: the thresholds), found from the layout's shape, never its names. OAE's
+  eight (the grid templates, the sea-area templates, the nomograph and the protractor) lie
+  almost wholly beyond the canvas's edges (all past the top, some also past a side) with a
+  sliver showing; stock has none, and GWX's tools are not pull-outs (their wooden grips lie
+  on the canvas). A click on the handle (a
+  press let go without a drag, the interface's drag rule) pulls the group onto the canvas
+  (`Slide::pull`: the least move that brings it inside on each axis; on an axis where it is
+  longer than the canvas, its far end, where the handle shows, to the canvas edge), and the
+  next click pushes it back, at the layout's `SlidingSpeed` like the slide-out panels;
+  hovering does nothing and a station change leaves them where they are. A drag still picks
+  the group up and moves it freely (chart sheets, above), on top of its pull.
 
 Gaps: the slide-out reading (collapsed by default, open on hover) is from the stock
 stations column and map strip; for the mods' panels it is
-Likely (nothing else in the layout toggles them); the OAE navigation map's pull-out handles
-are not bound.
+Likely (nothing else in the layout toggles them). The pull-outs' click toggle is OpenSH's
+reading of the handles (Likely); the layout gives only the drag.
 
 The attack map's `Target` item (`maptarget.tga`: a translucent bearing rose, 0–345° marks
 round a centre, 479 px in the layout; bound as the page's direct child, OAE also names a

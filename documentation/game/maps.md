@@ -15,14 +15,14 @@ shows); the 3D view keeps running underneath.
 | `opensh-map/src/chart.rs` | The navigation map's chart: tinted paper, sea and land, the cached marks layer (grid, places) |
 | `opensh-map/src/overlays.rs` | Sound bearings, radar, contacts (both maps), range rings, tracks, plotted course, the TDC's solution, the own boat |
 | `opensh-map/src/drawings.rs` | The tools' drawings, finished and in progress: marks, ruler (`ruler_dots`), dividers, protractor, timed speed |
-| `opensh-map/src/symbols.rs`, `opensh-map/src/text.rs`, `opensh-map/src/palette.rs`, `opensh-map/src/places.rs` | Unit symbols, hulls and art blits; number formats and scale-bar labels; colours; the ports shown |
+| `opensh-map/src/symbols.rs`, `opensh-map/src/text.rs`, `opensh-map/src/palette.rs`, `opensh-map/src/places.rs` | Unit symbols, hulls and art blits; number formats and scale-bar labels; colours and the data set's inks (`MapColours`); the ports shown |
 | `opensh-map/src/course.rs` | `PlottedCourse`: waypoints and the navigator |
 | `opensh-map/src/tools.rs` | Tools and their geometry (range/bearing, AOB, timed speed), drawings, eraser picking |
 | `opensh-map/src/view.rs` | `MapFrame` (mission frame ↔ latitude/longitude), `MapCamera` (centre, metres per pixel), scale bar, grid steps, labels |
 | `opensh-map/src/terrain.rs` | `Chart`: land coverage, coast ink and relief from `opensh_world` (`Map1`, `Map2`, cells by zoom), in 256-pixel tiles cached per scale |
 | `opensh-map/src/style.rs` | `MapSettings` (`Maps.cfg` `[Map0]`/`[Map1]`, `TerMaps.cfg`), `MapArt` (paper, unit symbols, city dot, wreck and selection marks, fonts, the tools' mouse pictures) |
 | `opensh-map/src/font.rs` | `ChartFont`: the stock bitmap fonts (`FPCond12` labels, `FPPencil12` tools) drawn scaled on the canvas |
-| `opensh-map/src/grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator |
+| `opensh-map/src/grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator; the data set's degree labels |
 | `opensh-map/src/contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
 | `opensh-map/src/sites.rs` | The land sites' marks and their designation as the deck gun's target |
 | `opensh-map/src/reveal.rs` | The debug map reveal (Ctrl+Shift+F9 with `--debug`): every unit, the convoys and the career's traffic not in play, the hovered unit's sensors and state; not the crew's knowledge (`game/debug.md`) |
@@ -96,7 +96,8 @@ and the latitude/longitude grid is straight. North is up.
   (squares at 50, the net at 20; the threshold between is *ours*) a fine net
   replaces the squares: lines 50 layout pixels apart on the plane (`PixPerUnit`), every
   fifth darker (`MinorSqrs`), no labels. No graticule; the prime meridian blue and the
-  equator red, translucent.
+  equator red, translucent (the packs: opaque, with degree labels along the chart's edges;
+  "The chart's inks by data set").
 - **Patrol area**: not drawn (A: the orders name
   the square only). The career's goal square (`PatrolBoard.goal`, via `BoardReader::goal`
   into `MapState::goal`) still decides which large squares carry their two-digit numbers.
@@ -304,6 +305,26 @@ the marks (the defaults; the data has no answer, so the choice is OpenSH's); OAE
 bare, a line with its two labels (*ours*: its digits follow the mod's own look, not read from the data). Tests
 `tool_labels_take_their_decimals`, `the_ruler_follows_its_style` (`opensh-map`), `map_tool_style_from_the_built_in_profiles`
 (`opensh`).
+
+**The chart's inks by data set** (`opensh_map::MapColours` in `ToolStyle::colours`, profile `[MAP]`,
+`opensh::profile::map_colours`; each `r,g,b` or `r,g,b,a`, a missing or unreadable key keeps the chart's own colour).
+`ToolColour` is the tools and the highlight: a drawing being made, the newest drawing and its writing, a mark's label,
+the waypoint being laid or picked and its text, the boat's start when selected. `DrawnColour` is the finished drawings'
+lines and marks (their writing stays grey) and the course's text while it is being plotted. `CourseColour` is the
+plotted course's legs and flags; the legs and points already sailed take it at 110/255 opacity. Stock and GWX:
+`136,18,18`, `17,17,17`, `30,31,31` (the stock chart as observed); OAE: dark red `128,20,19`, dark brown `64,58,52`,
+dark blue `12,0,117` (*reference*). `EquatorColour` and `MeridianColour` colour the two zero lines (stock: the chart's
+own translucent dark red and blue, `grid::EQUATOR`, `grid::MERIDIAN`); the packs draw them opaque, red `255,0,0` and
+blue `0,0,255` (the look *reference*, the colours *guess*). `DegreeLabelColour` turns on degree labels, which stock has
+none of: the longitudes along the drawn chart's top edge and the latitudes along its left edge (`30°W`, `45°N`, `0°`),
+each centred on its meridian or parallel, `DegreeLabelInset` layout pixels in from the edge (the packs: the course
+colour and 12 px, *guess*; without the key the tunable `map.degree_label_inset`, 12). The step is the finest of 1, 2,
+5, 10, 15, 30 and 45° that keeps neighbours 100 layout pixels apart; a label that would leave the chart, or a longitude
+over the latitudes' column, is left out (*ours*: the places and steps; `grid::degree_labels`). They are drawn for the
+present camera over the cached marks layer, so they keep to the edges while the chart is dragged. Tests
+`equator_and_meridian_take_the_sets_colours`, `degree_labels_stand_in_from_the_edge`, `degree_texts_and_steps`,
+`default_inks_are_the_palette` (`opensh-map`), `map_colours_from_the_built_in_profiles`,
+`map_colour_keys_read_and_fall_back` (`opensh`), `real_map_colours` (real data).
 
 Ctrl+Z removes the last waypoint (Course tool) or drawing, Del / Shift+Del and Ctrl+click edit the course (above), Ctrl+X clears the drawings and
 finished torpedo tracks, Ctrl+C centres on the boat. **To TDC** (button, Ctrl+S) sends the

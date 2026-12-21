@@ -57,6 +57,7 @@ pub use opensh_player::text_ids;
 pub mod tools;
 pub mod view;
 
+pub use palette::{MapColours, parse_colour};
 pub use reports::{NavAsk, load_patterns};
 pub use reveal::BANNER as REVEAL_BANNER;
 pub use sensor_rings::{SensorKind, SensorRing};
@@ -116,7 +117,8 @@ impl Default for MapRealism {
     }
 }
 
-/// How many decimals the plotting tools write, and whether the ruler marks its line.
+/// How many decimals the plotting tools write, whether the ruler marks its line, and the
+/// chart's inks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolStyle {
     /// Decimals of: the ruler's start label, the marks along the ruler (km), the ruler's
@@ -124,6 +126,9 @@ pub struct ToolStyle {
     pub decimals: [usize; 5],
     /// The ruler carries a labelled dot every scale-bar length.
     pub ruler_marks: bool,
+    /// The tools', drawings' and course's colours, the equator and meridian and the degree
+    /// labels.
+    pub colours: MapColours,
 }
 
 impl Default for ToolStyle {
@@ -131,6 +136,7 @@ impl Default for ToolStyle {
         Self {
             decimals: [1, 1, 1, 1, 0],
             ruler_marks: true,
+            colours: MapColours::default(),
         }
     }
 }

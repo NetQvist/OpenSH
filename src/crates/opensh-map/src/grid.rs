@@ -15,12 +15,17 @@
 //!   threshold between is ours*) no squares: a fine net of thin dark lines 50 layout pixels
 //!   apart (`Maps.cfg` `PixPerUnit`), every fifth darker (`MinorSqrs`), which moves with the
 //!   chart and keeps its spacing on screen at every zoom.
-//! - The prime meridian in blue and the equator in red, translucent, at every zoom.
+//! - The prime meridian in blue and the equator in red, translucent, at every zoom (a data
+//!   set's own colours, [`crate::MapColours`]).
+//! - Degree labels only where a data set asks for them: the longitudes along the drawn
+//!   chart's top edge and the latitudes along its left edge, a set distance in from the edge
+//!   ([`draw_degree_labels`]).
 
 use glam::DVec2;
 use opensh_campaign::grid::GridSquare;
 use opensh_core::coords::GeoPos;
 
+use crate::MapColours;
 use crate::draw::{Canvas, Rgba};
 use crate::font::{ChartFont, chart_text, chart_text_height, chart_text_width};
 use crate::view::{MapCamera, MapFrame};
@@ -42,6 +47,11 @@ pub const NET_ALPHA: [f64; 2] = [0.23, 0.54];
 pub const MERIDIAN: Rgba = [20, 24, 160, 128];
 /// The equator (measured on the world view: a dark red at about 47 %).
 pub const EQUATOR: Rgba = [160, 14, 16, 120];
+/// The degree labels' steps (degrees); the finest that keeps neighbours at least
+/// [`DEGREE_LABEL_GAP`] apart is drawn (*ours*).
+pub const DEGREE_STEPS: [f64; 7] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0];
+/// The least distance between two degree labels' places (layout pixels; *ours*).
+pub const DEGREE_LABEL_GAP: f64 = 100.0;
 /// Large squares the grid table knows but the original's chart does not draw (observed at the
 /// world scale: only AD..AG in the arctic row, no Black Sea squares).
 pub const NOT_DRAWN: &[&str] = &["AA", "AB", "AC", "AP", "AQ", "AR", "AS", "CL", "CM"];
@@ -239,6 +249,8 @@ pub struct GridView<'a> {
     pub detail: GridDetail,
     /// Screen pixels per layout pixel.
     pub layout_scale: f64,
+    /// The data set's inks (the prime meridian and equator).
+    pub colours: &'a MapColours,
 }
 
 /// The grid's lettering: the chart font (`None`: the built-in one), its scale, and the
@@ -366,7 +378,7 @@ fn draw_zero_lines(c: &mut Canvas, view: &GridView, (sw, ne): (DVec2, DVec2)) {
             cam.to_screen(DVec2::new(zero.x, sw.y), size),
             cam.to_screen(DVec2::new(zero.x, ne.y), size),
             1.0,
-            MERIDIAN,
+            view.colours.meridian,
         );
     }
     if sw.y <= zero.y && zero.y <= ne.y {
@@ -374,7 +386,7 @@ fn draw_zero_lines(c: &mut Canvas, view: &GridView, (sw, ne): (DVec2, DVec2)) {
             cam.to_screen(DVec2::new(sw.x, zero.y), size),
             cam.to_screen(DVec2::new(ne.x, zero.y), size),
             1.0,
-            EQUATOR,
+            view.colours.equator,
         );
     }
 }
@@ -409,6 +421,126 @@ fn draw_grid_labels(c: &mut Canvas, view: &GridView, text: &GridText, labels: Ve
             color,
             text_scale,
         );
+    }
+}
+
+/// The degree labels' step at `mpp` metres per screen pixel: the finest of
+/// [`DEGREE_STEPS`] whose neighbours stand [`DEGREE_LABEL_GAP`] layout pixels apart.
+pub fn degree_step(mpp: f64, layout_scale: f64) -> f64 {
+    let px_per_degree = opensh_core::coords::METRES_PER_DEGREE / mpp.max(1e-9);
+    let gap = DEGREE_LABEL_GAP * layout_scale.max(1e-3);
+    DEGREE_STEPS
+        .into_iter()
+        .find(|s| s * px_per_degree >= gap)
+        .unwrap_or(DEGREE_STEPS[DEGREE_STEPS.len() - 1])
+}
+
+/// A longitude (`east`) or latitude as a label: whole degrees and the side (`30°W`,
+/// `45°N`), `0°` on the meridian and equator; longitudes wrapped into -180..180.
+pub fn degree_text(degrees: f64, east: bool) -> String {
+    let mut d = degrees.round() as i64;
+    if east {
+        d = (d + 180).rem_euclid(360) - 180;
+    }
+    let side = if d == 0 || (east && d == -180) {
+        ""
+    } else if east {
+        if d > 0 { "E" } else { "W" }
+    } else if d > 0 {
+        "N"
+    } else {
+        "S"
+    };
+    format!("{}°{side}", d.abs())
+}
+
+/// One degree label: its text and the screen point of its top-left corner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DegreeLabel {
+    /// `30°W`, `45°N`.
+    pub text: String,
+    /// Top-left corner on the screen.
+    pub at: DVec2,
+}
+
+/// The degree labels of the view inside the drawn chart `chart` (screen x, y, w, h): the
+/// longitudes along its top edge and the latitudes along its left edge, `inset` layout
+/// pixels in from the edge, each centred on its meridian or parallel; a label that would
+/// leave the chart, or a longitude over the latitudes' column, is left out (*ours*: the
+/// labels' places and steps).
+pub fn degree_labels(
+    view: &GridView,
+    text: &GridText,
+    chart: [f64; 4],
+    inset: f64,
+) -> Vec<DegreeLabel> {
+    let (cam, size, ls) = (view.cam, view.size, view.layout_scale.max(1e-3));
+    let mut out = Vec::new();
+    let [x0, y0, w, h] = chart;
+    if !(w > 0.0 && h > 0.0 && cam.mpp > 0.0) {
+        return out;
+    }
+    let (x1, y1) = (x0 + w, y0 + h);
+    let pad = inset * ls;
+    let th = chart_text_height(text.font, text.scale);
+    let mpd = view.frame.metres_per_degree();
+    // The plane's degrees run straight on both axes from the zero point.
+    let zero = view.frame.plane(GeoPos::new(0.0, 0.0, 0.0));
+    let step = degree_step(cam.mpp, ls);
+    let corner_a = cam.to_plane(DVec2::new(x0, y1), size);
+    let corner_b = cam.to_plane(DVec2::new(x1, y0), size);
+    // The latitudes' column on the left, which the longitudes keep clear of.
+    let column = pad + chart_text_width(text.font, "88°N", text.scale) + 0.5 * th;
+    let row = pad + th + 0.5 * th;
+    let lon_range = ((corner_a.x - zero.x) / mpd, (corner_b.x - zero.x) / mpd);
+    let mut k = (lon_range.0 / step).ceil() as i64;
+    while (k as f64) * step <= lon_range.1 {
+        let lon = k as f64 * step;
+        k += 1;
+        let x = cam.to_screen(DVec2::new(zero.x + lon * mpd, 0.0), size).x;
+        let label = degree_text(lon, true);
+        let lw = chart_text_width(text.font, &label, text.scale);
+        let left = x - lw * 0.5;
+        if left < x0 + column || left + lw > x1 - pad {
+            continue;
+        }
+        out.push(DegreeLabel {
+            text: label,
+            at: DVec2::new(left, y0 + pad),
+        });
+    }
+    let lat_range = ((corner_a.y - zero.y) / mpd, (corner_b.y - zero.y) / mpd);
+    let (lat_lo, lat_hi) = (
+        lat_range.0.min(lat_range.1).max(-90.0),
+        lat_range.0.max(lat_range.1).min(90.0),
+    );
+    let mut k = (lat_lo / step).ceil() as i64;
+    while (k as f64) * step <= lat_hi {
+        let lat = k as f64 * step;
+        k += 1;
+        let y = cam.to_screen(DVec2::new(0.0, zero.y + lat * mpd), size).y;
+        let top = y - th * 0.5;
+        if top < y0 + row || top + th > y1 - pad {
+            continue;
+        }
+        out.push(DegreeLabel {
+            text: degree_text(lat, false),
+            at: DVec2::new(x0 + pad, top),
+        });
+    }
+    out
+}
+
+/// Draws the [`degree_labels`] in `colour`.
+pub fn draw_degree_labels(
+    c: &mut Canvas,
+    view: &GridView,
+    text: &GridText,
+    chart: [f64; 4],
+    (colour, inset): (Rgba, f64),
+) {
+    for l in degree_labels(view, text, chart, inset) {
+        chart_text(c, text.font, l.at, &l.text, colour, text.scale);
     }
 }
 
@@ -519,12 +651,14 @@ mod tests {
             let mut c = Canvas::new(320, 200, [200, 210, 220, 255]);
             let cam = MapCamera { centre, mpp: 700.0 };
             let detail = GridDetail::Cells;
+            let colours = MapColours::default();
             let view = GridView {
                 cam: &cam,
                 frame: &frame,
                 size,
                 detail,
                 layout_scale: 1.0,
+                colours: &colours,
             };
             let text = GridText {
                 font: None,
@@ -550,6 +684,150 @@ mod tests {
         assert_eq!(
             draw(&mut kept, moved),
             draw(&mut GridScratch::default(), moved)
+        );
+    }
+
+    /// A view of 400 × 300 px centred on the plane point of `centre` (lon, lat) at `mpp`.
+    fn view_at(frame: &MapFrame, centre: (f64, f64), mpp: f64) -> MapCamera {
+        MapCamera {
+            centre: frame.plane(GeoPos::new(centre.0, centre.1, 0.0)),
+            mpp,
+        }
+    }
+
+    /// The equator and the prime meridian take the data set's colours: the chart's own
+    /// translucent ones by default, opaque red and blue where a profile sets them.
+    #[test]
+    fn equator_and_meridian_take_the_sets_colours() {
+        let frame = MapFrame::new((5.0, 5.0));
+        let size = DVec2::new(400.0, 300.0);
+        // The crossing half a pixel off the view's centre: each line on a pixel row's middle.
+        let mut cam = view_at(&frame, (0.0, 0.0), 2000.0);
+        cam.centre += DVec2::new(-0.5, 0.5) * cam.mpp;
+        let paper = [200, 210, 220, 255];
+        let draw = |colours: &MapColours| {
+            let mut c = Canvas::new(400, 300, paper);
+            let view = GridView {
+                cam: &cam,
+                frame: &frame,
+                size,
+                detail: GridDetail::Net,
+                layout_scale: 1.0,
+                colours,
+            };
+            let (sw, ne) = cam.bounds(size);
+            draw_zero_lines(&mut c, &view, (sw, ne));
+            c.into_image()
+        };
+        // The crossing is the view's centre; sample each line away from it and the net.
+        let zero = cam.to_screen(frame.plane(GeoPos::new(0.0, 0.0, 0.0)), size);
+        let px = |img: &opensh_render::RgbaImage, x: f64, y: f64| {
+            let i = ((y.floor() as u32 * img.width + x.floor() as u32) * 4) as usize;
+            [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
+        };
+        let stock = draw(&MapColours::default());
+        let on_equator = px(&stock, zero.x + 77.0, zero.y);
+        let on_meridian = px(&stock, zero.x, zero.y + 63.0);
+        assert!(
+            on_equator[0] > on_equator[2],
+            "red over the paper: {on_equator:?}"
+        );
+        assert!(on_equator[0] < 200, "translucent: {on_equator:?}");
+        assert!(on_meridian[2] > on_meridian[0], "blue: {on_meridian:?}");
+        let pack = MapColours {
+            equator: [255, 0, 0, 255],
+            meridian: [0, 0, 255, 255],
+            ..MapColours::default()
+        };
+        let packed = draw(&pack);
+        assert_eq!(
+            px(&packed, zero.x + 77.0, zero.y),
+            [255, 0, 0],
+            "opaque red"
+        );
+        assert_eq!(
+            px(&packed, zero.x, zero.y + 63.0),
+            [0, 0, 255],
+            "opaque blue"
+        );
+    }
+
+    #[test]
+    fn degree_texts_and_steps() {
+        assert_eq!(degree_text(-30.0, true), "30°W");
+        assert_eq!(degree_text(15.0, true), "15°E");
+        assert_eq!(degree_text(0.0, true), "0°");
+        assert_eq!(degree_text(190.0, true), "170°W");
+        assert_eq!(degree_text(180.0, true), "180°");
+        assert_eq!(degree_text(45.0, false), "45°N");
+        assert_eq!(degree_text(-10.0, false), "10°S");
+        // 120 km a degree: 1° steps up to 1200 m a pixel, 10° far out.
+        let mpd = opensh_core::coords::METRES_PER_DEGREE;
+        assert_eq!(degree_step(mpd / 100.0, 1.0), 1.0);
+        assert_eq!(degree_step(mpd / 99.0, 1.0), 2.0);
+        assert_eq!(degree_step(mpd / 12.0, 1.0), 10.0);
+        assert_eq!(degree_step(mpd / 12.0, 2.0), 30.0, "twice the layout scale");
+        assert_eq!(degree_step(mpd, 1.0), 45.0, "the coarsest at the end");
+    }
+
+    /// The labels stand `inset` layout pixels in from the chart's top and left edges, each
+    /// centred on its meridian or parallel, and never leave the chart.
+    #[test]
+    fn degree_labels_stand_in_from_the_edge() {
+        let frame = MapFrame::new((45.0, -20.0));
+        let size = DVec2::new(400.0, 300.0);
+        let mpd = frame.metres_per_degree();
+        // 100 px a degree: a label each degree.
+        let cam = view_at(&frame, (-20.0, 45.0), mpd / 100.0);
+        let colours = MapColours::default();
+        let view = GridView {
+            cam: &cam,
+            frame: &frame,
+            size,
+            detail: GridDetail::Cells,
+            layout_scale: 1.0,
+            colours: &colours,
+        };
+        let text = GridText {
+            font: None,
+            scale: 1.0,
+            labelled: &[],
+        };
+        let chart = [20.0, 10.0, 360.0, 280.0];
+        let labels = degree_labels(&view, &text, chart, 12.0);
+        let lons: Vec<&DegreeLabel> = labels.iter().filter(|l| l.text.ends_with('W')).collect();
+        let lats: Vec<&DegreeLabel> = labels.iter().filter(|l| l.text.ends_with('N')).collect();
+        assert_eq!(
+            lons.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            ["21°W", "20°W", "19°W"]
+        );
+        assert!(lats.iter().any(|l| l.text == "45°N"));
+        let th = chart_text_height(None, 1.0);
+        for l in &lons {
+            assert_eq!(l.at.y, 10.0 + 12.0, "{l:?}: 12 px under the top edge");
+            let w = chart_text_width(None, &l.text, 1.0);
+            let lon: f64 = -l.text.trim_end_matches("°W").parse::<f64>().unwrap();
+            let x = cam
+                .to_screen(frame.plane(GeoPos::new(lon, 45.0, 0.0)), size)
+                .x;
+            assert!((l.at.x + w * 0.5 - x).abs() < 1e-6, "{l:?}: centred");
+        }
+        for l in &lats {
+            assert_eq!(l.at.x, 20.0 + 12.0, "{l:?}: 12 px right of the left edge");
+            assert!(l.at.y >= 10.0 && l.at.y + th <= 290.0, "{l:?}: inside");
+        }
+        let y45 = cam
+            .to_screen(frame.plane(GeoPos::new(-20.0, 45.0, 0.0)), size)
+            .y;
+        let l45 = lats.iter().find(|l| l.text == "45°N").unwrap();
+        assert!((l45.at.y + th * 0.5 - y45).abs() < 1e-6);
+        // A wider inset moves them in.
+        let deeper = degree_labels(&view, &text, chart, 30.0);
+        assert!(
+            deeper
+                .iter()
+                .filter(|l| l.text.ends_with('N'))
+                .all(|l| l.at.x == 50.0)
         );
     }
 }

@@ -468,7 +468,42 @@ pub fn tool_style(settings: &ProfileSettings) -> opensh_map::ToolStyle {
         log_value("RulerMarks", &r);
         style.ruler_marks = r.value;
     }
+    style.colours = map_colours(settings);
     style
+}
+
+/// The chart's inks: profile `[MAP]` `ToolColour`, `DrawnColour`, `CourseColour`,
+/// `EquatorColour`, `MeridianColour`, `DegreeLabelColour` (`r,g,b` or `r,g,b,a`; a missing or
+/// unreadable key keeps the default of [`opensh_map::MapColours`], no degree labels without
+/// `DegreeLabelColour`) and `DegreeLabelInset` (layout pixels, 0..=200).
+pub fn map_colours(settings: &ProfileSettings) -> opensh_map::MapColours {
+    let mut ink = opensh_map::MapColours::default();
+    let colour = |key: &str| {
+        let r = settings.get_list("MAP", key)?;
+        log_value(key, &r);
+        let c = opensh_map::parse_colour(&r.value);
+        if c.is_none() {
+            tracing::warn!("profile [MAP] {key}: {:?} is not r,g,b or r,g,b,a", r.value);
+        }
+        c
+    };
+    for (key, slot) in [
+        ("ToolColour", &mut ink.tool),
+        ("DrawnColour", &mut ink.drawn),
+        ("CourseColour", &mut ink.course),
+        ("EquatorColour", &mut ink.equator),
+        ("MeridianColour", &mut ink.meridian),
+    ] {
+        if let Some(c) = colour(key) {
+            *slot = c;
+        }
+    }
+    ink.degree_labels = colour("DegreeLabelColour");
+    if let Some(r) = settings.get_f64("MAP", "DegreeLabelInset") {
+        log_value("DegreeLabelInset", &r);
+        ink.degree_inset = r.value.clamp(0.0, 200.0).round() as u32;
+    }
+    ink
 }
 
 #[cfg(test)]

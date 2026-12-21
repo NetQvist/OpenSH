@@ -10,9 +10,9 @@ use super::contacts::{GROUP_RADIUS_PX, KnownContact, group};
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
-    AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DRAW,
-    DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PENDING, RADAR_BEAM, RADAR_BLIP, RADIO, RING,
-    SHIP, SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TEXT, TORPEDO, TORPEDO_OLD,
+    AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, DEAD, DRAW_TEXT, LABEL_BACK, MOVING,
+    OWN, OWN_MARK, RADAR_BEAM, RADAR_BLIP, RADIO, RING, SHIP, SOLUTION, SOLUTION_INVALID,
+    SOUND_LINE, SUB, TDC_TARGET, TEXT, TORPEDO, TORPEDO_OLD,
 };
 use super::render::Plot;
 use super::style::SymbolKind;
@@ -346,6 +346,7 @@ impl MapState {
             rect,
             goal: self.goal.as_ref().map(|g| g.name.clone()),
             labelled: self.labelled_squares(),
+            colours: self.tool_style.colours,
         };
         if let Some(bg) = &self.attack_chart
             && bg.complete
@@ -520,17 +521,19 @@ impl MapState {
     pub(super) fn draw_course(&self, c: &mut Canvas, p: &Plot) {
         let wps = &self.course.waypoints;
         let to = |q: DVec2| p.cam.to_screen(q, p.size);
+        let ink = self.tool_style.colours;
+        let done = ink.course_done();
         if self.course.start_selected
             && let Some(o) = self.own
         {
-            c.circle(to(o.pos), 8.0, 1.0, PENDING);
+            c.circle(to(o.pos), 8.0, 1.0, ink.tool);
         }
         if wps.is_empty() {
             return;
         }
         let next = self.course.next.min(wps.len());
         for i in 1..next {
-            c.line(to(wps[i - 1]), to(wps[i]), 1.0, COURSE_DONE);
+            c.line(to(wps[i - 1]), to(wps[i]), 1.0, done);
         }
         let ts = self.text_scale();
         // The labels are written in the pencil face (observed).
@@ -545,11 +548,11 @@ impl MapState {
         for (i, w) in wps.iter().enumerate() {
             let s = to(*w);
             if i < next {
-                c.circle(s, 3.0, 1.0, COURSE_DONE);
+                c.circle(s, 3.0, 1.0, done);
                 continue;
             }
             if let Some(f) = from {
-                c.line(to(f), s, 1.0, COURSE);
+                c.line(to(f), s, 1.0, ink.course);
                 dist += (*w - f).length();
             }
             from = Some(*w);
@@ -563,7 +566,11 @@ impl MapState {
             // (observed, `navmap/z3_start_125km.png`, `w1_plotting_course.png`).
             let k = ts.max(1.0);
             let top = s - DVec2::new(0.0, 12.0 * k);
-            let flag = if laying || picked { PENDING } else { COURSE };
+            let flag = if laying || picked {
+                ink.tool
+            } else {
+                ink.course
+            };
             c.line(s, top, 1.0, flag);
             let tip = top + DVec2::new(7.0 * k, 2.5 * k);
             let foot = top + DVec2::new(0.0, 5.0 * k);
@@ -577,9 +584,9 @@ impl MapState {
             };
             // Red while laid, black while the plotting goes on, grey once it ended (observed).
             let color = if laying || picked {
-                PENDING
+                ink.tool
             } else if self.course.plotting {
-                DRAW
+                ink.drawn
             } else {
                 DRAW_TEXT
             };

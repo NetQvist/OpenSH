@@ -1,5 +1,5 @@
-//! The navigation map's chart: the tinted paper, sea and land, and the marks layer (naval
-//! grid, patrol area, places), cached per camera.
+//! The navigation map's chart: the tinted paper, sea and land, the marks layer (naval
+//! grid, patrol area, places), cached per camera, and the data set's degree labels.
 
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use opensh_render::RgbaImage;
 use super::MapState;
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height};
-use super::grid::{GridDetail, GridText, GridView, draw_naval_grid};
+use super::grid::{GridDetail, GridText, GridView, draw_degree_labels, draw_naval_grid};
 use super::palette::{
     DEEP_TINT, HILL_RELIEF, HILL_TINT, LAND_TINT, PAPER_MEAN, PLACE, PLACE_ENEMY, SEA_TINT,
 };
@@ -25,6 +25,8 @@ pub(super) struct BackgroundKey {
     pub(super) rect: [f64; 4],
     pub(super) goal: Option<String>,
     pub(super) labelled: Vec<String>,
+    /// The data set's inks (zero lines, degree labels).
+    pub(super) colours: crate::MapColours,
 }
 
 /// The cached chart image of the navigation map.
@@ -44,6 +46,7 @@ pub(super) struct MarksKey {
     pub(super) rect: [f64; 4],
     pub(super) goal: Option<String>,
     pub(super) labelled: Vec<String>,
+    pub(super) colours: crate::MapColours,
 }
 
 /// The chart's marks for one camera (naval grid, prime meridian and equator, their labels,
@@ -128,6 +131,7 @@ impl MapState {
             rect,
             goal: self.goal.as_ref().map(|g| g.name.clone()),
             labelled: self.labelled_squares(),
+            colours: self.tool_style.colours,
         };
         if let Some(bg) = &self.background
             && bg.complete
@@ -157,6 +161,7 @@ impl MapState {
             rect,
             goal: key.goal.clone(),
             labelled: key.labelled.clone(),
+            colours: key.colours,
         };
         // The layer drawn for another centre lies `shift` screen pixels off; it is used
         // moved while the chart is dragged and the shift is whole pixels.
@@ -191,6 +196,9 @@ impl MapState {
         if let Some(m) = &self.marks {
             c.composite_at(&m.layer, shift.x as i32, shift.y as i32);
         }
+        // The degree labels keep to the chart's edges, so they are drawn for the present
+        // camera rather than moved with the marks layer.
+        self.draw_degree_labels(&mut c, (width, height), zoom);
         // A moved layer stands in until it is redrawn: draw again soon.
         let complete = complete && shift == DVec2::ZERO;
         if complete {
@@ -221,12 +229,14 @@ impl MapState {
         let mut scratch = std::mem::take(&mut self.grid_scratch);
         let size = DVec2::new(f64::from(width), f64::from(height));
         let detail = GridDetail::at(zoom, krieg_zoom);
+        let colours = self.tool_style.colours;
         let view = GridView {
             cam: &cam,
             frame: &self.frame,
             size,
             detail,
             layout_scale: self.layout_scale(),
+            colours: &colours,
         };
         let text = GridText {
             font: self.art.font.as_ref(),
@@ -239,6 +249,35 @@ impl MapState {
             self.draw_places(&mut c, size, &cam);
         }
         c.into_image()
+    }
+
+    /// The data set's degree labels along the drawn chart's top and left edges, if it has
+    /// them ([`crate::MapColours::degree_labels`], [`super::grid::degree_labels`]).
+    pub(super) fn draw_degree_labels(
+        &self,
+        c: &mut Canvas,
+        (width, height): (u32, u32),
+        zoom: f64,
+    ) {
+        let colours = self.tool_style.colours;
+        let Some(colour) = colours.degree_labels else {
+            return;
+        };
+        let view = GridView {
+            cam: &self.nav,
+            frame: &self.frame,
+            size: DVec2::new(f64::from(width), f64::from(height)),
+            detail: GridDetail::at(zoom, self.settings.nav.krieg_zoom),
+            layout_scale: self.layout_scale(),
+            colours: &colours,
+        };
+        let text = GridText {
+            font: self.art.font.as_ref(),
+            scale: self.text_scale(),
+            labelled: &[],
+        };
+        let inset = f64::from(colours.degree_inset);
+        draw_degree_labels(c, &view, &text, self.chart_inner_now(), (colour, inset));
     }
 
     /// Scales the paper art to the chart rectangle (cached per rectangle and screen).

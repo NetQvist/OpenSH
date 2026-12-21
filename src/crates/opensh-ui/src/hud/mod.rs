@@ -346,7 +346,10 @@ impl Hud {
                 }
             }
         }
-        let slides = Slides::bind(tree, &slide_pages);
+        let mut slides = Slides::bind(tree, &slide_pages);
+        if let Some(nav) = stations.get(&Station::NavigationMap) {
+            slides.bind_pull_outs(tree, &nav.pages);
+        }
         // Tooltips: hovering an item with `ToolTipText` and `ToolTipBox` shows the text
         // in the box (observed: the category name above the officers).
         let mut tooltip = HashMap::new();

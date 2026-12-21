@@ -6,7 +6,8 @@ use opensh_formats::menu::ItemId;
 
 use super::dials::Drag;
 use super::{
-    DamageCommand, Hot, Hud, HudCommand, PageCommand, Station, TdcSetting, find, scope, stations,
+    DamageCommand, Hot, Hud, HudCommand, PageCommand, SheetDrag, Station, TdcSetting, find, scope,
+    stations,
 };
 use crate::Ui;
 use crate::screens::Input;
@@ -197,7 +198,15 @@ impl Hud {
             self.commands.push(HudCommand::PeriscopeLever(0));
             return true;
         }
-        if self.sheet_drag.take().is_some() {
+        if let Some(held) = self.sheet_drag.take() {
+            // A click on a pull-out's handle (let go without a drag) pulls it in or out.
+            if let SheetDrag::Move {
+                unit, moved: false, ..
+            } = held
+                && self.slides.click(unit)
+            {
+                self.slides.apply(&mut self.state);
+            }
             return true;
         }
         if self.weapon_drag_end(ui, x, y) || self.crew_drag_end(ui, x, y) {

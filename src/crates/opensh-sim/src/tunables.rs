@@ -175,6 +175,8 @@ tunables! {
     HqHullTrouble = "hq.hull_trouble", 0.5, 0.0, 1.0, "x", Guess;
     /// The fuel share below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] FuelTrouble`).
     HqFuelTrouble = "hq.fuel_trouble", 0.25, 0.0, 1.0, "x", Guess;
+    /// How far in from the navigation chart's edge its degree labels stand, where a data set draws them and its profile gives no `[MAP] DegreeLabelInset`.
+    MapDegreeLabelInset = "map.degree_label_inset", 12.0, 0.0, 200.0, "px", Guess;
 }
 
 impl Tunable {

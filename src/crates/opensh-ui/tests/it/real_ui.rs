@@ -407,3 +407,98 @@ fn real_ui_page_backgrounds_fill_their_canvas() {
         assert!(backs >= 7, "[{label}] {backs} backgrounds");
     }
 }
+
+/// OAE's navigation map carries pull-out handles (invisible handles whose templates lie
+/// beyond the screen's edge, a sliver showing): all are found from the layout and bound,
+/// and a click on each pulls its group by its pull and the next click pushes it back.
+/// Stock and GWX have none.
+#[test]
+#[ignore]
+fn real_ui_map_handles() {
+    use opensh_ui::hud::slides::SlideKind;
+    use opensh_ui::hud::{Hud, HudModel, Station};
+    use opensh_ui::screens::Input;
+    use opensh_ui::tree::Rect;
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        let mut pulls: Vec<_> = hud
+            .slides()
+            .list
+            .iter()
+            .filter(|s| s.kind == SlideKind::Click)
+            .cloned()
+            .collect();
+        // In file order: front-most first (a clicked one comes to the front).
+        pulls.sort_by_key(|s| s.node);
+        println!("[{label}] {} pull-out handles", pulls.len());
+        if label != "oae" {
+            assert!(pulls.is_empty(), "[{label}] none: {pulls:?}");
+            return;
+        }
+        assert_eq!(pulls.len(), 8, "[{label}] {pulls:?}");
+        hud.update(
+            &ui,
+            HudModel {
+                station: Station::NavigationMap,
+                ..Default::default()
+            },
+        );
+        // The packs' canvas at its own size: one screen pixel per layout pixel.
+        let view = Viewport::new(1920, 1080);
+        let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+        hud.draw(&mut ui, view);
+        // A point on the handle's part on the screen that no pull-out in front of it covers
+        // (OAE's map templates overlap along the top edge): those earlier in the file, and
+        // those clicked before, which came to the front.
+        let spot = |hud: &Hud, ui: &Ui, node: usize, r: Rect| {
+            let on = r
+                .intersect(&screen)
+                .expect("the handle shows on the screen");
+            let covers: Vec<Rect> = pulls
+                .iter()
+                .filter(|o| o.node < node)
+                .flat_map(|o| ui.tree.subtree(o.node))
+                .filter_map(|n| hud.item_rect(ui, ui.tree.layout.items[n].id))
+                .collect();
+            (0..16)
+                .flat_map(|i| (0..4).map(move |j| (i, j)))
+                .map(|(i, j)| {
+                    (
+                        on.x + on.w * (i as f32 + 0.5) / 16.0,
+                        on.y + on.h * (j as f32 + 0.5) / 4.0,
+                    )
+                })
+                .find(|&(x, y)| !covers.iter().any(|c| c.contains(x, y)))
+                .expect("an uncovered spot")
+        };
+        let click = |hud: &mut Hud, ui: &mut Ui, (x, y): (f32, f32)| {
+            hud.handle(ui, &Input::PointerDown { x, y });
+            hud.handle(ui, &Input::PointerUp { x, y });
+            hud.draw(ui, view);
+        };
+        for s in &pulls {
+            assert!(s.pull != (0.0, 0.0), "[{label}] {s:?}");
+            let shut = hud.item_rect(&ui, s.id).expect("placed");
+            let at = spot(&hud, &ui, s.node, shut);
+            click(&mut hud, &mut ui, at);
+            let open = hud.item_rect(&ui, s.id).expect("placed");
+            let moved = (open.x - shut.x, open.y - shut.y);
+            println!("[{label}] {:?}: pulled by {moved:?}", s.id);
+            assert!(
+                (moved.0 - s.pull.0).abs() < 0.5 && (moved.1 - s.pull.1).abs() < 0.5,
+                "[{label}] {:?}: {moved:?} against {:?}",
+                s.id,
+                s.pull
+            );
+            let at = spot(&hud, &ui, s.node, open);
+            click(&mut hud, &mut ui, at);
+            let back = hud.item_rect(&ui, s.id).expect("placed");
+            assert!(
+                (back.x - shut.x).abs() < 0.5 && (back.y - shut.y).abs() < 0.5,
+                "[{label}] {:?}: back at {back:?}, was {shut:?}",
+                s.id
+            );
+        }
+    });
+}

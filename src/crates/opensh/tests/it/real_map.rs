@@ -689,3 +689,44 @@ fn real_map_sensor_circles_of_a_clicked_escort() {
     );
     shoot(&session, &mut map, "gaps/map_sensor_circles.jpg");
 }
+
+/// Each set's chart inks as the game hands them to the map: stock the chart's own, no
+/// degree labels; GWX the stock tool inks with its red equator, blue meridian and labels;
+/// OAE its own dark red, brown and blue tool inks and the same chart lines.
+#[test]
+#[ignore = "needs OPENSH_DATA and a pack"]
+fn real_map_colours() {
+    use opensh::profile::{GameProfile, SetRules};
+    use opensh_app::profile::{self, ProfileId, ProfileSettings};
+    let seen = opensh_testkit::par_sets(|label, vfs| {
+        let found = profile::detect(vfs);
+        let chosen = GameProfile {
+            settings: ProfileSettings::built_in(found.id),
+            profile: found,
+            mod_options: Default::default(),
+            mod_applied: Vec::new(),
+        };
+        let ink = SetRules::of(vfs, &chosen).map_tools.colours;
+        println!("[{label}] {:?}: {ink:?}", chosen.profile.id);
+        (chosen.profile.id, ink)
+    });
+    let stock_ink = opensh::map::MapColours::default();
+    for (id, ink) in seen {
+        match id {
+            ProfileId::Stock => assert_eq!(ink, stock_ink),
+            ProfileId::Oae | ProfileId::Gwx => {
+                let tools = if id == ProfileId::Oae {
+                    [[128, 20, 19, 255], [64, 58, 52, 255], [12, 0, 117, 255]]
+                } else {
+                    [stock_ink.tool, stock_ink.drawn, stock_ink.course]
+                };
+                assert_eq!([ink.tool, ink.drawn, ink.course], tools, "{id:?}");
+                assert_eq!(ink.equator, [255, 0, 0, 255], "{id:?}");
+                assert_eq!(ink.meridian, [0, 0, 255, 255], "{id:?}");
+                assert_eq!(ink.degree_labels, Some(ink.course), "{id:?}");
+                assert_eq!(ink.degree_inset, 12, "{id:?}");
+            }
+            ProfileId::Unknown => panic!("a set without a profile"),
+        }
+    }
+}

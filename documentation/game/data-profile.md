@@ -32,6 +32,13 @@ file next to the settings file. From the data set:
   `0x260D0004,0x2B0D0004`, stock none) and `[CONTROLS] MouseLookFactor`
   (`mouse_look_factor`: the mouse-look turn per pixel, set on the window's `DragLook`;
   stock and OAE 1, GWX 0.5, *reference*; `game/controls.md`).
+- Map (`SetRules::map_tools`, handed to the map when a mission loads): `[MAP] ToolDecimals`,
+  `RulerMarks` (`tool_style`) and the chart's inks (`map_colours` → `opensh_map::MapColours`):
+  `ToolColour`, `DrawnColour`, `CourseColour` (stock and GWX `136,18,18`, `17,17,17`,
+  `30,31,31`; OAE `128,20,19`, `64,58,52`, `12,0,117`, *reference*), `EquatorColour`,
+  `MeridianColour`, `DegreeLabelColour`, `DegreeLabelInset` (stock none: the chart's own
+  translucent lines, no degree labels; OAE and GWX `255,0,0`, `0,0,255`, labels in the course
+  colour, 12 px, *guess*; `game/maps.md`, "The chart's inks by data set").
 - Simulation tuning (`load_tuning` → `opensh_sim::tuning::Tuning`, set on the scenario's
   state before the simulation thread starts, headless before the first tick): the attention
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the

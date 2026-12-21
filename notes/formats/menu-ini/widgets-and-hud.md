@@ -150,7 +150,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   sliver or the open panel. Likely for the stock pieces and the mods'
   panels (same keys; with it the stock buttons are uncovered on all three sets). OAE's
   navigation map `… Handle menu` BitmapArrays with child templates are draggable pull-outs,
-  not slides (Unknown, not bound).
+  not slides (Unknown; OpenSH pulls them in and out on a click as well as by drag).
 - **GWX big compass overlays**: GWX nests `Group feedback` (1150,230 640x640) and `Large
   Compass` inside the bottom strip's `Group feedback`, far above the strip, without slide
   keys; read as overlays the strip opens on demand and hidden by default (Likely).

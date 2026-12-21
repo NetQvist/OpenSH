@@ -185,8 +185,60 @@ fn map_tool_style_from_the_built_in_profiles() {
     use opensh_app::profile::ProfileId;
     let style = |id| tool_style(&ProfileSettings::built_in(id));
     assert_eq!(style(ProfileId::Stock), opensh_map::ToolStyle::default());
-    assert_eq!(style(ProfileId::Gwx), opensh_map::ToolStyle::default());
+    let gwx = style(ProfileId::Gwx);
+    assert_eq!(gwx.decimals, opensh_map::ToolStyle::default().decimals);
+    assert!(gwx.ruler_marks);
     let oae = style(ProfileId::Oae);
     assert_eq!(oae.decimals, [1, 2, 3, 3, 1]);
     assert!(!oae.ruler_marks);
+}
+
+/// The chart's inks: stock keeps the chart's own and draws no degree labels; GWX keeps the
+/// stock tool inks and draws its own chart lines; OAE has its own tool inks and chart lines.
+#[test]
+fn map_colours_from_the_built_in_profiles() {
+    use opensh_app::profile::ProfileId;
+    let ink = |id| map_colours(&ProfileSettings::built_in(id));
+    let stock = ink(ProfileId::Stock);
+    assert_eq!(stock, opensh_map::MapColours::default());
+    let gwx = ink(ProfileId::Gwx);
+    assert_eq!(
+        (gwx.tool, gwx.drawn, gwx.course),
+        (stock.tool, stock.drawn, stock.course)
+    );
+    let oae = ink(ProfileId::Oae);
+    assert_eq!(oae.tool, [128, 20, 19, 255]);
+    assert_eq!(oae.drawn, [64, 58, 52, 255]);
+    assert_eq!(oae.course, [12, 0, 117, 255]);
+    for (pack, set) in [(gwx, "gwx"), (oae, "oae")] {
+        assert_eq!(pack.equator, [255, 0, 0, 255], "{set}: opaque red");
+        assert_eq!(pack.meridian, [0, 0, 255, 255], "{set}: blue");
+        assert_eq!(
+            pack.degree_labels,
+            Some(pack.course),
+            "{set}: the course colour"
+        );
+        assert_eq!(pack.degree_inset, 12, "{set}");
+    }
+}
+
+#[test]
+fn map_colour_keys_read_and_fall_back() {
+    use opensh_app::profile::ProfileId;
+    let mut s = ProfileSettings::built_in(ProfileId::Stock);
+    s.add_user_layer(
+        "user.ini".into(),
+        b"[MAP]\r\nToolColour=1,2,3,4\r\nDrawnColour=red\r\nDegreeLabelColour=9,9,9\r\n\
+          DegreeLabelInset=500\r\n",
+    );
+    let ink = map_colours(&s);
+    assert_eq!(ink.tool, [1, 2, 3, 4]);
+    assert_eq!(
+        ink.drawn,
+        opensh_map::MapColours::default().drawn,
+        "unreadable: kept"
+    );
+    assert_eq!(ink.degree_labels, Some([9, 9, 9, 255]));
+    assert_eq!(ink.degree_inset, 200, "held to its range");
+    assert_eq!(tool_style(&s).colours, ink, "the tool style carries them");
 }

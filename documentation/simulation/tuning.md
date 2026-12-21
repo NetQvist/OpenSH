@@ -95,6 +95,7 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `guns.ai_elevation_error` | 0.0015 | 0–0.05 | rad | *guess* | with the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating |
 | `hq.hull_trouble` | 0.5 | 0–1 | × | *guess* | the hull integrity below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] HullTrouble`, `../campaign/careers/requests-at-sea.md`, "Status report") |
 | `hq.fuel_trouble` | 0.25 | 0–1 | × | *guess* | the fuel share below which the same answer counts the boat in trouble (`[HQ REPLIES] FuelTrouble`) |
+| `map.degree_label_inset` | 12 | 0–200 | px | *guess* | how far in from the navigation chart's edge its degree labels stand (layout pixels) where a data set draws them and its profile gives no `[MAP] DegreeLabelInset` (`../game/maps.md`, "The chart's inks by data set"); the map reads the default when the profile is read, a run's override does not reach the map |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.
