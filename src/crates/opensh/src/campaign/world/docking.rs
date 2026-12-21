@@ -25,7 +25,7 @@ impl WorldRun {
         let body = state.bodies[player.index()];
         let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
         let boat = origin.offset(body.position);
-        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
+        let surfaced = state.on_surface(player);
         let points = self.supply_points_near(state, campaign, t, centre, surfaced, true);
         let base = self.offer_end(&points, boat, surfaced);
         self.end_tanker = base.filter(|p| p.kind.tanker());
@@ -68,7 +68,7 @@ impl WorldRun {
         if boat.horizontal_distance(start) > LEFT_START_M {
             self.left_start = true;
         }
-        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
+        let surfaced = state.on_surface(player);
         let refit = mid_patrol_refit(state);
         // The ports always (the dock prompt); the supply ships only for the extra's refit;
         // never the U-tanker submarines (their supply comes from the end page).

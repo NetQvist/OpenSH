@@ -125,8 +125,7 @@ impl<'a> Observer<'a> {
         let body = &state.bodies[o];
         let aircraft_observer = info.kind == UnitKind::Aircraft;
         let ai_observer = !info.player;
-        let through_periscope =
-            info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
+        let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(observer);
         // An enemy ship or boat sees with the visual record its `.sns` links.
         let own_eye = (ai_observer && !aircraft_observer).then(|| ai_eye(state, observer));
         let eye = match state.damage.hull(observer) {
@@ -136,7 +135,9 @@ impl<'a> Observer<'a> {
             // Its `.sns` links no visual record: it sees nothing.
             _ if matches!(own_eye, Some(None)) => None,
             _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
-            Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
+            Some(dims) if info.alive => {
+                eye_height(info.kind, body, dims.height, !through_periscope, scope_eye)
+            }
             _ => None,
         };
         let eye_terms = eye.map(EyeTerms::new);

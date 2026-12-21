@@ -189,7 +189,7 @@ impl CareerRun {
             ClassParams::Submarine(p) => p.depths.reference_depth(p.depths.periscope),
             _ => 0.0,
         };
-        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
+        let surfaced = state.on_surface(player);
         // The radio receives near the surface.
         let can_listen = surfaced || body.depth() <= periscope.max(0.0) + 1.0;
         let events = self.tracker.update(t, pos, surfaced, can_listen);

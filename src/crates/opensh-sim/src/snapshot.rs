@@ -17,7 +17,7 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use crate::command::EngineOrder;
-use crate::physics::{Depths, SubmarineParams};
+use crate::physics::Depths;
 use crate::realism::Realism;
 use crate::state::{ClassParams, ShipCategory, Side, SimState, UnitId, UnitKind};
 use crate::time::Tick;
@@ -1014,7 +1014,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         on_bottom: state.seabed.in_contact(id)
             && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
         layer_quiet: crate::sensors::factors::interior_quiet_for(state, id),
-        surfaced: SubmarineParams::surfaced(body),
+        surfaced: state.on_surface(id),
         depths,
         max_speed_surfaced: surfaced_max,
         max_speed_submerged: submerged_max,

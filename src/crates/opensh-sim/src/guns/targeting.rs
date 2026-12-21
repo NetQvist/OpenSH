@@ -74,9 +74,7 @@ pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool 
         return false;
     }
     match info.kind {
-        UnitKind::Submarine => {
-            SubmarineParams::surfaced(&state.bodies[id.index()]) && manned(state, id, station)
-        }
+        UnitKind::Submarine => state.on_surface(id) && manned(state, id, station),
         UnitKind::Ship => manned(state, id, station) && !mounts_awash(&state.bodies[id.index()]),
         UnitKind::Aircraft => true,
         UnitKind::Torpedo => false,
@@ -97,15 +95,14 @@ pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
 
 /// A boat counts as a gun target while surfaced.
 pub(crate) fn surfaced_boat(state: &SimState, t: UnitId) -> bool {
-    state.units[t.index()].kind == UnitKind::Submarine
-        && SubmarineParams::surfaced(&state.bodies[t.index()])
+    state.on_surface(t)
 }
 
 /// A dived boat that shows only a raised mast above the water (her tower under): the
 /// enemy's guns shoot at the periscope they see (`documentation/simulation/guns.md`).
 pub(crate) fn mast_boat(state: &SimState, t: UnitId) -> bool {
     state.units[t.index()].kind == UnitKind::Submarine
-        && !SubmarineParams::surfaced(&state.bodies[t.index()])
+        && !state.on_surface(t)
         && !tower_boat(state, t)
         && crate::sensors::periscope::head_exposed(state, t)
 }
@@ -118,7 +115,7 @@ pub(crate) fn mast_boat(state: &SimState, t: UnitId) -> bool {
 pub(crate) fn tower_boat(state: &SimState, t: UnitId) -> bool {
     let body = &state.bodies[t.index()];
     state.units[t.index()].kind == UnitKind::Submarine
-        && !SubmarineParams::surfaced(body)
+        && !state.on_surface(t)
         && state
             .damage
             .hull(t)

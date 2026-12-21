@@ -26,7 +26,7 @@ pub(super) fn boats(state: &SimState) -> Vec<(UnitId, Side, DVec3)> {
         .filter_map(|id| {
             let u = &state.units[id.index()];
             let b = &state.bodies[id.index()];
-            (u.alive && u.kind == UnitKind::Submarine && SubmarineParams::surfaced(b))
+            (u.alive && u.kind == UnitKind::Submarine && state.on_surface(id))
                 .then_some((id, u.side, b.position))
         })
         .collect()

@@ -25,8 +25,8 @@ metres of travel (`simulation/sea-floor.md`, "Sea floor").
 
 Messages and sound: a damaging `SeabedContact` of the player's boat brings "We're taking
 damage, sir!" and its `Damaged` event "Hull damaged, sir!", the damaged compartments' and
-systems' lines and the damage sounds as for collisions, (there is no "shallow waters" line). A boat aground
-pounds and reports new damage every few seconds. Inside
+systems' lines and the damage sounds as for collisions, (there is no "shallow waters" line). A boat driven
+on aground pounds and reports new damage every few seconds; stopped, she lies quiet. Inside
 the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
 `audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
 string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is

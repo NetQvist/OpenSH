@@ -89,8 +89,7 @@ pub fn sensor_ranges(state: &SimState, id: UnitId) -> SensorRanges {
     if !info.alive || info.removed || info.kind == UnitKind::Torpedo {
         return SensorRanges::default();
     }
-    let through_periscope =
-        info.kind == UnitKind::Submarine && state.bodies[id.index()].depth() > SURFACED_MAX_DEPTH;
+    let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(id);
     let a = &state.sensors.acoustic;
     let radar = state
         .sensors
@@ -141,10 +140,9 @@ impl Reach {
             _ => state
                 .damage
                 .hull(id)
-                .and_then(|d| eye_height(info.kind, body, d.height, scope)),
+                .and_then(|d| eye_height(info.kind, body, d.height, state.on_surface(id), scope)),
         };
-        let through_periscope =
-            info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
+        let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(id);
         let cap = unit_eye_cap(state, id, through_periscope);
         let a = &state.sensors.acoustic;
         let hydrophone = a.hydrophone(id).map_or(0.0, |s| s.max_range);

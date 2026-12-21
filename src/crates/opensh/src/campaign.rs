@@ -727,7 +727,7 @@ fn player_surfaced(state: &SimState) -> bool {
     state
         .player()
         .filter(|p| state.units[p.index()].alive)
-        .is_some_and(|p| opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()]))
+        .is_some_and(|p| state.on_surface(p))
 }
 
 /// A contact report of the group `key` in play (its live ships `ids`) at `t` by

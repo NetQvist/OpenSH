@@ -410,7 +410,7 @@ pub fn compute(state: &SimState, out: &mut Impairment) {
         let draft = state.damage.hull(p).map_or(0.0, |d| d.draft);
         let boat = Boat {
             keel: body.depth() + draft,
-            submerged: !crate::physics::SubmarineParams::surfaced(body),
+            submerged: !state.on_surface(p),
             sea: state.seabed.depth_at(body.position.x, body.position.z),
             layer,
             wind: crate::weather::wind_at(state, body.position).unwrap_or(0.0),

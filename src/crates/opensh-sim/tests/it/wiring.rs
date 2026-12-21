@@ -542,6 +542,40 @@ fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent(
 }
 
 #[test]
+fn flood_water_does_not_put_a_surfaced_boat_under() {
+    // Her tanks blown and her engines on the air, she rides low with the water in her: her
+    // decks are awash but she is on the surface, for her crew, guns, sensors and orders.
+    let mut w = World::new(false, 0.0, 30_000.0);
+    let reserve = w.state.damage.reserve_buoyancy(w.boat);
+    w.state
+        .damage
+        .set_system_health(w.boat, opensh_sim::damage::BoatSystem::Pumps, 0.0);
+    w.run(1.0);
+    let mut low = 0;
+    for _ in 0..120 {
+        let n = w.state.damage.compartments(w.boat).len();
+        let short = 0.35 - w.state.damage.flooding(w.boat);
+        for k in 0..n {
+            let water = short.max(0.0) * reserve / n as f64;
+            w.state.damage.add_water(w.boat, k, water);
+        }
+        w.run(1.0);
+        low += u32::from(!SubmarineParams::surfaced(&w.body()));
+        assert!(w.state.on_surface(w.boat), "depth {:.2}", w.body().depth());
+    }
+    eprintln!(
+        "flooded to {:.2} of the reserve: depth {:.2} m, below the surfaced trim for {low} s",
+        w.state.damage.flooding(w.boat),
+        w.body().depth()
+    );
+    assert!(low > 30, "{low}");
+    // Ordered down she is a submerged boat like any other, at once below the line.
+    w.order(Command::Depth(30.0));
+    w.run(60.0);
+    assert!(!w.state.on_surface(w.boat));
+}
+
+#[test]
 fn flooding_makes_the_boat_heavy() {
     // Hold 40 m with `water` of the reserve buoyancy flooded at `telegraph` for 300 s: the
     // keel depth then and the deepest on the way. The pumps clear the water within the

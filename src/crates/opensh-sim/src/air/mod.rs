@@ -46,7 +46,6 @@ use flight::{ATTACK_BANK, Goal, PATROL_BANK};
 
 use crate::ai::Jump;
 use crate::event::{SimEvent, SimEventKind};
-use crate::physics::SubmarineParams;
 use crate::rng::{Stream, unit_random};
 use crate::sensors::acoustic::hostile;
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};

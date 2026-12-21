@@ -48,9 +48,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         // A dived boat has no men at the guns, however she went under (nothing holds a
         // dive; the crews go below as she goes under, `crew`): the guns must be manned
         // again after surfacing.
-        if state.units[i].kind == UnitKind::Submarine
-            && !SubmarineParams::surfaced(&state.bodies[i])
-        {
+        if state.units[i].kind == UnitKind::Submarine && !state.on_surface(id) {
             state.guns.rows[i].manned = [false; 2];
         }
         // Nothing below changes the crew or the mounts' stations: the flak mounts' levels

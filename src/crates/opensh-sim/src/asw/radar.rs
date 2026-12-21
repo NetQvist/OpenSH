@@ -39,7 +39,7 @@ fn echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
         return None;
     };
     let body = &state.bodies[t.index()];
-    let shows = crate::physics::SubmarineParams::surfaced(body)
+    let shows = state.on_surface(t)
         || (p.keel_depth(body) <= p.depths.periscope
             && crate::sensors::periscope::exposure(state, t).is_some());
     if !shows {

@@ -53,7 +53,10 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   0.037 of her hull's hit points, shared by the touching compartments (`POUND_INTERVAL`,
   `POUND_SHARE`, *tuning* to the reference beaching at 10 kn: lost 130-140 s after the
   impact; ours 88 % after the impact, 10 % at 110 s where the reference read 27 %, lost at
-  141 s). Test `real_handling_response_sea_floor`.
+  141 s). Test `real_handling_response_sea_floor`. Only screws driving her further on pound
+  her (`driven_on`): the hit goes with the square of the speed they turn for, whole from
+  10 kn (`POUND_SPEED`, *ours*); lying still, or backing off, she takes none. Test
+  `a_boat_stopped_aground_keeps_her_hull`.
 - *AI ships* ground and take damage by the same rule as the boat (a ship's keel on the
   floor is a hard contact; *ours*: nothing in the data exempts them).
   They keep off the banks instead: docked ships stay at their berths and every AI ship

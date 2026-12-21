@@ -71,7 +71,6 @@ use opensh_vfs::Vfs;
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::{AmmoKind, GunLibrary, GunParams, GunRole};
-use crate::physics::SubmarineParams;
 use crate::rng::{Stream, unit_random};
 use crate::state::{Side, SimState, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};

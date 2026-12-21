@@ -6,7 +6,6 @@ use super::{
     EfficiencyRow, Health,
 };
 use crate::event::{SimEvent, SimEventKind};
-use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
@@ -73,10 +72,7 @@ pub struct Env {
 impl Env {
     /// Reads the boat's state.
     pub fn of(state: &SimState, unit: UnitId) -> Self {
-        let surfaced = state
-            .bodies
-            .get(unit.index())
-            .is_none_or(SubmarineParams::surfaced);
+        let surfaced = state.units.get(unit.index()).is_none() || state.on_surface(unit);
         let mut reloading = [false; 2];
         for t in state.weapons.tubes(unit) {
             if t.reload_seconds > 0.0 {
@@ -655,6 +651,10 @@ impl Crew {
                 .collect()
         };
         self.send_below(&others, true)?;
+        if c.is_gun() {
+            // The watch comes back when the guns are left ([`Self::tick`]).
+            self.watch_below.extend(&others);
+        }
         let mut moved = 0;
         while self.free(c) > 0 {
             let Some(i) = self.best_rating_for(c) else {
@@ -790,14 +790,12 @@ impl Crew {
                     m.alive() && m.crew_type != super::CrewType::Officer
                 })
                 .collect();
-            let mut below = Vec::new();
             for i in watch {
                 if self.send_below(&[i], false).is_err() {
                     break;
                 }
-                below.push(i);
+                self.watch_below.push(i);
             }
-            self.watch_below = below;
         } else if env.surfaced && !guns && self.guns_manned {
             // Manual: when the gun crew is sent below the watch returns.
             for i in std::mem::take(&mut self.watch_below) {

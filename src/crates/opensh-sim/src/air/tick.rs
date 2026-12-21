@@ -340,7 +340,7 @@ pub(super) fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
     use crate::sensors::radar::{EnemyRadarLook, enemy_echo, enemy_rate};
 
     /// A surfaced boat (Axis) at the origin and a patrol aircraft (Allies) `range` m north

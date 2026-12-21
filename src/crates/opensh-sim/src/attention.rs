@@ -439,7 +439,7 @@ pub fn hunted(state: &SimState, player: UnitId) -> bool {
         return false;
     };
     let body = &state.bodies[player.index()];
-    if crate::physics::SubmarineParams::surfaced(body) {
+    if state.on_surface(player) {
         return false;
     }
     if !me.alive {

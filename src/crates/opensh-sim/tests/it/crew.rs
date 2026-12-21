@@ -384,6 +384,27 @@ fn manning_the_guns_sends_the_watch_below_and_back() {
 }
 
 #[test]
+fn the_watch_comes_back_to_an_officer_left_on_the_bridge() {
+    // The officer stays up and leads the guns: with him there the bridge is never empty, so
+    // only the men remembered from the watch come back to it.
+    for gun in [Compartment::DeckGun, Compartment::Flak] {
+        let mut w = world();
+        let mut led = crew();
+        let officer = led.members_in(Compartment::Bridge)[0];
+        led.members[usize::from(officer)].crew_type = CrewType::Officer;
+        w.state.crew.assign(w.boat, led);
+        let watch = c(&w).members_in(Compartment::Bridge);
+        assert_eq!(watch.len(), 4);
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(gun)).unwrap();
+        run(&mut w, 5);
+        assert_eq!(c(&w).members_in(Compartment::Bridge), vec![officer]);
+        crew::apply_command(&mut w.state, w.boat, CrewCommand::ToQuarters(gun)).unwrap();
+        run(&mut w, 1);
+        assert_eq!(c(&w).members_in(Compartment::Bridge), watch);
+    }
+}
+
+#[test]
 fn bridge_and_guns_can_be_manned_together_by_hand() {
     let mut w = world();
     crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::DeckGun)).unwrap();

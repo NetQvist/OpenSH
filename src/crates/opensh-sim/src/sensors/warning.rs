@@ -10,7 +10,6 @@ use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::SURFACED_MAX_DEPTH;
 use super::library::{ElectronicSet, ElectronicsLibrary};
 use crate::air::RadarSet;
 use crate::event::{SimEvent, SimEventKind};
@@ -438,10 +437,7 @@ fn aerial_height(
     set: &ElectronicSet,
     set_on_snorkel: bool,
 ) -> Option<f64> {
-    let body = &state.bodies[id.index()];
-    let h = if state.units[id.index()].kind != UnitKind::Submarine
-        || body.depth() <= SURFACED_MAX_DEPTH
-    {
+    let h = if state.units[id.index()].kind != UnitKind::Submarine || state.on_surface(id) {
         AERIAL_HEIGHT
     } else if set_on_snorkel && state.physics.snorkelling(id) {
         SNORKEL_AERIAL_HEIGHT

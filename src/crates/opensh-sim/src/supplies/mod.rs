@@ -529,8 +529,7 @@ struct Breath {
 /// men aboard breathe towards the packs' use (the wounded and the dead do not).
 fn breathe(state: &mut SimState, id: UnitId) -> Breath {
     let model = state.tuning.air;
-    let body = &state.bodies[id.index()];
-    let fresh = SubmarineParams::surfaced(body) || state.physics.snorkelling(id);
+    let fresh = state.on_surface(id) || state.physics.snorkelling(id);
     let using = !fresh && state.realism.limited_o2;
     let breathing = atmosphere::Breathing {
         type_index: boat_type(state, id),

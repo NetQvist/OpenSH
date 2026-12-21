@@ -36,7 +36,6 @@ use glam::DVec3;
 use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
-use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -309,7 +308,7 @@ pub fn update(state: &mut SimState) {
                     && !u.removed
                     && match u.kind {
                         UnitKind::Ship => true,
-                        UnitKind::Submarine => SubmarineParams::surfaced(&state.bodies[id.index()]),
+                        UnitKind::Submarine => state.on_surface(id),
                         UnitKind::Aircraft => true,
                         _ => false,
                     }
@@ -540,7 +539,7 @@ pub fn beams(state: &SimState) -> Vec<BeamView> {
 mod tests {
     use super::*;
     use crate::land::{LandSiteSpec, site_of};
-    use crate::physics::{HullDims, ShipParams};
+    use crate::physics::{HullDims, ShipParams, SubmarineParams};
     use crate::state::{Body, ClassParams, Side, UnitClass};
 
     fn scene(daylight: f64, boat_x: f64) -> SimState {

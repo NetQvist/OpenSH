@@ -75,9 +75,7 @@ impl CareerRun {
                 // first base within 25 km (the patrol is completed); else Return to base below 100
                 // % realism, "Abandon Career" at 100 %. The patrol is booked in full either way;
                 // only the completed-patrol items need the dock.
-                let afloat = player.is_some_and(|p| {
-                    opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
-                });
+                let afloat = player.is_some_and(|p| state.on_surface(p));
                 if !afloat {
                     return false;
                 }

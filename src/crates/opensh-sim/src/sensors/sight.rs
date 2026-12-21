@@ -282,18 +282,21 @@ pub(crate) fn is_contact(params: &ClassParams) -> bool {
 
 /// An observer's eye: height above the water, or `None` if it cannot see (dead, torpedo,
 /// submarine without a raised periscope above the water: `scope_eye`,
-/// [`periscope::eye`]).
+/// [`periscope::eye`]). A boat that is `up` (`SimState::on_surface`) sees from her bridge,
+/// lower by as much as she rides below her surfaced trim.
 pub(super) fn eye_height(
     kind: UnitKind,
     body: &Body,
     height: f64,
+    up: bool,
     scope_eye: Option<f64>,
 ) -> Option<f64> {
     match kind {
         UnitKind::Ship => Some((0.6 * height).max(BRIDGE_EYE_HEIGHT)),
         UnitKind::Submarine => {
-            if body.depth() <= SURFACED_MAX_DEPTH {
-                Some(BRIDGE_EYE_HEIGHT)
+            if up {
+                let low = (body.depth() - SURFACED_MAX_DEPTH).max(0.0);
+                Some((BRIDGE_EYE_HEIGHT - low).max(1.0))
             } else {
                 scope_eye
             }

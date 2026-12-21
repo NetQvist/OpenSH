@@ -1,7 +1,7 @@
 use super::*;
 use crate::guns::AmmoDamage;
 use crate::guns::data::{AmmoSlot, ShellParams};
-use crate::physics::{HullDims, ShipParams};
+use crate::physics::{HullDims, ShipParams, SubmarineParams};
 use crate::state::{Body, ClassParams, UnitClass};
 
 fn gun(name: &str, role: GunRole) -> GunParams {

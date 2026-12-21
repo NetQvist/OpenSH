@@ -117,8 +117,9 @@ pub const FRICTION_TIME: f64 = 20.0;
 /// Rate at which a boat on the floor turns onto the floor's slope (°/s; faster than her
 /// planes can pitch her, so the floor wins). *Guess.*
 pub const PITCH_RATE: f64 = 5.0;
-/// A submarine aground (her way stopped by the floor) pounds on it: every this many
-/// seconds (s) a hit on the touching compartments ([`POUND_SHARE`]). *Tuning*: a VIIC run
+/// A submarine aground (her way stopped by the floor) pounds on it while her screws drive
+/// her on ([`driven_on`]): every this many seconds (s) a hit on the touching compartments
+/// ([`POUND_SHARE`]). Lying still, or backing off, she takes none. *Tuning*: a VIIC run
 /// onto a beach at 10 kn reports new damage every few seconds, reads 27 % hull integrity
 /// about 110 s after the impact and is lost ("destroyed by collision") 130-140 s after it.
 pub const POUND_INTERVAL: f64 = 5.0;
@@ -127,6 +128,10 @@ pub const POUND_INTERVAL: f64 = 5.0;
 /// she founders soon after (lost about 140 s after it; the 27 % at 110 s reads about 10 %
 /// here, the loss time ranked first).
 pub const POUND_SHARE: f64 = 0.037;
+/// The speed (m/s) her screws drive at in the run the pounding is fitted to: 10 kn. A slower
+/// drive pounds with the square of its speed, as the blow's energy goes; a faster one no
+/// harder (*ours*).
+pub const POUND_SPEED: f64 = 10.0 * crate::physics::KNOT;
 /// Height above the floor that ends a contact (m): the next touch is a new contact.
 pub const CLEAR_MARGIN: f64 = 0.5;
 /// A keel within this of the floor is touching it (friction, held up; m).
@@ -154,7 +159,7 @@ struct Row {
     /// `None` until first sampled; `Some(true)` while exempt (below the floor at the
     /// first sample and never clear since).
     exempt: Option<bool>,
-    /// Seconds a surfaced boat has lain aground ([`POUND_INTERVAL`]).
+    /// Seconds a boat aground has been driven on ([`POUND_INTERVAL`]).
     aground_for: f64,
 }
 
@@ -381,6 +386,7 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
             row.contact = false;
         }
         row.aground = false;
+        row.aground_for = 0.0;
         state.seabed.rows[i] = row;
         return;
     }
@@ -419,7 +425,12 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     let touching: Vec<usize> = (0..3)
         .filter(|&k| pen[k].is_some_and(|p| p >= worst - 0.3))
         .collect();
-    let pound = if h.submarine && stopped && !new {
+    let driven = if h.submarine && stopped && !new {
+        driven_on(state, id, ahead)
+    } else {
+        0.0
+    };
+    let pound = if driven > 0.0 {
         row.aground_for += DT;
         row.aground_for >= POUND_INTERVAL
     } else {
@@ -432,7 +443,7 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     state.bodies[i] = body;
     state.seabed.rows[i] = row;
     if pound && !touching.is_empty() {
-        pound_hit(state, id, &touching, events);
+        pound_hit(state, id, &touching, driven, events);
     }
     if !new {
         return;
@@ -508,10 +519,38 @@ fn settle(
     (aground, wall)
 }
 
-/// One pounding hit of a surfaced boat aground ([`POUND_INTERVAL`]) on the `touching`
-/// stations.
-fn pound_hit(state: &mut SimState, id: UnitId, touching: &[usize], events: &mut Vec<SimEvent>) {
-    let charge = POUND_SHARE * state.damage.hull_hit_points(id);
+/// How hard boat `id`'s screws drive her onto the floor at her bow (`ahead`) or her stern,
+/// as a share (0..1) of the pounding at [`POUND_SPEED`]: their revolutions' speed squared;
+/// 0 with the shafts standing or turning her off.
+fn driven_on(state: &SimState, id: UnitId, ahead: bool) -> f64 {
+    let ClassParams::Submarine(p) = &state.class_of(id).params else {
+        return 0.0;
+    };
+    let diesels = state.physics.diesels_running(id);
+    let top = if diesels {
+        p.ship.max_speed()
+    } else {
+        p.electric.max_speed
+    };
+    let rated = p.rated_rpm(diesels);
+    if rated <= 0.0 {
+        return 0.0;
+    }
+    let speed = top * state.physics.shaft_rpm(id) / rated;
+    let onto = if ahead { speed } else { -speed };
+    (onto.max(0.0) / POUND_SPEED).powi(2).min(1.0)
+}
+
+/// One pounding hit of a boat aground ([`POUND_INTERVAL`]) on the `touching` stations, her
+/// screws driving her on with the share `driven` ([`driven_on`]).
+fn pound_hit(
+    state: &mut SimState,
+    id: UnitId,
+    touching: &[usize],
+    driven: f64,
+    events: &mut Vec<SimEvent>,
+) {
+    let charge = POUND_SHARE * driven * state.damage.hull_hit_points(id);
     let n = touching.len() as f64;
     let compartments = damage::BOAT_COMPARTMENTS.len();
     for &k in touching {
