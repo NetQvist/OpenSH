@@ -1,41 +1,33 @@
-use super::boat::creak_state;
+use super::boat::{creak_depth, creak_heard};
 use super::loops::{Loop, own_loop, unit_loop};
 use super::*;
 
 #[test]
-fn creaks_only_inside_and_by_depth() {
-    // A healthy stock Type VIIC: effective crush depth 346 m (the `.zon` hull's; the stress
-    // is the keel depth's share of it, so the levels begin at about 115, 173 and 231 m).
+fn creaks_by_reference_depth_heard_only_inside() {
+    use opensh_audio::creaks::creak_level;
+    // A gauge datum of 4.8 m (stock Type VIIC's surfaced draught): the schedule takes the
+    // reference point's depth, 4.8 m above the keel.
     let mut p = opensh_sim::snapshot::PlayerView {
         surfaced: false,
-        keel_depth: 120.0,
-        crush_depth: Some(346.0),
+        keel_depth: 104.0,
+        depths: opensh_sim::physics::Depths {
+            keel: 4.8,
+            ..Default::default()
+        },
         ..Default::default()
     };
-    let creaks = HullCreaks::new(
-        CreakConfig {
-            reference_depth: 1.0,
-            ..CreakConfig::default()
-        },
-        1,
-    );
-    let level = |s: Option<HullState>| s.map(|s| creaks.level(creaks.stress(&s)));
-    // Inside: level 2 between about 115 and 173 m.
-    assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(2));
-    // Outside the hull (deck, external camera) or time compressed: nothing.
-    assert_eq!(creak_state(&p, 1.0, 0.0, false, 1), None);
-    assert_eq!(creak_state(&p, 1.0, 0.0, true, 2), None);
-    // At 240 m: the worst level.
-    p.keel_depth = 240.0;
-    assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(4));
-    // Half the hull gone (crush depth 10 + 336 / 2 = 178 m): 120 m now creaks at the
-    // worst level too.
-    p.keel_depth = 120.0;
-    p.crush_depth = Some(178.0);
-    assert_eq!(level(creak_state(&p, 0.5, 0.0, true, 1)), Some(4));
-    // Surfaced: nothing.
-    p.surfaced = true;
-    assert_eq!(creak_state(&p, 1.0, 0.0, true, 1), None);
+    assert!((creak_depth(&p) - 99.2).abs() < 1e-9);
+    assert_eq!(creak_level(creak_depth(&p) as f32), 1);
+    p.keel_depth = 105.0;
+    assert_eq!(creak_level(creak_depth(&p) as f32), 2);
+    // At periscope depth (12 m keel) the reference point is shallower than the 8 m idle depth.
+    p.keel_depth = 12.0;
+    assert_eq!(creak_level(creak_depth(&p) as f32), 0);
+    assert!(creak_depth(&p) < f64::from(opensh_audio::creaks::IDLE_DEPTH));
+    // Heard only from inside the hull and at 1×.
+    assert!(creak_heard(true, 1));
+    assert!(!creak_heard(false, 1));
+    assert!(!creak_heard(true, 2));
 }
 
 fn lp(name: &str) -> Loop {

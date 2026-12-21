@@ -10,7 +10,7 @@
 | `mp3` | `Mp3Reader`: pull decoder over `symphonia` (MP3 only, MPL-2.0). |
 | `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`; device and null backends) or on the caller's thread (`fill`: the offline backend keeps its pumps and `Audio::pump_streams` fills them before each render, so an offline mix with music or other streams is the same every run; `step` by hand); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
 | `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, random pick (repeats allowed) or sequence, streamed tracks, equal-power cross-fades (`crossfade_gains`). |
-| `creaks` | `HullCreaks` (seeded scheduler: depth, dive rate, damage -> level 1..4 and timing) and `CreakSounds` (the four files). |
+| `creaks` | `HullCreaks` (seeded schedule: reference-point depth -> level 1..4 by fixed steps, a growing interval, the playlist pick; `creak_level`, `interval_range`, `pick_level`) and `CreakSounds` (the four files and the playlist record's volume). |
 | `spatial` | `Listener`, `distance_gain` (with the roll-off factor, `ROLLOFF_AIR` / `ROLLOFF_WATER`), `pan`/`pan_gains`, `doppler`, `cutoff`/`lowpass_coefficient`, `occlusion_gain` — pure functions. |
 | `mixer` | `Mixer` (audio thread) + `MixerLink` (game side): `Command`s in, `Event::Finished` out through `rtrb` rings. |
 | `audio` | `Audio`: the game-thread API and the backends. |
@@ -44,10 +44,10 @@ music.play_file(&mut audio, &bank.resolve("Menu_Master LOOP.ogg").unwrap(), true
 let id = audio.play_stream(&path, StreamParams { looping: true, ..Default::default() })?;
 audio.stream_info(id);                                   // queued seconds, underruns, ended
 
-// Hull creaks: the game feeds depth, dive rate and damage.
-let mut creaks = HullCreaks::new(CreakConfig { test_depth: 100.0, ..Default::default() }, seed);
+// Hull creaks: the game feeds the reference point's depth every frame, wherever the player listens.
+let mut creaks = HullCreaks::new(seed);
 let sounds = CreakSounds::from_bank(&bank);
-if let Some(c) = creaks.update(dt, &HullState { depth, depth_rate, damage }) { sounds.play(&mut audio, &c); }
+if let Some(c) = creaks.update(dt, reference_depth) { if inside { sounds.play(&mut audio, &c); } }
 ```
 
 - `PlayParams` defaults to the table's values; it can override loop, bus, delay, add a

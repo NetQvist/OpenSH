@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec3, Vec3};
-use opensh_audio::creaks::{Creak, CreakConfig, CreakSounds, HullCreaks, HullState};
+use opensh_audio::creaks::{Creak, CreakSounds, HullCreaks};
 use opensh_audio::limit::{Decision, LimitSettings, LimitStats, OneShot, OneShotLimiter};
 use opensh_audio::music::{MusicPlayer, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
@@ -466,15 +466,7 @@ impl GameAudio {
             dive: None,
             surface_change: None,
             creak_sounds,
-            // The reference depth is set per update from the boat's crush depth (see
-            // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
-            creaks: HullCreaks::new(
-                CreakConfig {
-                    reference_depth: 1.0,
-                    ..CreakConfig::default()
-                },
-                seed ^ 0x0C2E_A4C5,
-            ),
+            creaks: HullCreaks::new(seed ^ 0x0C2E_A4C5),
             creak_last: None,
         }
     }
