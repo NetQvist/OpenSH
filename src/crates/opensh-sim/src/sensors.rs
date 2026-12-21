@@ -79,10 +79,9 @@ pub(crate) const PERISCOPE_MARGIN: f64 = 0.5;
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
 /// Visible height of a ship's silhouette as a share of its mast height.
 const SHIP_SILHOUETTE: f64 = 0.4;
-/// An aircraft's visual range is capped at its visual set's range (m): the stock
-/// `AI_Visual` set of `AI_Sensors.dat` (`MaxRange` 8000, which every stock aircraft's
-/// `.sns` links); only the fallback when the set's own value is missing
-/// ([`VisualConfig::aircraft_range`]).
+/// The visual range (m) of an aircraft without a visual record of its own while the data's
+/// value is missing ([`VisualConfig::aircraft_range`]): stock's `AI_Visual` set
+/// (`AI_Sensors.dat`, `MaxRange` 8000).
 pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
 /// A held contact in sight is re-evaluated every this many ticks (staggered by observer and
 /// target), and taken as still in sight in between: a contact leaving sight is noticed up to
@@ -183,11 +182,12 @@ pub struct VisualConfig {
     /// `AI_Sensors.dat` (`MinHeight`; stock 0, OAE and GWX 0.1); it hides a periscope head
     /// just breaking the surface.
     pub ai_min_height: f64,
-    /// Longest range an aircraft's eyes see (m): the `AI_Visual` set of `AI_Sensors.dat`
-    /// (`MaxRange`, which every aircraft's `.sns` links; stock 8000).
+    /// Longest range the eyes of an aircraft without a visual record of its own see (m): the
+    /// `AI_Visual` set of `AI_Sensors.dat` (`MaxRange`; stock 8000). An aircraft whose
+    /// `.sns` links a record sees with that one (`sight::ai_eye`).
     pub aircraft_range: f64,
-    /// Longest range every AI lookout sees (m): the `AI_Visual` set's `MaxRange` (stock
-    /// 8000, OAE 9000, GWX 17000).
+    /// Longest range an AI lookout without a visual record of its own sees (m): the
+    /// `AI_Visual` set's `MaxRange` (stock 8000, OAE 9000, GWX 17000).
     pub ai_range: f64,
     /// Longest range the player's bridge watch sees (m): the `Visual` set of `Sensors.dat`
     /// (`MaxRange`; stock 8000, OAE and GWX 16000).

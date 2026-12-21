@@ -33,12 +33,13 @@ use crate::state::{ClassParams, UnitClass};
 /// AI sensor library (`obj_Sensor` bodies).
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
 /// The AI sensor libraries a unit's `.sns` may link a visual record from (the packs add
-/// two to the stock one). The packs' wolfpack
-/// library holds the wolfpack visual record ([`AiEye::is_pack_record`]).
-pub const AI_SENSOR_LIBRARIES: [&str; 3] = [
+/// two to the stock one, GWX its airborne torpedoes' with a torpedo bomber's own eyes). The
+/// packs' wolfpack library holds the wolfpack visual record ([`AiEye::is_pack_record`]).
+pub const AI_SENSOR_LIBRARIES: [&str; 4] = [
     AI_SENSORS_DAT,
     "data/Library/AI_Sensors_WP.dat",
     "data/Library/AI_Sensors_SB.dat",
+    "data/Library/AiRTorp&Fido_v2.dat",
 ];
 
 /// An AI visual record (`obj_Sensor` `Type` 0): a class's own eyes when its `.sns` links
@@ -616,11 +617,11 @@ impl AswLibrary {
             // takes its kind's one place as it is set up, so the last wins; A? the order);
             // a class none of whose links finds a record (none linked, or a name no library
             // holds, as OAE's `M_Visual`) gets the default eyes
-            // (`documentation/simulation/sensors.md`; A? for links that find nothing). Ships and AI
-            // boats only; aircraft keep theirs.
+            // (`documentation/simulation/sensors.md`; A? for links that find nothing). Ships, AI
+            // boats and aircraft alike.
             if matches!(
                 class.params,
-                ClassParams::Ship(_) | ClassParams::Submarine(_)
+                ClassParams::Ship(_) | ClassParams::Submarine(_) | ClassParams::Aircraft(_)
             ) {
                 let eye = select_equipment(&bytes, &options)
                     .iter()

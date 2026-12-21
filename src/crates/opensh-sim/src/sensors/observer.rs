@@ -78,8 +78,8 @@ struct Observer<'a> {
     unlimited: bool,
     observer_visibility: Option<f64>,
     observer_sea: f64,
-    /// The eye's band (m): its set's range; an enemy ship's or boat's own record's, with
-    /// the lowest target top it sees and its own sensitivity (`sight::ai_eye`).
+    /// The eye's band (m): its set's range; an enemy unit's own record's, with the lowest
+    /// target top it sees and its own sensitivity (`sight::ai_eye`).
     cap: f64,
     min_range: f64,
     min_height: f64,
@@ -126,8 +126,8 @@ impl<'a> Observer<'a> {
         let aircraft_observer = info.kind == UnitKind::Aircraft;
         let ai_observer = !info.player;
         let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(observer);
-        // An enemy ship or boat sees with the visual record its `.sns` links.
-        let own_eye = (ai_observer && !aircraft_observer).then(|| ai_eye(state, observer));
+        // An enemy ship, boat or aircraft sees with the visual record its `.sns` links.
+        let own_eye = ai_observer.then(|| ai_eye(state, observer));
         let eye = match state.damage.hull(observer) {
             // A unit out of play looks at nothing: its contacts fade as out of sight
             // (`detail`).

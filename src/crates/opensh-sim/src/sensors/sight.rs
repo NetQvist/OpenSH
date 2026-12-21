@@ -163,9 +163,10 @@ impl VisualConfig {
         c
     }
 
-    /// The longest range an observer's eyes reach (m): an AI lookout is capped by the
-    /// `AI_Visual` set, an aircraft by its own set, the player's bridge watch (a boat not
-    /// looking through a periscope) by the `Visual` set, a periscope by its set.
+    /// The longest range an observer's eyes reach (m): an AI lookout without a record of its
+    /// own ([`ai_eye`]) is capped by the `AI_Visual` set, an aircraft by its value too, the
+    /// player's bridge watch (a boat not looking through a periscope) by the `Visual` set, a
+    /// periscope by its set.
     pub(super) fn eye_cap(&self, player: bool, aircraft: bool, through_periscope: bool) -> f64 {
         let mut cap = f64::INFINITY;
         if !player {
@@ -183,9 +184,10 @@ impl VisualConfig {
     }
 }
 
-/// An enemy ship's or boat's eyes: band (m), lowest target top (m), `MinSurface` (m²), own sensitivity (0:
-/// `Sim.cfg`'s), bearing limits (radians off the bow, both sides) and whether the record is
-/// the packs' wolfpack record (`pack_eye`, known by its range).
+/// An enemy ship's, boat's or aircraft's eyes: band (m), lowest target top (m),
+/// `MinSurface` (m²), own sensitivity (0: `Sim.cfg`'s), bearing limits (radians off the bow,
+/// both sides) and whether the record is the packs' wolfpack record (`pack_eye`, known by
+/// its range).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct AiEyeLimits {
     pub(super) band: (f64, f64),
@@ -196,14 +198,16 @@ pub(super) struct AiEyeLimits {
     pub(super) pack: bool,
 }
 
-/// The eyes of enemy unit `id` (not an aircraft): the visual record its `.sns` links on
-/// the date, or the default eyes (`documentation/simulation/sensors.md`; each
-/// class's own record, the packs' wolfpack record too, which sees by its own rule where the
-/// profile gives one, `pack_eye`), `AI_Visual`'s values without a fit. Always some: a unit
-/// left without eyes gets the default ones.
+/// The eyes of enemy unit `id`, a ship, boat or aircraft alike: the visual record its `.sns`
+/// links on the date, or the default eyes (`documentation/simulation/sensors.md`; each
+/// class's own record, OAE's longer one of its aircraft and the packs' wolfpack record too,
+/// which sees by its own rule where the profile gives one, `pack_eye`), `AI_Visual`'s values
+/// without a fit. Always some: a unit left without eyes gets the default ones.
 pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
     use crate::asw::data::EyeFit;
     let cfg = &state.sensors.visual;
+    let aircraft = state.units[id.index()].kind == UnitKind::Aircraft;
+    let widest = cfg.eye_cap(false, aircraft, false);
     match state.asw.rows.get(id.index()).map(|r| &r.eye) {
         Some(EyeFit::Own(e)) => Some(AiEyeLimits {
             band: e.band,
@@ -214,27 +218,26 @@ pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
             pack: e.is_pack_record(),
         }),
         _ => Some(AiEyeLimits {
-            band: (cfg.ai_min_range, cfg.ai_range),
+            band: (cfg.ai_min_range, widest),
             min_height: cfg.ai_min_height,
             min_surface: 0.0,
             sensitivity: cfg.ai_sensitivity,
             bearings: (0.0, std::f64::consts::PI),
-            pack: super::pack_eye::is_pack_record(cfg.ai_range),
+            pack: super::pack_eye::is_pack_record(widest),
         }),
     }
 }
 
-/// The end of unit `id`'s eye band (m; [`VisualConfig::eye_cap`], an enemy ship's or
-/// boat's own record's [`ai_eye`], 0 when it has none); the data's long contact range
-/// where nothing caps it.
+/// The end of unit `id`'s eye band (m; [`VisualConfig::eye_cap`], an enemy unit's own
+/// record's [`ai_eye`], 0 when it has none); the data's long contact range where nothing
+/// caps it.
 pub(super) fn unit_eye_cap(state: &SimState, id: UnitId, through_periscope: bool) -> f64 {
     let info = &state.units[id.index()];
     let cfg = &state.sensors.visual;
-    let aircraft = info.kind == UnitKind::Aircraft;
-    let cap = if !info.player && !aircraft {
-        ai_eye(state, id).map_or(0.0, |e| e.band.1)
+    let cap = if info.player {
+        cfg.eye_cap(true, info.kind == UnitKind::Aircraft, through_periscope)
     } else {
-        cfg.eye_cap(info.player, aircraft, through_periscope)
+        ai_eye(state, id).map_or(0.0, |e| e.band.1)
     };
     if cap.is_finite() {
         cap
