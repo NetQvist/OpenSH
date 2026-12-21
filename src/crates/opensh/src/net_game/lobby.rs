@@ -320,6 +320,94 @@ pub fn ui_settings(s: &opensh_net::SessionSettings) -> ui::SessionSettings {
     }
 }
 
+/// The generated battle's page in the data's layout (`opensh_ui::LAYOUT_PATH`).
+pub const GENERATED_PAGE: &str = "Page Net Mission Settings";
+
+/// The rows of the generated battle page's selectors, one list per
+/// [`ui::GeneratedField`] (in `GeneratedField::ALL` order): each selector's `TextID<n>`
+/// worded in `lang`'s menu strings, as the page shows them (*data*: the layout's page
+/// "Page Net Mission Settings", the same in every set). Empty lists where the data has no
+/// such selector.
+pub fn generated_rows(vfs: &Vfs, lang: &str) -> Vec<Vec<String>> {
+    let empty = vec![Vec::new(); ui::GeneratedField::ALL.len()];
+    let Ok(bytes) = vfs.read(opensh_ui::LAYOUT_PATH) else {
+        return empty;
+    };
+    let layout = opensh_formats::menu::MenuLayout::parse(&bytes);
+    let Some(page) = layout
+        .pages
+        .iter()
+        .find(|p| p.name.trim().eq_ignore_ascii_case(GENERATED_PAGE))
+        .map(|p| p.page)
+    else {
+        return empty;
+    };
+    let strings = opensh_ui::assets::load_strings(vfs, lang);
+    ui::GeneratedField::ALL
+        .iter()
+        .map(|f| {
+            layout
+                .items
+                .iter()
+                .find(|i| {
+                    i.id.page() == page
+                        && !i.text_ids.is_empty()
+                        && i.name
+                            .as_deref()
+                            .is_some_and(|n| n.trim().eq_ignore_ascii_case(f.layout_name()))
+                })
+                .map(|i| {
+                    i.text_ids
+                        .iter()
+                        .map(|&t| strings.get(t).unwrap_or_default().trim().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The pages' generated choices of the session's `c`, worded with the data's selector
+/// `rows` ([`generated_rows`]): every machine's room words the host's battle the same, in
+/// its own language (the year as a number where its selector has no row for it).
+pub fn generated_ui(
+    c: &opensh_net::GeneratedChoices,
+    rows: &[Vec<String>],
+) -> ui::GeneratedChoices {
+    use ui::GeneratedField as F;
+    let year = c.year_month / 100;
+    let year_row = year.saturating_sub(opensh_campaign::generated::FIRST_YEAR) as usize;
+    let month_row = (c.year_month % 100).saturating_sub(1) as usize;
+    let mut out = ui::GeneratedChoices::default();
+    for f in F::ALL {
+        let row = match f {
+            F::Year => year_row,
+            F::Month => month_row,
+            F::TimeOfDay => usize::from(c.time_of_day),
+            F::Sea => usize::from(c.sea_state),
+            F::Precipitation => usize::from(c.precipitation),
+            F::TargetType => usize::from(c.target_type),
+            F::TargetSize => usize::from(c.target_size),
+            F::EscortSize => usize::from(c.escort_size),
+            F::EscortExperience => usize::from(c.escort_experience),
+            F::AirCover => usize::from(c.air_cover),
+            F::Range => usize::from(c.range),
+        };
+        let text = rows
+            .get(f as usize)
+            .and_then(|r| r.get(row))
+            .filter(|t| !t.is_empty())
+            .cloned();
+        out.picks[f as usize] = row;
+        out.labels[f as usize] = match (f, text) {
+            (_, Some(t)) => t,
+            (F::Year, None) => year.to_string(),
+            (_, None) => String::new(),
+        };
+    }
+    out
+}
+
 /// The crew grade of the session's number.
 pub fn grade(n: u8) -> ui::CrewGrade {
     ui::CrewGrade::ALL[usize::from(n.min(2))]
@@ -352,6 +440,43 @@ pub fn chat_allowed(free_chat: bool, in_battle: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_machine_words_the_generated_battle_from_the_session() {
+        use ui::GeneratedField as F;
+        let mut rows = vec![Vec::new(); F::ALL.len()];
+        rows[F::Year as usize] = (1939..1945).map(|y| y.to_string()).collect();
+        rows[F::Month as usize] = ["January", "February", "March", "April", "May", "June"]
+            .map(String::from)
+            .to_vec();
+        rows[F::TimeOfDay as usize] = vec!["5am-9am".into(), "9am-6pm".into()];
+        rows[F::TargetType as usize] = vec!["Convoy".into(), "Task force".into()];
+        let c = opensh_net::GeneratedChoices {
+            year_month: 194_206,
+            time_of_day: 1,
+            target_type: 0,
+            range: 2,
+            ..Default::default()
+        };
+        let g = generated_ui(&c, &rows);
+        assert_eq!(g.year(), Some(1942));
+        assert_eq!(g.label(F::Month), "June");
+        assert_eq!(g.label(F::TimeOfDay), "9am-6pm");
+        assert_eq!(g.label(F::TargetType), "Convoy");
+        assert_eq!(g.pick(F::Range), 2);
+        // Back to the session: the same battle.
+        assert_eq!(generated_choices(&g, c.seed), c);
+        // Without the data's rows the year still shows; the rest stays empty.
+        let bare = generated_ui(&c, &[]);
+        assert_eq!(bare.year(), Some(1942));
+        assert_eq!(bare.label(F::Month), "");
+        assert_eq!(generated_choices(&bare, c.seed), c);
+        // No selectors without the data.
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+        let none = generated_rows(&vfs, "en");
+        assert_eq!(none.len(), F::ALL.len());
+        assert!(none.iter().all(Vec::is_empty));
+    }
 
     #[test]
     fn settings_go_to_the_session_and_back() {

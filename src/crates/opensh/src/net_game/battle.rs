@@ -487,6 +487,45 @@ mod tests {
     }
 
     #[test]
+    fn a_peers_mission_name_only_picks_from_this_machines_list() {
+        // The session's mission is a name each machine looks up in its own list of the
+        // data's multiplayer missions; a name that reads as a path picks nothing and
+        // nothing is opened by it (no file of a battle is ever named by a peer: the start
+        // carries the mission as text, and a battle writes no file).
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+        let rules = opensh_net::GameRules::default();
+        let (fidelity, _) = super::super::lobby::outcome_of(&rules).unwrap();
+        for name in [
+            "../../Campaign/Campaign",
+            "data/Cfg/Main.cfg",
+            "C:/Windows/x",
+            "..\\x",
+        ] {
+            let spec = BattleSpec {
+                mode: GameMode::Mission(name.into()),
+                difficulty: Difficulty::Normal,
+                lang: "en".into(),
+                seed: 1,
+                players: vec![Player {
+                    id: PlayerId(0),
+                    class: None,
+                    crew: None,
+                }],
+                unlimited_torpedoes: false,
+                rules: rules.clone(),
+            };
+            let err = mission_text(&vfs, &spec, generated::Composition::of(&fidelity))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("no multiplayer mission"), "{name}: {err}");
+        }
+        assert!(
+            scenario_of(&vfs, "", 1).is_err(),
+            "no battle without its text"
+        );
+    }
+
+    #[test]
     fn generated_choices_carry_over() {
         let c = opensh_net::GeneratedChoices {
             year_month: 194_103,

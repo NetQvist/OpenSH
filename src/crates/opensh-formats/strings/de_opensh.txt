@@ -725,3 +725,5 @@
 
 ; Replay list: the seek bar (91900-91929)
 91900=Ab %s von %s
+; Mehrspieler-Gefechte (91990-91999): der Host wartet nicht laenger auf einen stummen Mitspieler
+91990=Ein Spieler hat %d s lang nichts gesendet: das Gefecht geht weiter, ohne auf ihn zu warten.

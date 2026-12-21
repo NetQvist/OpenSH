@@ -1,14 +1,18 @@
 //! Multiplayer (`opensh::net_game`) over loopback on the stock data: a host and a
 //! client, each with its own simulation thread in lockstep, play a multiplayer mission
 //! with two seats; orders come from both sides; the state hashes stay equal and the
-//! client's orders move its boat on both machines. A disturbed client resyncs. Ignored by
-//! default; run from `src/` with `OPENSH_DATA`:
+//! client's orders move its boat on both machines. A disturbed client resyncs. Four
+//! machines play a generated battle with every outcome-changing setting agreed (and a data
+//! mission with four seats), chat across them is cut to its limit, and a player leaving
+//! mid-battle, the host too, ends it cleanly for the rest. Ignored by default; run from
+//! `src/` with `OPENSH_DATA`:
 //! `cargo test -p opensh --profile realtest --test it -- --ignored real_multiplayer`.
 
 use std::time::{Duration, Instant};
 
 use opensh::net_game::battle::Prep;
 use opensh::net_game::headless::{ClientLobby, HostLobby, Machine};
+use opensh::net_game::pump::News;
 use opensh::net_game::{NetControl, NetStatus};
 use opensh::sim_thread::SimControl;
 use opensh_net::{GameMode, SessionSettings};
@@ -344,6 +348,283 @@ fn real_multiplayer_runs_at_the_asked_compression() {
         assert!(
             h.mismatches == 0 && c.mismatches == 0 && h.resyncs == 0 && c.resyncs == 0,
             "no mismatch or resync"
+        );
+    }
+}
+
+/// A host and `n - 1` joined clients in the battle of `settings`, each asking for
+/// `compression`; the host first, then the clients in join order.
+fn group(prep: &Prep, settings: SessionSettings, n: usize, compression: u32) -> Vec<Machine> {
+    let lobby = HostLobby::open(prep.clone(), "127.0.0.1:0", settings, "host").unwrap();
+    let address = format!("127.0.0.1:{}", lobby.port());
+    let clients: Vec<_> = (1..n)
+        .map(|i| {
+            let (prep, address) = (prep.clone(), address.clone());
+            std::thread::spawn(move || {
+                let lobby = ClientLobby::join(prep, &address, &format!("client{i}"), "").unwrap();
+                let start = lobby.wait_start(Duration::from_secs(300)).unwrap();
+                lobby.machine(&start, compression).unwrap()
+            })
+        })
+        .collect();
+    lobby.wait_ready(n, Duration::from_secs(60)).unwrap();
+    let start = lobby.start("en", 7, 0).unwrap();
+    assert_eq!(start.seats.len(), n);
+    let mut all = vec![lobby.machine(&start, compression).unwrap()];
+    all.extend(clients.into_iter().map(|c| c.join().unwrap()));
+    let boats: std::collections::BTreeSet<_> = all.iter().map(|m| m.me).collect();
+    assert_eq!(boats.len(), n, "each machine has its own boat");
+    all
+}
+
+/// Runs every machine to `end`, calling `act(index, machine, snapshot)` on every new
+/// snapshot of each; their end statuses and last snapshots.
+fn run_all(
+    ms: &mut [Machine],
+    end: Tick,
+    mut act: impl FnMut(usize, &Machine, &Snapshot),
+) -> (Vec<NetStatus>, Vec<Snapshot>) {
+    for m in ms.iter() {
+        m.send(SimControl::Net(NetControl::StopAt(end)));
+    }
+    let deadline = Instant::now() + Duration::from_secs(900);
+    let mut seen = vec![None; ms.len()];
+    loop {
+        for (i, m) in ms.iter_mut().enumerate() {
+            if let Some(s) = m.latest()
+                && seen[i] != Some(s.tick)
+            {
+                seen[i] = Some(s.tick);
+                act(i, m, &s);
+            }
+        }
+        let status: Vec<NetStatus> = ms.iter().map(|m| m.status().unwrap()).collect();
+        if status.iter().all(|s| s.tick >= end.0) {
+            std::thread::sleep(Duration::from_millis(100));
+            let snaps = ms
+                .iter_mut()
+                .map(|m| (*m.latest().unwrap()).clone())
+                .collect();
+            return (status, snaps);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "ticks {:?} of {}",
+            status.iter().map(|s| s.tick).collect::<Vec<_>>(),
+            end.0
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The game rules of the four-player battle: OpenSH+ with the deadly escorts, one extra
+/// set apart from the profile (the search composition, not the preset), one switch off and
+/// one tunable override.
+fn agreed_rules() -> opensh_net::GameRules {
+    use opensh_sim::fidelity::{EscortDoctrine, Fidelity, Profile, Switch};
+    let mut fidelity = Fidelity::new(Profile::OpenShPlus);
+    fidelity.escorts = EscortDoctrine::Hard;
+    fidelity.set(Switch::GeneratedMissionPreset, false);
+    fidelity.set(Switch::MerchantFlight, false);
+    let tunables = opensh_sim::tunables::Tunables::parse("guns.ai_ranging_volleys = 20\n").unwrap();
+    opensh::net_game::lobby::game_rules(&fidelity, &tunables)
+}
+
+/// The chat lines a machine's battle news holds.
+fn chat_of(m: &Machine) -> Vec<String> {
+    m.inbox
+        .take()
+        .into_iter()
+        .filter_map(|n| match n {
+            News::Chat { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Four machines on a generated battle by the search, with the session's difficulty,
+/// unlimited torpedoes and game rules (profile, escort doctrine, switches, a tunable) the
+/// host's: a minute at ×8 with a client knocked out of step (it resyncs) and a chat line
+/// over 64 KB from another; every machine ends with the same whole state and results, and
+/// every machine gets the line cut to its limit.
+#[test]
+#[ignore]
+fn real_multiplayer_four_players_on_a_generated_battle_stay_in_step() {
+    let Some(prep) = prep() else {
+        return;
+    };
+    let settings = SessionSettings {
+        name: "four".into(),
+        max_players: 4,
+        difficulty: opensh_net::Difficulty::Realistic,
+        mode: GameMode::Generated(opensh::net_game::lobby::default_generated(11)),
+        unlimited_torpedoes: true,
+        free_chat: true,
+        rules: agreed_rules(),
+        ..SessionSettings::default()
+    };
+    let t = Instant::now();
+    let mut ms = group(&prep, settings, 4, COMPRESSION);
+    println!("four players ready in {:.1?}", t.elapsed());
+    let disturbed = ms[2].me.unwrap();
+    let end = Tick(ms[0].start.0 + 60 * 20);
+    let long = "x".repeat(100 * 1024);
+    let (mut said, mut knocked) = (false, false);
+    let (status, _) = run_all(&mut ms, end, |i, m, s| {
+        let at = s.tick.0 - m.start.0;
+        if i == 1 && !said && at >= 200 {
+            m.chat(&long);
+            said = true;
+        }
+        if i == 2 && !knocked && at >= 300 {
+            m.send(SimControl::Net(NetControl::Disturb(disturbed)));
+            knocked = true;
+        }
+    });
+    println!("four players: {status:?}");
+    let first = status[0];
+    for (i, s) in status.iter().enumerate() {
+        assert_eq!(s.tick, first.tick, "machine {i}");
+        assert_eq!(
+            s.full_hash, first.full_hash,
+            "machine {i}: the whole state at the end"
+        );
+        assert_eq!(s.timeouts, 0, "machine {i}: no wait timed out");
+    }
+    assert!(
+        status[2].mismatches >= 1 && status[2].resyncs >= 1,
+        "the resync"
+    );
+    assert!(status[0].resyncs >= 1, "the host answered it");
+    for i in [1, 3] {
+        assert_eq!(status[i].mismatches, 0, "machine {i}");
+    }
+    let results = ms[0].results().unwrap();
+    for m in &ms[1..] {
+        assert_eq!(m.results().unwrap(), results);
+    }
+    // The line reached every machine (its sender's comes back), cut.
+    std::thread::sleep(Duration::from_millis(300));
+    for (i, m) in ms.iter().enumerate() {
+        let lines = chat_of(m);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.len() <= opensh_net::MAX_CHAT_BYTES && long.starts_with(l.as_str())),
+            "machine {i}: {} lines",
+            lines.len()
+        );
+    }
+}
+
+/// Four machines on the first stock multiplayer mission with four seats or more: half a
+/// minute at ×8 in step.
+#[test]
+#[ignore]
+fn real_multiplayer_four_players_on_a_data_mission_stay_in_step() {
+    let Some(prep) = prep() else {
+        return;
+    };
+    let missions = opensh::net_game::battle::list_missions(&prep.vfs, "en");
+    let Some(mission) = missions.iter().find(|m| m.seats >= 4) else {
+        println!("no stock multiplayer mission with four seats");
+        return;
+    };
+    let settings = SessionSettings {
+        name: "four".into(),
+        max_players: 4,
+        mode: GameMode::Mission(mission.name.clone()),
+        ..SessionSettings::default()
+    };
+    let mut ms = group(&prep, settings, 4, COMPRESSION);
+    let end = Tick(ms[0].start.0 + 30 * 20);
+    let (status, snaps) = run_all(&mut ms, end, |_, _, _| {});
+    println!("{}: {status:?}", mission.name);
+    for (i, s) in status.iter().enumerate() {
+        assert_eq!(s.full_hash, status[0].full_hash, "machine {i}");
+        assert_eq!(s.mismatches, 0, "machine {i}");
+    }
+    // Each machine sees from its own boat.
+    for (m, s) in ms.iter().zip(&snaps) {
+        assert_eq!(s.player.as_ref().map(|p| p.id), m.me);
+    }
+}
+
+/// The preset's quick battle for three (nothing to search for: a fast start).
+fn three_settings() -> SessionSettings {
+    SessionSettings {
+        name: "three".into(),
+        max_players: 3,
+        mode: GameMode::Generated(opensh::net_game::lobby::default_generated(5)),
+        rules: opensh_net::GameRules {
+            switches: vec![("generated_mission_preset".into(), true)],
+            ..opensh_net::GameRules::default()
+        },
+        ..SessionSettings::default()
+    }
+}
+
+/// A client leaving mid-battle: the others are told and run on in step; its boat stays.
+#[test]
+#[ignore]
+fn real_multiplayer_a_client_leaving_mid_battle_leaves_the_rest_in_step() {
+    let Some(prep) = prep() else {
+        return;
+    };
+    let mut ms = group(&prep, three_settings(), 3, COMPRESSION);
+    let gone = ms[2].me.unwrap();
+    let start = ms[0].start.0;
+    run_all(&mut ms, Tick(start + 20 * 20), |_, _, _| {});
+    ms[2].leave();
+    assert!(ms[2].has_left());
+    let (status, snaps) = run_all(&mut ms[..2], Tick(start + 60 * 20), |_, _, _| {});
+    assert_eq!(status[0].full_hash, status[1].full_hash, "in step");
+    assert!(!status[1].ended && status[0].timeouts == 0);
+    for (i, m) in ms[..2].iter().enumerate() {
+        let left = m.inbox.take().iter().any(|n| matches!(n, News::Left(_)));
+        assert!(left, "machine {i} was told");
+    }
+    for s in &snaps {
+        assert!(s.unit(gone).is_some(), "the boat stays");
+    }
+}
+
+/// The host leaving mid-battle: every client's battle ends cleanly at the last tick the
+/// host allowed (no hang), the clients equal there.
+#[test]
+#[ignore]
+fn real_multiplayer_the_host_leaving_ends_the_battle_for_the_rest() {
+    let Some(prep) = prep() else {
+        return;
+    };
+    let mut ms = group(&prep, three_settings(), 3, COMPRESSION);
+    let start = ms[0].start.0;
+    run_all(&mut ms, Tick(start + 20 * 20), |_, _, _| {});
+    ms[0].leave();
+    let t = Instant::now();
+    let mut ended = Vec::new();
+    for m in &mut ms[1..] {
+        let s = m
+            .run_to(
+                Tick(start + 3_600 * 20),
+                Duration::from_secs(120),
+                |_, _| {},
+            )
+            .unwrap();
+        assert!(s.ended, "the client's battle ended: {s:?}");
+        ended.push(s);
+    }
+    println!(
+        "host gone: the clients ended in {:.1?}: {ended:?}",
+        t.elapsed()
+    );
+    assert_eq!(ended[0].tick, ended[1].tick);
+    assert_eq!(ended[0].full_hash, ended[1].full_hash);
+    for m in &ms[1..] {
+        let news = m.inbox.take();
+        assert!(
+            news.iter().any(|n| matches!(n, News::Ended(_))),
+            "the session's end reached the window: {news:?}"
         );
     }
 }

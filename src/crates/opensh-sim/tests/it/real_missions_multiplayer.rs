@@ -2,8 +2,9 @@
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` loads with 1, 4 and 8 seats taken
 //! (fewer where the mission has fewer), each seat a crewed player boat, and runs a few
 //! seconds: every mission in the slow test (about two minutes on GWX), the first few of
-//! each set in the fast one. Ignored by default; `python tools/test.py area missions`
-//! (`--slow` for every mission).
+//! each set in the fast one; the same seated mission loaded twice with the same seed runs
+//! to the same state (what every machine of a battle relies on). Ignored by default;
+//! `python tools/test.py area missions` (`--slow` for every mission).
 
 use std::time::Instant;
 
@@ -99,6 +100,55 @@ fn seats_load_and_run(take: usize) {
             paths.len(),
             start.elapsed()
         );
+    });
+}
+
+/// The first few multiplayer missions of each set seated for up to four players, loaded
+/// twice with the same seed (two machines' rebuilds of one battle) and run [`TICKS`]: every
+/// body ends at the same place, bit for bit.
+#[test]
+#[ignore]
+fn real_missions_multiplayer_two_machines_build_the_same_battle() {
+    opensh_testkit::par_sets(|label, vfs| {
+        let mut paths = multi_missions(vfs);
+        paths.truncate(SAMPLE);
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        for path in &paths {
+            let bytes = vfs.read(path).unwrap();
+            let text = opensh_formats::text::decode_cp1252(&bytes);
+            let k = seats::seat_count(&text).min(4);
+            let choice: Vec<seats::SeatChoice> = (0..k)
+                .map(|seat| seats::SeatChoice { seat, class: None })
+                .collect();
+            let seated = seats::apply_seats(&text, &choice).unwrap();
+            let build = || {
+                let mut s = mission::load_mission_bytes(
+                    vfs,
+                    &catalog,
+                    path,
+                    &seats::mission_bytes(&seated),
+                    7,
+                    LoadOptions {
+                        seated: true,
+                        ..LoadOptions::default()
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+                run(&mut s.state);
+                s.state
+            };
+            let (a, b) = (build(), build());
+            assert_eq!(a.tick, b.tick, "{label} {path}");
+            assert_eq!(a.bodies.len(), b.bodies.len(), "{label} {path}");
+            for (x, y) in a.bodies.iter().zip(&b.bodies) {
+                assert_eq!(
+                    (x.position.to_array().map(f64::to_bits), x.heading.to_bits()),
+                    (y.position.to_array().map(f64::to_bits), y.heading.to_bits()),
+                    "{label} {path}: the two machines' battles differ"
+                );
+            }
+        }
+        println!("{label}: {} seated missions built alike", paths.len());
     });
 }
 

@@ -255,7 +255,7 @@ impl Machine {
     fn sim(&self) -> &SimThread {
         self.sim
             .as_ref()
-            .expect("the simulation runs until the machine drops")
+            .expect("the simulation runs until the machine leaves or drops")
     }
 
     /// Sends a message to the simulation thread.
@@ -329,6 +329,41 @@ impl Machine {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A chat line from this machine's player (cut to `opensh_net::MAX_CHAT_BYTES` on the
+    /// wire): the host's goes to every client, a client's through the host to all (its own
+    /// comes back to it).
+    pub fn chat(&self, text: &str) {
+        match &self.session {
+            Some(Session::Host(h)) => lock(h).chat(text),
+            Some(Session::Client(c)) => c.send(&ToHost::Chat(text.to_string())),
+            None => {}
+        }
+    }
+
+    /// This machine leaves the battle: its pump and simulation stop, then a client says
+    /// Leave (the host tells the others; the boat stays under no orders) and the host
+    /// closes the session for all (each client's battle ends, `NetStatus::ended`).
+    pub fn leave(&mut self) {
+        self.pump = None;
+        self.sim = None;
+        match self.session.take() {
+            Some(Session::Host(h)) => match Arc::try_unwrap(h) {
+                Ok(m) => m
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .close(),
+                Err(h) => lock(&h).broadcast(&ToClient::Closed),
+            },
+            Some(Session::Client(c)) => c.close(),
+            None => {}
+        }
+    }
+
+    /// Whether this machine has left ([`Machine::leave`]).
+    pub fn has_left(&self) -> bool {
+        self.session.is_none()
     }
 
     /// Host: waits until every client acknowledged `tick` (or `timeout`).

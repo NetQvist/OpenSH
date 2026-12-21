@@ -125,7 +125,11 @@ impl NetGame {
         }
         data.room.notice = Some(notice.clone());
         data.status = Some(notice);
-        self.pending = Some(Pending::Host(HostJob { rx, players }));
+        self.pending = Some(Pending::Host(HostJob {
+            rx,
+            players,
+            since: Instant::now(),
+        }));
         vec![Out::Refresh]
     }
 
@@ -198,6 +202,7 @@ impl NetGame {
         self.pending = Some(Pending::Client(ClientJob {
             rx,
             start: start.clone(),
+            since: Instant::now(),
         }));
         vec![Out::Refresh]
     }
@@ -271,6 +276,8 @@ impl NetGame {
             free_chat,
             mission: start.mission.clone(),
             inbox: Inbox::default(),
+            timeouts: lockstep.timeouts(),
+            told: 0,
             lockstep: Some(Box::new(lockstep)),
             events,
             pump: None,
@@ -283,6 +290,20 @@ impl NetGame {
             return Vec::new();
         };
         let mut out = Vec::new();
+        // A wait for the others timed out on the simulation thread: the host runs on
+        // without waiting; a client takes the session as lost.
+        let timeouts = b.timeouts.load(Ordering::SeqCst);
+        if timeouts > b.told {
+            b.told = timeouts;
+            if matches!(b.session, Session::Host(_)) {
+                let line = lobby::own_word(&self.lang, BARRIER_LINE)
+                    .replace("%d", &BARRIER_WAIT.as_secs().to_string());
+                out.push(Out::Notice(NetNotice::Other(line)));
+            } else if !b.ended {
+                b.ended = true;
+                out.push(Out::Notice(NetNotice::ConnectionLost));
+            }
+        }
         for n in b.inbox.take() {
             match n {
                 News::Chat { from, text } => {

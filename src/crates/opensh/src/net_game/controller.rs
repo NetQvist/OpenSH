@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,7 @@ use opensh_ui::screens::frontend::net::{
 
 use super::battle::{self, BattleSpec, MultiMission, Player, Prep};
 use super::lobby::{self, BoatClass};
-use super::lockstep::{Lockstep, SharedHost, lock};
+use super::lockstep::{BARRIER_WAIT, Lockstep, SharedHost, lock};
 use super::pump::{self, Ended, Inbox, News, Pump};
 use super::results::{self, SeatResult, Words};
 use crate::session::{Loaded, MissionInfo};
@@ -34,6 +35,16 @@ mod in_battle;
 pub const LOCK_SECONDS: u8 = 3;
 /// How long joining waits for the host's answer (*our choice*).
 pub const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the host's build of the battle and a client's rebuild of its start may take
+/// before the session gives up with a message (*ours*: the headless lobby's wait,
+/// `super::headless::LOBBY_WAIT`).
+pub const START_WAIT: Duration = super::headless::LOBBY_WAIT;
+/// How long a client waits for the host's start once the session is locked (*ours*: twice
+/// [`START_WAIT`], so the host's own build gives up first and says so).
+pub const CLIENT_START_WAIT: Duration = Duration::from_secs(2 * START_WAIT.as_secs());
+/// OpenSH's own line for the host's lead window lifted: a client sent nothing for so long
+/// (`%d`: the seconds) that the battle goes on without waiting for it.
+pub const BARRIER_LINE: u32 = 91_990;
 /// The in-battle chat key: the data binds none (*our choice*: `\`, free in every set's
 /// key table).
 pub const CHAT_KEY: &str = "Backslash";
@@ -68,11 +79,12 @@ enum Phase {
         host: SharedHost,
         starting: Option<Instant>,
     },
-    /// Joined a lobby.
+    /// Joined a lobby; `locked`: since when the session is locked (the start awaited).
     Joined {
         client: Box<Client>,
         players: Vec<PlayerInfo>,
-        settings: SessionSettings,
+        settings: Box<SessionSettings>,
+        locked: Option<Instant>,
     },
     /// In battle.
     Battle(Box<Battle>),
@@ -104,16 +116,18 @@ struct JoinJob {
     password_given: bool,
 }
 
-/// The host's battle being built.
+/// The host's battle being built (since `since`).
 struct HostJob {
     rx: Receiver<anyhow::Result<(Start, Loaded)>>,
     players: Vec<PlayerInfo>,
+    since: Instant,
 }
 
-/// A client's battle being rebuilt.
+/// A client's battle being rebuilt (since `since`).
 struct ClientJob {
     rx: Receiver<anyhow::Result<Loaded>>,
     start: Start,
+    since: Instant,
 }
 
 /// A worker's answer: `None` while it works, `Some(None)` when it ended without one.
@@ -122,6 +136,47 @@ fn answer<T>(rx: &Receiver<T>) -> Option<Option<T>> {
         Ok(v) => Some(Some(v)),
         Err(TryRecvError::Empty) => None,
         Err(TryRecvError::Disconnected) => Some(None),
+    }
+}
+
+/// A worker's answer, or the end of the wait for it: `None` while it works within `limit`
+/// of `since`, `Some(Err)` once it has worked longer (its answer, if it ever comes, has
+/// no one to take it).
+fn answer_within<T>(
+    rx: &Receiver<anyhow::Result<T>>,
+    since: Instant,
+    limit: Duration,
+    now: Instant,
+    what: &str,
+) -> Option<anyhow::Result<T>> {
+    match answer(rx) {
+        Some(r) => Some(r.unwrap_or_else(|| Err(anyhow::anyhow!("{what} stopped")))),
+        None if now.saturating_duration_since(since) >= limit => Some(Err(anyhow::anyhow!(
+            "{what} took longer than {} s",
+            limit.as_secs()
+        ))),
+        None => None,
+    }
+}
+
+/// Whether a wait that began at `since` has lasted `limit` at `now`.
+fn overdue(since: Option<Instant>, limit: Duration, now: Instant) -> bool {
+    since.is_some_and(|t| now.saturating_duration_since(t) >= limit)
+}
+
+/// The room's mission line of a session's mode for this machine: a multiplayer mission's
+/// title in this machine's language (its folder name when this machine's list lacks it,
+/// never empty); a generated battle's line is the room's summary of the host's choices,
+/// which every machine words from the session's settings (empty here).
+pub fn mission_line(mode: &opensh_net::GameMode, missions: &[MultiMission]) -> String {
+    match mode {
+        opensh_net::GameMode::Mission(name) => missions
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(name))
+            .map(|m| m.title.trim())
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| name.clone(), str::to_string),
+        opensh_net::GameMode::Generated(_) => String::new(),
     }
 }
 
@@ -140,6 +195,10 @@ struct Battle {
     pump: Option<Pump>,
     /// The session ended under the battle.
     ended: bool,
+    /// The lockstep's count of waits for the others that timed out
+    /// (`Lockstep::timeouts`), and how many of them the window was told.
+    timeouts: Arc<AtomicU32>,
+    told: u32,
 }
 
 /// The window's multiplayer session.
@@ -153,6 +212,9 @@ pub struct NetGame {
     name: String,
     missions: Vec<MultiMission>,
     boats: Vec<BoatClass>,
+    /// The generated battle page's selector rows in this machine's language
+    /// (`lobby::generated_rows`): how the room words a generated battle.
+    generated_rows: Vec<Vec<String>>,
     phase: Phase,
     /// The host's own choices in the lobby.
     own: (String, u8),
@@ -184,6 +246,7 @@ impl NetGame {
     pub fn new(prep: Prep, lang: &str, port: u16, seed: u64) -> Self {
         let missions = battle::list_missions(&prep.vfs, lang);
         let boats = lobby::boat_classes(&prep.vfs);
+        let generated_rows = lobby::generated_rows(&prep.vfs, lang);
         Self {
             prep,
             lang: lang.to_string(),
@@ -193,6 +256,7 @@ impl NetGame {
             name: String::new(),
             missions,
             boats,
+            generated_rows,
             phase: Phase::Idle,
             own: (String::new(), 1),
             chat: Vec::new(),
@@ -423,7 +487,8 @@ impl NetGame {
                 self.phase = Phase::Joined {
                     client: Box::new(c),
                     players: Vec::new(),
-                    settings,
+                    settings: Box::new(settings),
+                    locked: None,
                 };
                 self.room(data);
                 vec![Out::Open(NetPage::Room)]
@@ -452,26 +517,26 @@ impl NetGame {
                     Some(self.joined(job, r, data))
                 }
             },
-            Pending::Host(job) => match answer(&job.rx) {
-                None => {
-                    self.pending = Some(Pending::Host(job));
-                    None
+            Pending::Host(job) => {
+                let now = Instant::now();
+                match answer_within(&job.rx, job.since, START_WAIT, now, "the build") {
+                    None => {
+                        self.pending = Some(Pending::Host(job));
+                        None
+                    }
+                    Some(r) => Some(self.host_built(job.players, r, data)),
                 }
-                Some(r) => {
-                    let r = r.unwrap_or_else(|| Err(anyhow::anyhow!("the build stopped")));
-                    Some(self.host_built(job.players, r, data))
+            }
+            Pending::Client(job) => {
+                let now = Instant::now();
+                match answer_within(&job.rx, job.since, START_WAIT, now, "the rebuild") {
+                    None => {
+                        self.pending = Some(Pending::Client(job));
+                        None
+                    }
+                    Some(r) => Some(self.client_built(&job.start, r, data)),
                 }
-            },
-            Pending::Client(job) => match answer(&job.rx) {
-                None => {
-                    self.pending = Some(Pending::Client(job));
-                    None
-                }
-                Some(r) => {
-                    let r = r.unwrap_or_else(|| Err(anyhow::anyhow!("the rebuild stopped")));
-                    Some(self.client_built(&job.start, r, data))
-                }
-            },
+            }
         }
     }
 
@@ -640,6 +705,7 @@ impl NetGame {
             client,
             players,
             settings,
+            locked,
         } = &mut self.phase
         else {
             return Vec::new();
@@ -653,7 +719,7 @@ impl NetGame {
                     settings: s,
                 }) => {
                     *players = p;
-                    *settings = s;
+                    **settings = s;
                     changed = true;
                 }
                 ClientEvent::Message(ToClient::Chat { from, text }) => {
@@ -662,6 +728,7 @@ impl NetGame {
                     changed = true;
                 }
                 ClientEvent::Message(ToClient::Locked(_)) => {
+                    locked.get_or_insert_with(Instant::now);
                     data.room.notice = Some(NetNotice::Synchronizing);
                     data.status = Some(NetNotice::Synchronizing);
                     changed = true;
@@ -681,6 +748,14 @@ impl NetGame {
                 }
                 ClientEvent::Message(_) => {}
             }
+        }
+        // The host's start never came: the wait ends with the lost connection's line.
+        if self.pending.is_none() && overdue(*locked, CLIENT_START_WAIT, Instant::now()) {
+            tracing::warn!(
+                "multiplayer: no start {} s after the session locked",
+                CLIENT_START_WAIT.as_secs()
+            );
+            return self.dropped(NetNotice::ConnectionLost, data);
         }
         if changed {
             self.room(data);
@@ -708,7 +783,8 @@ impl NetGame {
                 client,
                 players,
                 settings,
-            } => (players.clone(), settings.clone(), false, client.you()),
+                ..
+            } => (players.clone(), (**settings).clone(), false, client.you()),
             _ => return,
         };
         let r = &mut data.room;
@@ -726,15 +802,12 @@ impl NetGame {
         r.ready = own.is_some_and(|p| p.ready);
         r.chat = self.chat.clone();
         r.settings = lobby::ui_settings(&settings);
+        // The host's generated battle, worded from the session on every machine.
+        if let opensh_net::GameMode::Generated(c) = &settings.mode {
+            r.settings.generated = lobby::generated_ui(c, &self.generated_rows);
+        }
         r.rules = lobby::rules_lines(&settings.rules, &|id| lobby::own_word(&self.lang, id));
-        r.mission = match &settings.mode {
-            opensh_net::GameMode::Mission(name) => self
-                .missions
-                .iter()
-                .find(|m| m.name.eq_ignore_ascii_case(name))
-                .map_or_else(|| name.clone(), |m| m.title.clone()),
-            opensh_net::GameMode::Generated(_) => String::new(),
-        };
+        r.mission = mission_line(&settings.mode, &self.missions);
     }
 }
 
@@ -811,6 +884,69 @@ mod tests {
         assert_eq!(with_port("host.example"), format!("host.example:{d}"));
         assert_eq!(with_port("::1"), format!("[::1]:{d}"));
         assert_eq!(with_port("[::1]:7000"), "[::1]:7000");
+    }
+
+    #[test]
+    fn every_machine_has_a_mission_line() {
+        let mission = |name: &str, title: &str| MultiMission {
+            name: name.into(),
+            path: format!("data/MultiMissions/English/{name}/{name}.mis"),
+            title: title.into(),
+            briefing: String::new(),
+            seats: 4,
+        };
+        let list = [mission("Dawn", "At dawn"), mission("Blank", " ")];
+        let of = |name: &str| mission_line(&opensh_net::GameMode::Mission(name.into()), &list);
+        // The title in this machine's language, found by the folder name in any case.
+        assert_eq!(of("dawn"), "At dawn");
+        // A mission this machine's list lacks, or one without a title: its name.
+        assert_eq!(of("Other"), "Other");
+        assert_eq!(of("Blank"), "Blank");
+        assert_eq!(
+            mission_line(&opensh_net::GameMode::Mission("x".into()), &[]),
+            "x"
+        );
+        // A generated battle: the room words the host's choices on every machine.
+        let generated = opensh_net::GameMode::Generated(opensh_net::GeneratedChoices::default());
+        assert_eq!(mission_line(&generated, &list), "");
+    }
+
+    #[test]
+    fn the_waits_for_the_start_end_with_a_message() {
+        let t0 = Instant::now();
+        let limit = Duration::from_secs(120);
+        let (tx, rx) = mpsc::channel::<anyhow::Result<u8>>();
+        // Working within the limit: no answer yet.
+        assert!(
+            answer_within(&rx, t0, limit, t0 + Duration::from_secs(119), "the build").is_none()
+        );
+        // Past it: the wait ends with why.
+        let late = answer_within(&rx, t0, limit, t0 + limit, "the build").unwrap();
+        assert!(late.unwrap_err().to_string().contains("longer than 120 s"));
+        // An answer in time is taken; a worker gone without one ends the wait too.
+        tx.send(Ok(7)).unwrap();
+        assert_eq!(
+            answer_within(&rx, t0, limit, t0, "the build")
+                .unwrap()
+                .unwrap(),
+            7
+        );
+        drop(tx);
+        let gone = answer_within(&rx, t0, limit, t0, "the build").unwrap();
+        assert!(gone.unwrap_err().to_string().contains("stopped"));
+        // The client's wait for the start once the session locked.
+        assert!(!overdue(None, CLIENT_START_WAIT, t0 + limit * 10));
+        assert!(!overdue(Some(t0), CLIENT_START_WAIT, t0 + START_WAIT));
+        assert!(overdue(Some(t0), CLIENT_START_WAIT, t0 + CLIENT_START_WAIT));
+        assert!(CLIENT_START_WAIT > START_WAIT);
+    }
+
+    #[test]
+    fn the_hosts_barrier_line_is_worded() {
+        for lang in ["en", "de"] {
+            let line = lobby::own_word(lang, BARRIER_LINE);
+            assert!(line.contains("%d"), "{lang}: {line}");
+        }
     }
 
     #[test]

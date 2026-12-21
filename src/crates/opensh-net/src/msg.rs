@@ -11,6 +11,24 @@ pub const DEFAULT_PORT: u16 = 47624;
 /// Most players in one session.
 pub const MAX_PLAYERS: u8 = 8;
 
+/// Longest chat line in bytes of UTF-8 (*ours*: many times the pages' chat box, whose
+/// `TextMaxLen` is 63 characters in every set). A longer line is cut ([`cut_chat`]) when it
+/// is sent and when it is read, so no peer ever holds or relays more.
+pub const MAX_CHAT_BYTES: usize = 1024;
+
+/// `text` cut to at most [`MAX_CHAT_BYTES`] bytes, at a character boundary.
+#[must_use]
+pub fn cut_chat(text: &str) -> &str {
+    if text.len() <= MAX_CHAT_BYTES {
+        return text;
+    }
+    let mut end = MAX_CHAT_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// A player's number in the session: 0 is the host; others in join order, never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PlayerId(pub u8);

@@ -731,3 +731,5 @@
 
 ; Replay list: the seek bar (91900-91929)
 91900=From %s of %s
+; Multiplayer battles (91990-91999): the host runs on without waiting for a silent client
+91990=A player has sent nothing for %d s: the battle goes on without waiting for them.

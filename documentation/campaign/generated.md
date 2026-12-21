@@ -129,7 +129,8 @@ output for given choices, seat count, boat class and data does not change.
 * **Target ships.** Each ship is a copy of an entry of the group's mix (type, country,
   crew rating, cargo keys; entries of `No` copies count that many times), its class drawn
   from the roster's classes of that country and type available at the date
-  (`RosterClass::available`), else of any other Allied country; the name is a hull in
+  (`RosterClass::available`: in service from its entry date to its exit date, both days
+  included, escorts too), else of any other Allied country; the name is a hull in
   service at the date, else `<display name>#<n>`. Layout: `spawn::formation` with the
   group's columns and spacing, the screen of escorts outside. The command unit carries
   the route, the others keep station. Escorts come from the group's escort entries,
@@ -165,7 +166,12 @@ allowed, 80 km not; a 90 km route no group), the shallow square centred (a shoal
 north-west or south-east refuses the spot, 15 km north-west does not; the search keeps off a
 shallow bank), the seats' bounds (2-6 km by the range's third, within 45 degrees, 500 m
 apart and from a ship of the group, heading for the target), the local time window at 30 degrees west, the air cover's
-reach in the search, scripted groups searched, the air cover pieces and the preset's line of
+reach in the search, scripted groups searched and offered beside the random ones
+(`compose::scripted_convoys_are_offered_beside_the_random_ones`: over 64 seeds the search
+finds both a random and a scripted group's area), an escort class eligible on the first and
+the last day of its service (`compose::an_escort_class_in_service_on_the_battles_date_is_eligible_that_day`:
+a class entering and one leaving service on the battle's date are picked, one gone the day
+before and one entering the day after never), the air cover pieces and the preset's line of
 seats. Real-data test `real_generated_battles_load_with_seats_and_target`
 (`tests/it/real_generated.rs`, `#[ignore]`): twelve choice combinations over 1, 4 and 8
 seats on every configured set by the search, and the same by the preset, parsed and built with

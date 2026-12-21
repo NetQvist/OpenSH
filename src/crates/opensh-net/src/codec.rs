@@ -3,17 +3,45 @@
 //! A frame is a `u32` little-endian payload length, then the payload. A payload is a `u8`
 //! tag, then the message's fields: integers little-endian at fixed width, strings as a `u32`
 //! length and UTF-8, vectors as a `u32` count and the items, bools as one byte, `f64` as its
-//! bits. Decoding never panics: cut, flipped or random bytes give a [`CodecError`].
+//! bits. Decoding never panics: cut, flipped or random bytes give a [`CodecError`]. A length
+//! word over [`MAX_FRAME`] or over the bytes left is refused, and a count is checked against
+//! the bytes its items need before anything is allocated for them. A chat line is cut to
+//! [`crate::msg::MAX_CHAT_BYTES`] both ways ([`crate::msg::cut_chat`]).
 
 use std::io::{self, Read, Write};
 
 use crate::msg::{
     Difficulty, GameMode, GameRules, GeneratedChoices, Hello, PlayerId, PlayerInfo, Refusal,
-    ResultLine, Seat, SessionSettings, Start, TickOrders, Ticks, ToClient, ToHost,
+    ResultLine, Seat, SessionSettings, Start, TickOrders, Ticks, ToClient, ToHost, cut_chat,
 };
 
 /// Largest payload a frame may carry (a start save may be several MB).
 pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
+
+/// Most items a decoded list reserves room for before they are read (*ours*); a longer
+/// list grows as its items arrive, so a count costs nothing until its bytes are there.
+const RESERVE_ITEMS: usize = 64;
+
+/// The fewest bytes one item of each list takes on the wire (what a count is checked
+/// against).
+mod least {
+    /// A string: its length word.
+    pub const STR: usize = 4;
+    /// A switch: name and bool.
+    pub const SWITCH: usize = STR + 1;
+    /// A tunable: key and `f64`.
+    pub const TUNABLE: usize = STR + 8;
+    /// A seat: player and unit.
+    pub const SEAT: usize = 1 + 4;
+    /// A tick's orders: tick and count.
+    pub const TICK_ORDERS: usize = 8 + 4;
+    /// A hash: tick and hash.
+    pub const HASH: usize = 8 + 4;
+    /// A player: id, name, ready, boat, crew, ping.
+    pub const PLAYER: usize = 1 + STR + 1 + STR + 1 + 2;
+    /// A result line: player, boat, ships and four `f64`.
+    pub const RESULT: usize = 1 + STR + 4 + 4 * 8;
+}
 
 /// Why bytes did not decode.
 #[derive(Debug, thiserror::Error)]
@@ -235,11 +263,11 @@ impl<'a> In<'a> {
             tag => Err(CodecError::BadTag { what: "bool", tag }),
         }
     }
-    /// An item count; every item takes at least a byte, so a count over the bytes left is
-    /// cut short (and nothing huge is allocated for it).
-    fn count(&mut self) -> Result<usize, CodecError> {
+    /// An item count of a list whose items take at least `least` bytes each: a count whose
+    /// items cannot fit in the bytes left is cut short before anything is allocated.
+    fn count(&mut self, least: usize) -> Result<usize, CodecError> {
         let n = self.u32()? as usize;
-        if n > self.b.len() {
+        if n.saturating_mul(least.max(1)) > self.b.len() {
             return Err(CodecError::Truncated);
         }
         Ok(n)
@@ -260,6 +288,11 @@ impl<'a> In<'a> {
 
 fn bad(what: &'static str, tag: u8) -> CodecError {
     CodecError::BadTag { what, tag }
+}
+
+/// Room for `n` items read one by one: at most [`RESERVE_ITEMS`] reserved up front.
+fn list<T>(n: usize) -> Vec<T> {
+    Vec::with_capacity(n.min(RESERVE_ITEMS))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -344,13 +377,13 @@ fn put_rules(o: &mut Out, r: &GameRules) {
 fn get_rules(i: &mut In) -> Result<GameRules, CodecError> {
     let profile = i.str()?;
     let escorts = i.str()?;
-    let n = i.count()?;
-    let mut switches = Vec::with_capacity(n);
+    let n = i.count(least::SWITCH)?;
+    let mut switches = list(n);
     for _ in 0..n {
         switches.push((i.str()?, i.bool()?));
     }
-    let n = i.count()?;
-    let mut tunables = Vec::with_capacity(n);
+    let n = i.count(least::TUNABLE)?;
+    let mut tunables = list(n);
     for _ in 0..n {
         tunables.push((i.str()?, i.f64()?));
     }
@@ -424,8 +457,8 @@ fn get_hello(i: &mut In) -> Result<Hello, CodecError> {
     let protocol = i.u32()?;
     let build = i.str()?;
     let profile = i.str()?;
-    let n = i.count()?;
-    let mut layers = Vec::with_capacity(n);
+    let n = i.count(least::STR)?;
+    let mut layers = list(n);
     for _ in 0..n {
         layers.push(i.str()?);
     }
@@ -478,8 +511,8 @@ fn get_start(i: &mut In) -> Result<Start, CodecError> {
     let mission = i.str()?;
     let save = i.str()?;
     let tick = i.u64()?;
-    let n = i.count()?;
-    let mut seats = Vec::with_capacity(n);
+    let n = i.count(least::SEAT)?;
+    let mut seats = list(n);
     for _ in 0..n {
         seats.push(Seat {
             player: PlayerId(i.u8()?),
@@ -516,19 +549,22 @@ fn put_ticks(o: &mut Out, t: &Ticks) {
 fn get_ticks(i: &mut In) -> Result<Ticks, CodecError> {
     let from = i.u64()?;
     let to = i.u64()?;
-    let n = i.count()?;
-    let mut orders = Vec::with_capacity(n);
+    let n = i.count(least::TICK_ORDERS)?;
+    let mut orders = list(n);
     for _ in 0..n {
         let tick = i.u64()?;
-        let m = i.count()?;
-        let mut list = Vec::with_capacity(m);
+        let m = i.count(least::STR)?;
+        let mut texts = list(m);
         for _ in 0..m {
-            list.push(i.str()?);
+            texts.push(i.str()?);
         }
-        orders.push(TickOrders { tick, orders: list });
+        orders.push(TickOrders {
+            tick,
+            orders: texts,
+        });
     }
-    let n = i.count()?;
-    let mut hashes = Vec::with_capacity(n);
+    let n = i.count(least::HASH)?;
+    let mut hashes = list(n);
     for _ in 0..n {
         hashes.push((i.u64()?, i.u32()?));
     }
@@ -577,7 +613,7 @@ pub fn encode_to_host(m: &ToHost) -> Vec<u8> {
         }
         ToHost::Chat(t) => {
             o.u8(1);
-            o.str(t);
+            o.str(cut_chat(t));
         }
         ToHost::Ready(b) => {
             o.u8(2);
@@ -621,7 +657,7 @@ pub fn decode_to_host(b: &[u8]) -> Result<ToHost, CodecError> {
     let mut i = In { b };
     let m = match i.u8()? {
         0 => ToHost::Hello(get_hello(&mut i)?),
-        1 => ToHost::Chat(i.str()?),
+        1 => ToHost::Chat(cut_chat(&i.str()?).to_string()),
         2 => ToHost::Ready(i.bool()?),
         3 => ToHost::Boat(i.str()?),
         4 => ToHost::Crew(i.u8()?),
@@ -662,7 +698,7 @@ pub fn encode_to_client(m: &ToClient) -> Vec<u8> {
         ToClient::Chat { from, text } => {
             o.u8(3);
             o.u8(from.0);
-            o.str(text);
+            o.str(cut_chat(text));
         }
         ToClient::Kicked => o.u8(4),
         ToClient::Closed => o.u8(5),
@@ -715,8 +751,8 @@ pub fn decode_to_client(b: &[u8]) -> Result<ToClient, CodecError> {
         },
         1 => ToClient::Refused(get_refusal(&mut i)?),
         2 => {
-            let n = i.count()?;
-            let mut players = Vec::with_capacity(n);
+            let n = i.count(least::PLAYER)?;
+            let mut players = list(n);
             for _ in 0..n {
                 players.push(get_info(&mut i)?);
             }
@@ -727,7 +763,7 @@ pub fn decode_to_client(b: &[u8]) -> Result<ToClient, CodecError> {
         }
         3 => ToClient::Chat {
             from: PlayerId(i.u8()?),
-            text: i.str()?,
+            text: cut_chat(&i.str()?).to_string(),
         },
         4 => ToClient::Kicked,
         5 => ToClient::Closed,
@@ -740,8 +776,8 @@ pub fn decode_to_client(b: &[u8]) -> Result<ToClient, CodecError> {
         },
         10 => ToClient::Gone(PlayerId(i.u8()?)),
         11 => {
-            let n = i.count()?;
-            let mut lines = Vec::with_capacity(n);
+            let n = i.count(least::RESULT)?;
+            let mut lines = list(n);
             for _ in 0..n {
                 lines.push(get_result(&mut i)?);
             }
@@ -1011,6 +1047,125 @@ mod tests {
         ));
         // A count larger than the bytes left.
         assert!(decode_to_client(&[11, 0xFF, 0xFF, 0xFF, 0x7F]).is_err());
+    }
+
+    #[test]
+    fn a_long_chat_line_is_cut_both_ways() {
+        use crate::msg::MAX_CHAT_BYTES;
+        // Over 64 KB, with a two-byte character across the cut.
+        let long = format!("a{}", "é".repeat(60_000));
+        assert!(long.len() > 64 * 1024);
+        let m = decode_to_host(&encode_to_host(&ToHost::Chat(long.clone()))).unwrap();
+        let ToHost::Chat(text) = m else {
+            panic!("{m:?}")
+        };
+        assert!(text.len() <= MAX_CHAT_BYTES && text.len() >= MAX_CHAT_BYTES - 1);
+        assert!(long.starts_with(&text));
+        // A line another build sent whole is cut when it is read.
+        let mut raw = vec![3, 1];
+        raw.extend(u32::try_from(long.len()).unwrap().to_le_bytes());
+        raw.extend(long.as_bytes());
+        let ToClient::Chat { from, text } = decode_to_client(&raw).unwrap() else {
+            panic!("no chat")
+        };
+        assert_eq!(from, PlayerId(1));
+        assert!(text.len() <= MAX_CHAT_BYTES && long.starts_with(&text));
+        // Through a frame and the polling reader, in one go: no wait for more bytes.
+        let framed = framed(&encode_to_client(&ToClient::Chat {
+            from: PlayerId(0),
+            text: long,
+        }));
+        assert!(framed.len() < MAX_CHAT_BYTES + 16);
+        let payload = FrameReader::new().poll(&mut &framed[..]).unwrap().unwrap();
+        assert!(matches!(
+            decode_to_client(&payload),
+            Ok(ToClient::Chat { .. })
+        ));
+    }
+
+    #[test]
+    fn a_bad_length_word_is_refused() {
+        // A frame over the limit, from both readers.
+        let head = (MAX_FRAME + 1).to_le_bytes();
+        assert!(matches!(
+            read_frame(&mut &head[..]),
+            Err(CodecError::TooLarge(_))
+        ));
+        assert!(matches!(
+            FrameReader::new().poll(&mut &head[..]),
+            Err(CodecError::TooLarge(_))
+        ));
+        let head = u32::MAX.to_le_bytes();
+        assert!(matches!(
+            read_frame(&mut &head[..]),
+            Err(CodecError::TooLarge(_))
+        ));
+        // A string whose length word runs past the message.
+        let mut b = vec![5];
+        b.extend(1000u32.to_le_bytes());
+        b.extend(b"short");
+        assert!(matches!(decode_to_host(&b), Err(CodecError::Truncated)));
+        let mut b = vec![9];
+        b.extend(u32::MAX.to_le_bytes());
+        assert!(matches!(decode_to_client(&b), Err(CodecError::Truncated)));
+    }
+
+    #[test]
+    fn a_count_is_checked_before_anything_is_allocated() {
+        // Each list's count is checked against the bytes its items need: a count that
+        // fits a byte per item but not the item's least size is refused.
+        let many = |tag: u8, count: u32, pad: usize| {
+            let mut b = vec![tag];
+            b.extend(count.to_le_bytes());
+            b.extend(std::iter::repeat_n(0u8, pad));
+            b
+        };
+        // Results: 41 bytes each at least; 100 items over 1000 bytes is refused.
+        assert!(matches!(
+            decode_to_client(&many(11, 100, 1000)),
+            Err(CodecError::Truncated)
+        ));
+        // Players: 13 bytes each at least.
+        assert!(matches!(
+            decode_to_client(&many(2, 100, 1000)),
+            Err(CodecError::Truncated)
+        ));
+        // Start seats, after two empty strings and the tick.
+        let mut b = vec![7];
+        b.extend([0u8; 4 + 4 + 8]);
+        b.extend(1000u32.to_le_bytes());
+        b.extend([0u8; 1000]);
+        assert!(matches!(decode_to_client(&b), Err(CodecError::Truncated)));
+        // Ticks: orders, then hashes (12 bytes each at least).
+        let mut b = vec![8];
+        b.extend([0u8; 16]);
+        b.extend(0u32.to_le_bytes());
+        b.extend(100u32.to_le_bytes());
+        b.extend([0u8; 1000]);
+        assert!(matches!(decode_to_client(&b), Err(CodecError::Truncated)));
+        // A hello's layers: four bytes each at least.
+        let mut b = vec![0];
+        b.extend([0u8; 4 + 4 + 4]);
+        b.extend(500u32.to_le_bytes());
+        b.extend([0u8; 1000]);
+        assert!(matches!(decode_to_host(&b), Err(CodecError::Truncated)));
+        // The largest count a whole frame of bytes could back reserves only a few items:
+        // a frame of empty results of the right size decodes, item by item.
+        let lines = vec![
+            ResultLine {
+                player: PlayerId(1),
+                boat: String::new(),
+                ships: 0,
+                merchant_tons: 0.0,
+                warship_tons: 0.0,
+                renown: 0.0,
+                seconds: 0.0,
+            };
+            1000
+        ];
+        let m = ToClient::Results(lines);
+        assert_eq!(decode_to_client(&encode_to_client(&m)).unwrap(), m);
+        assert!(list::<ResultLine>(1_000_000).capacity() <= RESERVE_ITEMS);
     }
 
     /// Hands out one byte per read, with a timeout between bytes.

@@ -191,6 +191,25 @@ fn real_ui_net_pages() {
         net::refresh(&mut run.stack, &mut run.ui);
         run.shot("session-room");
         run.named("Kick");
+        // A joined player's room on the host's generated battle: the rules panel words the
+        // battle from the session's choices (the summary line, its year and month, and the
+        // range), as every machine's room does.
+        {
+            use net::GeneratedField as F;
+            let room = &mut run.stack.data.net.room;
+            room.is_host = false;
+            room.me = 1;
+            room.settings.mode = net::GameMode::Generated;
+            let g = &mut room.settings.generated;
+            for (f, text) in [(F::Year, "1942"), (F::Month, "June"), (F::Range, "Long")] {
+                g.labels[f as usize] = text.into();
+            }
+        }
+        net::refresh(&mut run.stack, &mut run.ui);
+        run.named("Ready");
+        run.shot("session-room-client-generated");
+        run.stack.data.net.room.is_host = true;
+        run.stack.data.net.room.me = 0;
         // Results and ranking.
         let r = |captain: &str, ship: Option<&str>, kind: &str, tonnage, renown| ResultRow {
             captain: captain.into(),

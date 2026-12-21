@@ -8,8 +8,16 @@
 //!
 //! The thread (`crate::sim_thread`) calls the hooks below at fixed points of its loop; the
 //! network itself is the session's (`opensh_net`) and the pumps' (`super::pump`).
+//!
+//! No wait for the other machines lasts for ever ([`Barrier`]): the host held by its lead
+//! window runs on when the slowest client's acknowledgement has not moved for
+//! [`BARRIER_WAIT`]; a client whose host has sent no tick (or no resync's save) for
+//! [`FOLLOW_WAIT`] while it runs takes the session as lost. Each time a wait ends so, the
+//! count the window watches ([`Lockstep::timeouts`]) rises, and the window says so.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -36,6 +44,64 @@ pub fn lock(host: &SharedHost) -> std::sync::MutexGuard<'_, Host> {
 pub const LEAD_WINDOW_S: f64 = 2.0;
 /// A client acknowledges the tick it reached this often.
 pub const ACK_EVERY: Duration = Duration::from_millis(250);
+/// How long the host waits at its lead window for the slowest client's acknowledgement to
+/// move before it runs on without waiting for it (*ours*: the session's keep-alive,
+/// `opensh_net::host::KEEP_ALIVE`, after which a silent client is dropped).
+pub const BARRIER_WAIT: Duration = opensh_net::host::KEEP_ALIVE;
+/// How long a client waits for the host's next ticks (or a resync's save) while the host
+/// runs before it takes the session as lost (*ours*: twice [`BARRIER_WAIT`], so a host
+/// held by another client runs on first).
+pub const FOLLOW_WAIT: Duration = Duration::from_secs(2 * opensh_net::host::KEEP_ALIVE.as_secs());
+
+/// What a [`Barrier`] says about a wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// Not held by the others.
+    Running,
+    /// Held, for less than the limit so far.
+    Waiting,
+    /// Held past the limit: the wait ends now (once per stuck progress).
+    TimedOut,
+    /// The wait for this progress ended before; it is not waited for again until the
+    /// progress moves.
+    Waived,
+}
+
+/// A wait for the other machines that ends: `progress` (the slowest acknowledgement, the
+/// host's allowed tick) must move within the limit while the machine is held by it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Barrier {
+    /// The progress last seen and since when it stood while held.
+    mark: Option<(u64, Instant)>,
+    /// The progress whose wait timed out.
+    waived: Option<u64>,
+}
+
+impl Barrier {
+    /// The wait at `now`: `held` whether the machine waits for the others now, `progress`
+    /// what moves when they move on, `limit` the longest wait.
+    pub fn check(&mut self, held: bool, progress: u64, now: Instant, limit: Duration) -> Wait {
+        if self.waived == Some(progress) {
+            return Wait::Waived;
+        }
+        self.waived = None;
+        match self.mark {
+            Some((p, since)) if held && p == progress => {
+                if now.saturating_duration_since(since) >= limit {
+                    self.waived = Some(progress);
+                    self.mark = None;
+                    Wait::TimedOut
+                } else {
+                    Wait::Waiting
+                }
+            }
+            _ => {
+                self.mark = Some((progress, now));
+                if held { Wait::Waiting } else { Wait::Running }
+            }
+        }
+    }
+}
 
 /// Messages of the multiplayer pumps (and tests) to the simulation thread
 /// (`SimControl::Net`).
@@ -87,8 +153,10 @@ pub struct NetStatus {
     pub resyncs: u32,
     /// Client: the last tick the host allowed; host: the tick reached.
     pub allowed: u64,
-    /// The session ended (client: the host is gone).
+    /// The session ended (client: the host is gone, or sent nothing for [`FOLLOW_WAIT`]).
     pub ended: bool,
+    /// Waits for the other machines that timed out ([`Barrier`]).
+    pub timeouts: u32,
 }
 
 /// The host's side of the lockstep.
@@ -107,6 +175,8 @@ pub struct Lead {
     sent_compression: Option<u32>,
     /// The saves of resyncs are made with this profile.
     profile: SaveProfile,
+    /// The wait at the lead window for the slowest client.
+    barrier: Cell<Barrier>,
 }
 
 /// A client's side of the lockstep.
@@ -127,6 +197,8 @@ pub struct Follow {
     last_ack: Option<Instant>,
     /// The session ended.
     gone: bool,
+    /// The wait for the host's ticks.
+    barrier: Barrier,
 }
 
 /// Leading or following.
@@ -151,6 +223,8 @@ pub struct Lockstep {
     checked: u32,
     mismatches: u32,
     resyncs: u32,
+    /// Waits that timed out, shared with the window ([`Lockstep::timeouts`]).
+    timeouts: Arc<AtomicU32>,
 }
 
 /// The lowest compression the players ask for (`None`: nobody asked).
@@ -217,6 +291,7 @@ impl Lockstep {
                 hashes: Vec::new(),
                 sent_compression: None,
                 profile,
+                barrier: Cell::new(Barrier::default()),
             }),
             seats,
             me,
@@ -224,6 +299,7 @@ impl Lockstep {
             checked: 0,
             mismatches: 0,
             resyncs: 0,
+            timeouts: Arc::default(),
         }
     }
 
@@ -244,6 +320,7 @@ impl Lockstep {
                 awaiting: false,
                 last_ack: None,
                 gone: false,
+                barrier: Barrier::default(),
             }),
             seats,
             me,
@@ -251,7 +328,14 @@ impl Lockstep {
             checked: 0,
             mismatches: 0,
             resyncs: 0,
+            timeouts: Arc::default(),
         }
+    }
+
+    /// The count of this machine's waits for the others that timed out, for the window to
+    /// watch from its thread once the simulation thread has the lockstep.
+    pub fn timeouts(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.timeouts)
     }
 
     /// The boat this machine's snapshots are seen from.
@@ -366,10 +450,37 @@ impl Lockstep {
     }
 
     /// The last tick this machine may run to now (`None`: no limit): the host's lead
-    /// window, a client's allowed tick (none while a resync is awaited), the stop tick.
+    /// window (lifted while the slowest client's wait has timed out, [`BARRIER_WAIT`]), a
+    /// client's allowed tick (none while a resync is awaited), the stop tick.
     pub fn tick_limit(&self, tick: u64, compression: u32) -> Option<u64> {
         let limit = match &self.role {
-            Role::Lead(l) => lead_limit(lock(&l.host).slowest_ack(), compression),
+            Role::Lead(l) => {
+                let slowest = lock(&l.host).slowest_ack();
+                let limit = lead_limit(slowest, compression);
+                let held = limit.is_some_and(|a| tick >= a);
+                let mut barrier = l.barrier.get();
+                let wait = barrier.check(
+                    held,
+                    slowest.unwrap_or(u64::MAX),
+                    Instant::now(),
+                    BARRIER_WAIT,
+                );
+                l.barrier.set(barrier);
+                match wait {
+                    Wait::TimedOut => {
+                        self.timeouts.fetch_add(1, Ordering::SeqCst);
+                        tracing::warn!(
+                            "multiplayer: no client acknowledgement past tick {} for {} s: \
+                             the host runs on without waiting",
+                            slowest.unwrap_or(0),
+                            BARRIER_WAIT.as_secs()
+                        );
+                        None
+                    }
+                    Wait::Waived => None,
+                    Wait::Running | Wait::Waiting => limit,
+                }
+            }
             Role::Follow(f) if f.awaiting => Some(tick),
             Role::Follow(f) => Some(f.allowed),
         };
@@ -411,6 +522,24 @@ impl Lockstep {
                 if f.last_ack.is_none_or(|t| now - t >= ACK_EVERY) {
                     f.last_ack = Some(now);
                     f.sender.send(&ToHost::Ack(tick));
+                }
+                // The wait for the host: its next ticks while it runs, or a resync's save.
+                let held = !f.gone && (f.awaiting || (f.allowed <= tick && f.compression > 0));
+                let progress = if f.awaiting {
+                    u64::MAX - u64::from(self.resyncs)
+                } else {
+                    f.allowed
+                };
+                if f.barrier.check(held, progress, now, FOLLOW_WAIT) == Wait::TimedOut {
+                    self.timeouts.fetch_add(1, Ordering::SeqCst);
+                    tracing::warn!(
+                        "multiplayer: nothing from the host for {} s at tick {tick}: the \
+                         session is taken as lost",
+                        FOLLOW_WAIT.as_secs()
+                    );
+                    f.gone = true;
+                    f.awaiting = false;
+                    f.allowed = f.allowed.min(tick);
                 }
             }
         }
@@ -513,6 +642,7 @@ impl Lockstep {
             resyncs: self.resyncs,
             allowed,
             ended,
+            timeouts: self.timeouts.load(Ordering::SeqCst),
         }
     }
 }
@@ -541,6 +671,44 @@ mod tests {
         assert_eq!(lead_limit(Some(100), 8), Some(420));
         // Paused (0) counts as ×1.
         assert_eq!(lead_limit(Some(0), 0), Some(40));
+    }
+
+    #[test]
+    fn a_wait_for_the_others_times_out_once_and_ends_when_they_move() {
+        let t0 = Instant::now();
+        let s = |secs: u64| t0 + Duration::from_secs(secs);
+        let limit = Duration::from_secs(30);
+        let mut b = Barrier::default();
+        // Not held: running, whatever the time.
+        assert_eq!(b.check(false, 100, s(0), limit), Wait::Running);
+        assert_eq!(b.check(false, 100, s(100), limit), Wait::Running);
+        // Held from 100 s on with no progress: waiting until the limit, then timed out once.
+        assert_eq!(b.check(true, 100, s(100), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 100, s(129), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 100, s(130), limit), Wait::TimedOut);
+        assert_eq!(b.check(true, 100, s(131), limit), Wait::Waived);
+        assert_eq!(b.check(false, 100, s(500), limit), Wait::Waived);
+        // The others move: waited for again, from that moment.
+        assert_eq!(b.check(true, 140, s(501), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 140, s(530), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 140, s(531), limit), Wait::TimedOut);
+        // Progress while held starts the wait again; so does a stretch not held.
+        let mut b = Barrier::default();
+        assert_eq!(b.check(true, 1, s(0), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 2, s(29), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 2, s(58), limit), Wait::Waiting);
+        assert_eq!(b.check(false, 2, s(59), limit), Wait::Running);
+        // Held again: counted from the last moment it was not.
+        assert_eq!(b.check(true, 2, s(70), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 2, s(88), limit), Wait::Waiting);
+        assert_eq!(b.check(true, 2, s(89), limit), Wait::TimedOut);
+    }
+
+    #[test]
+    fn the_waits_for_the_others_have_limits() {
+        // The client's wait is the longer, so a host held by another client runs on first.
+        assert!(FOLLOW_WAIT > BARRIER_WAIT);
+        assert_eq!(BARRIER_WAIT, opensh_net::host::KEEP_ALIVE);
     }
 
     #[test]

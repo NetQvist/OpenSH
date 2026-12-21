@@ -336,6 +336,15 @@ fn real_multiplayer_flow_lobby() {
         guest.data().join.notice,
         Some(NetNotice::Connecting(_))
     ));
+    // The wait for its answer ends with the data's line once the join's limit passes.
+    let end = Instant::now() + opensh::net_game::controller::JOIN_TIMEOUT * 3;
+    while matches!(guest.data().join.notice, Some(NetNotice::Connecting(_))) && Instant::now() < end
+    {
+        guest.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(guest.data().join.notice, Some(NetNotice::CannotJoin));
+    assert_eq!(guest.screen(), "net join");
 
     // A wrong password: the join page says so.
     guest.join(port, "wrong");
@@ -446,6 +455,11 @@ fn real_multiplayer_flow_battle() {
     until(&mut host, &mut guest, "the join", |h, _| {
         h.data().room.players.len() == 2
     });
+    // The mission line reaches the client: the same title in its room as in the host's.
+    until(&mut host, &mut guest, "the guest's mission line", |_, g| {
+        !g.data().room.mission.is_empty()
+    });
+    assert_eq!(guest.data().room.mission, host.data().room.mission);
     guest.click(strings::READY);
     until(&mut host, &mut guest, "the ready flag", |h, _| {
         h.data().room.players[1].ready
@@ -595,4 +609,31 @@ fn leave_battle(side: &mut Side) {
     let out = side.net.left_battle(&string, &mut data);
     side.front.stack.data.net = data;
     side.out(out);
+}
+
+/// The generated battle's line in every set: the data's selectors give every field of the
+/// session's choices its text in each machine's language, so a joined player's room words
+/// the host's battle (`lobby::generated_rows`, `lobby::generated_ui`).
+#[test]
+#[ignore]
+fn real_multiplayer_flow_generated_line_in_every_set() {
+    use opensh::net_game::lobby::{default_generated, generated_rows, generated_ui};
+    use opensh_ui::screens::frontend::net::GeneratedField;
+    for (set, vfs) in opensh_testkit::data_sets() {
+        for lang in ["en", "de"] {
+            let rows = generated_rows(&vfs, lang);
+            for f in GeneratedField::ALL {
+                assert!(
+                    !rows[f as usize].is_empty(),
+                    "{set} {lang}: no rows for {f:?}"
+                );
+            }
+            let g = generated_ui(&default_generated(1), &rows);
+            assert_eq!(g.year(), Some(1942), "{set} {lang}");
+            for f in GeneratedField::ALL {
+                assert!(!g.label(f).is_empty(), "{set} {lang}: {f:?} unworded");
+            }
+            println!("{set} {lang}: {:?}", g.labels);
+        }
+    }
 }

@@ -660,6 +660,139 @@ mod tests {
         assert_ne!(Draw::new(1).next(), Draw::new(2).next());
     }
 
+    /// A sea class of `origin` and `type_code` in service from `appearance` to
+    /// `disappearance`, both days included.
+    fn class_in(name: &str, type_code: i64, appearance: u32, disappearance: u32) -> RosterClass {
+        RosterClass {
+            class_name: name.into(),
+            origin: "British".into(),
+            category: "Sea".into(),
+            type_code,
+            appearance,
+            disappearance,
+            display_name: name.into(),
+            hulls: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_escort_class_in_service_on_the_battles_date_is_eligible_that_day() {
+        const DATE: u32 = 19_420_615;
+        let mut roster = Roster::default();
+        roster.add(class_in("Cargo", 102, 19_380_101, 19_451_231));
+        roster.add(class_in("Entering", 4, DATE, 19_451_231));
+        roster.add(class_in("Leaving", 4, 19_380_101, DATE));
+        roster.add(class_in("Gone", 4, 19_380_101, DATE - 1));
+        roster.add(class_in("Later", 4, DATE + 1, 19_451_231));
+        roster.set_sides(vec![crate::roster::SideEntry {
+            country: "British".into(),
+            side: ALLIED,
+            start: 0,
+            end: 99_999_999,
+        }]);
+        let campaign = Campaign::from_layers(Vec::new(), roster);
+        let mix = |type_code| Mix {
+            type_code,
+            origin: "British".into(),
+            crew_rating: 2,
+            cargo_ext: -1,
+            cargo_int: -1,
+        };
+        let place = Place {
+            centre: (0.0, 0.0),
+            course_deg: 90.0,
+            dir: (1.0, 0.0),
+            speed_kn: 8.0,
+            route: vec![(100_000.0, 0.0, 8.0)],
+            columns: 2,
+            spacing_m: 500.0,
+            main: vec![mix(102)],
+            escorts: vec![mix(4)],
+            area: String::new(),
+        };
+        let wish = TargetWish {
+            main: 2,
+            escorts: 6,
+            escort_rating: 3,
+            date: DATE,
+            sides: DATE,
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..40 {
+            let mut d = Draw::new(seed);
+            let t = build_target(&campaign, &place, &wish, &mut Vec::new(), &mut d).unwrap();
+            assert_eq!(t.escorts, 6, "every escort slot filled");
+            seen.extend(t.units.iter().skip(2).map(|u| u.class.clone()));
+        }
+        // The classes entering and leaving service that day are both offered; the ones out
+        // of service on it never are.
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            ["Entering".to_string(), "Leaving".to_string()]
+        );
+        // The rule itself: entry ≤ date ≤ exit, both days included.
+        let c = class_in("x", 4, DATE, DATE);
+        assert!(c.available(DATE) && !c.available(DATE - 1) && !c.available(DATE + 1));
+    }
+
+    #[test]
+    fn scripted_convoys_are_offered_beside_the_random_ones() {
+        use crate::layers::{Layer, parse_layer};
+        let random = "[Mission]\nTitle=\n\n\
+[RndGroup 1]\nGroupName=Random convoy\nCategory=0\nCommandEntry=0\nLong=0\nLat=0\n\
+Heading=90\nSpeed=8\nColumnsNo=3\nSpacing=500\nDelayMin=60\nDelayMinInterv=1000\n\
+SpawnProbability=100\nRandStartRadius=0\nGameEntryDate=19380101\nGameEntryTime=0\n\
+GameExitDate=19451231\nGameExitTime=0\n\n\
+[RndGroup 1.RndUnit 1]\nType=102\nOrigin=British\nSide=1\nNo=3\nEscort=false\n\
+CrewRating=2\nSpawnProbability=100\n\n\
+[RndGroup 1.Waypoint 1]\nSpeed=8\nRadius=0\nLong=300000\nLat=0\n\n";
+        let scripted = "[Mission]\nTitle=\n\n\
+[Group 1]\nGroupName=Scripted convoy\nCommandUnitName=C#1\nCategory=0\n\n\
+[Group 1.Unit 1]\nName=C#1\nClass=Cargo\nType=102\nOrigin=British\nSide=1\n\
+DockedShip=false\nGameEntryDate=19380101\nGameEntryTime=0\nGameExitDate=19451231\n\
+GameExitTime=0\nLong=0\nLat=500000\nHeading=90\nSpeed=7\n\n\
+[Group 1.Unit 1.Waypoint 1]\nSpeed=7\nRadius=0\nLong=300000\nLat=500000\n\n";
+        let mut roster = Roster::default();
+        roster.add(class_in("Cargo", 102, 19_380_101, 19_451_231));
+        roster.set_sides(vec![crate::roster::SideEntry {
+            country: "British".into(),
+            side: ALLIED,
+            start: 0,
+            end: 99_999_999,
+        }]);
+        let campaign = Campaign::from_layers(
+            vec![
+                (
+                    Layer::Random,
+                    parse_layer(random.as_bytes(), Layer::Random).unwrap(),
+                ),
+                (
+                    Layer::Scripted,
+                    parse_layer(scripted.as_bytes(), Layer::Scripted).unwrap(),
+                ),
+            ],
+            roster,
+        );
+        let mut areas = std::collections::BTreeSet::new();
+        for seed in 0..64 {
+            let found = super::super::search::find(
+                &campaign,
+                Kind::Convoy,
+                19_420_601,
+                None,
+                None,
+                &mut Draw::new(seed),
+            )
+            .unwrap();
+            areas.insert(found.place.area);
+        }
+        assert_eq!(
+            areas.into_iter().collect::<Vec<_>>(),
+            ["Random convoy".to_string(), "Scripted convoy".to_string()],
+            "both layers' convoys are candidates"
+        );
+    }
+
     #[test]
     fn bearings_are_compass_degrees() {
         assert!((bearing((0.0, 0.0), (0.0, 10.0))).abs() < 1e-9);
