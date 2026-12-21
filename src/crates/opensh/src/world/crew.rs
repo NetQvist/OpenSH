@@ -13,7 +13,8 @@
 //! simulation's men have no looks) with every socket filled, uploaded as their own scene,
 //! and each frame posed and appended to the world's draw list. They react to the cues
 //! [`cues`] derives from the simulation (the same cues drive the room's crew indoors); the
-//! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
+//! loader's reload clip starts when his gun's reload ends (the gun's `anm_reload` names his
+//! socket, `GunAims::reloads_of`). Men the crew page sends up or down
 //! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
 //! watch sweeps the sectors the data gives each post, turns to a contact the boat gains and
 //! scans again when it is lost, and stands at the conning tower's storm sockets while the
@@ -42,7 +43,7 @@ use opensh_sim::crew::CrewView;
 use opensh_sim::snapshot::{Snapshot, UnitView};
 use opensh_vfs::Vfs;
 
-use super::guns::{GunAims, GunRig, Lay};
+use super::guns::{CREW_KICK_DEGREES, GunAims, GunRig, Lay, ReloadClip};
 use super::{World, pose_transform};
 use crate::view::{ViewFrame, ViewMode};
 use opensh_sim::pose::UnitPose;
@@ -604,23 +605,29 @@ impl Crews {
         if camera.distance(at) > CREW_RANGE {
             return;
         }
-        let rigs = world.gun_rigs(input.boat);
-        let lays = input.guns.and_then(|g| g.of(input.boat.id));
-        let tracker = &self.tracker;
+        let guns = MountClocks {
+            rigs: world.gun_rigs(input.boat),
+            lays: input.guns.and_then(|g| g.of(input.boat.id)),
+            reloads: input.guns.and_then(|g| g.reloads_of(input.boat.id)),
+            time,
+        };
+        let rigs = guns.rigs;
+        let names = &b.sockets.sockets;
+        let name = |f: &CrewFigure| names.get(f.socket).map(|s| s.name.as_str());
         bring_up(
             &mut b.crew,
             &mut b.timeline,
             &b.sockets.rest,
             time,
             &self.cues,
-            |f| mount_turn(rigs, lays, tracker, f).1,
+            |f| mount_turn(&guns, name(f), f).1,
         );
         let transform = pose_transform(input.pose, frame.origin);
         let eye = frame.camera.position;
         let rest = &b.sockets.rest;
         // A figure's socket now (boat → world, walking and the gun's turn).
         let socket = |f: &CrewFigure| -> Option<Mat4> {
-            boat_socket(rest, f, mount_turn(rigs, lays, tracker, f).0).map(|m| transform * m)
+            boat_socket(rest, f, mount_turn(&guns, None, f).0).map(|m| transform * m)
         };
         // At a gun station: the mount looked from (the rig standing nearest the camera).
         let at_gun = matches!(frame.mode, ViewMode::DeckGun | ViewMode::Flak);
@@ -687,30 +694,40 @@ fn bring_up(
     timeline.pose(crew, time, cues);
 }
 
-/// The gun turn carrying a figure's socket, and the controlling value of its clip (bearing
-/// for a clip over a full turn, else elevation; degrees; the loader: seconds since the
-/// mount's last shot).
-fn mount_turn(
-    rigs: &[GunRig],
-    lays: Option<&[Lay]>,
-    tracker: &cues::CueTracker,
-    f: &CrewFigure,
-) -> (Mat4, Option<f32>) {
-    let Some(lays) = lays else {
+/// A boat's gun rigs with their lays and reload clips, at the figures' time (seconds of
+/// simulation time).
+struct MountClocks<'a> {
+    rigs: &'a [GunRig],
+    lays: Option<&'a [Lay]>,
+    reloads: Option<&'a [ReloadClip]>,
+    time: f64,
+}
+
+/// The gun turn carrying a figure's socket (named `socket`), and the controlling value of
+/// its clip: bearing for a clip over a full turn, else elevation, kicked up by
+/// [`CREW_KICK_DEGREES`] × the share of the barrel's recoil still to run after a round
+/// (degrees); the loader's reload clip (`…_fire`): seconds since the gun's last reload
+/// ended when the gun's `anm_reload` names his socket (the clip plays once from its start),
+/// else none (the clip stays at its end: a gun whose data names no reload clip has none).
+fn mount_turn(guns: &MountClocks<'_>, socket: Option<&str>, f: &CrewFigure) -> (Mat4, Option<f32>) {
+    let Some(lays) = guns.lays else {
         return (Mat4::IDENTITY, None);
     };
-    for (mount, (rig, lay)) in rigs.iter().zip(lays).enumerate() {
+    for (mount, (rig, lay)) in guns.rigs.iter().zip(lays).enumerate() {
         if rig.carries(f.node) {
-            // The loader: mount = rig order, Likely the simulation's mount index.
             if f.fire {
-                let shot = u8::try_from(mount).ok().and_then(|m| tracker.since_shot(m));
-                return (rig.transforms(*lay).0, shot);
+                let reload = guns.reloads.and_then(|r| r.get(mount));
+                let since = reload
+                    .zip(socket)
+                    .and_then(|(r, s)| r.seconds(s, guns.time));
+                return (rig.transforms(*lay).0, since);
             }
             let value = f.driver.map(|d| {
                 if d.max.max(d.min) > 90.0 {
                     compass_degrees(lay.train) as f32
                 } else {
-                    lay.elevation.to_degrees() as f32
+                    let kick = CREW_KICK_DEGREES * lay.recoil.share;
+                    (lay.elevation.to_degrees() + kick) as f32
                 }
             });
             return (rig.transforms(*lay).0, value);
@@ -730,7 +747,93 @@ fn boat_socket(rest: &[Mat4], f: &CrewFigure, turn: Mat4) -> Option<Mat4> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::guns::Recoil;
+    use opensh_assets::anim::Driver;
     use opensh_assets::crew::sample;
+    use opensh_assets::{ModelNode, Turret};
+
+    /// The loader's clip starts at the end of the gun's reload, on the socket the gun
+    /// names only; a gunner's elevation clip jolts up with the round's recoil.
+    #[test]
+    fn the_loader_clip_starts_at_the_reload_end_and_gunners_jolt_with_the_round() {
+        let node = |name: &str, parent: Option<usize>| ModelNode {
+            name: name.into(),
+            parent,
+            local: Mat4::IDENTITY,
+        };
+        let model = Model {
+            nodes: vec![
+                node("cfg#M01", None),
+                node("Gun_Rotation", Some(0)),
+                node("Gun_Body", Some(1)),
+                node("DMY_Loader", Some(1)),
+            ],
+            turrets: vec![Turret {
+                name: "Deck".into(),
+                root: 0,
+                train: 1,
+                barrel: Some(2),
+                traverse: (0.0, 360.0),
+                traverse_speed: 10.0,
+                elevation: (-10.0, 30.0),
+                elevation_speed: 10.0,
+                muzzles: Vec::new(),
+                fire: 2,
+                muzzle_offsets: Vec::new(),
+                wreck: None,
+            }],
+            ..Model::default()
+        };
+        let rigs = GunRig::of(&model, &[]);
+        let mut loader = sample::figure(Some(Driver { min: 0.0, max: 1.0 }), true);
+        loader.node = 3;
+        let reloads = [ReloadClip {
+            node: Some("dmy_loader".into()),
+            at: Some(10.0),
+        }];
+        let lays = [Lay::default()];
+        let at = |time: f64| MountClocks {
+            rigs: &rigs,
+            lays: Some(&lays),
+            reloads: Some(&reloads),
+            time,
+        };
+        let value = |time: f64, socket: &str| mount_turn(&at(time), Some(socket), &loader).1;
+        assert_eq!(value(9.0, "DMY_Loader"), None, "before the reload ends");
+        assert_eq!(value(10.0, "DMY_Loader"), Some(0.0));
+        assert_eq!(value(11.5, "DMY_Loader"), Some(1.5));
+        assert_eq!(
+            value(11.5, "DMY_Other"),
+            None,
+            "the gun names another socket"
+        );
+        // A gunner's elevation clip: laid at 10°, half the recoil still to run.
+        let mut gunner = sample::figure(
+            Some(Driver {
+                min: -10.0,
+                max: 30.0,
+            }),
+            false,
+        );
+        gunner.node = 3;
+        let lays = [Lay {
+            elevation: 10f64.to_radians(),
+            recoil: Recoil {
+                share: 0.5,
+                back: 0.2,
+            },
+            ..Lay::default()
+        }];
+        let guns = MountClocks {
+            lays: Some(&lays),
+            ..at(0.0)
+        };
+        let v = mount_turn(&guns, None, &gunner).1.expect("a value");
+        assert!(
+            (v - (10.0 + 0.5 * CREW_KICK_DEGREES as f32)).abs() < 1e-4,
+            "{v}"
+        );
+    }
 
     /// The bridge watch is a function of the game, never of the camera: crews recording
     /// the same game, one drawn every frame, one drawn now and then (the camera far off

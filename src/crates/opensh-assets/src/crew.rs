@@ -24,7 +24,7 @@
 //!   situation, orders, shocks, who is talking); a clip that starts from the current pose
 //!   (the data's track flag) runs on from the figure's pose, any other cross-fades.
 //!   Gun crews follow their gun through the socket's driver clip (the loader's `…_fire`
-//!   clip from the last shot).
+//!   clip from the end of his gun's reload).
 //! - **Faces** ([`face`]) and **lip-sync** ([`lips`]): expression and mouth morphs of the
 //!   head, blinking, the mouth from the voice line's lip-sync keys.
 

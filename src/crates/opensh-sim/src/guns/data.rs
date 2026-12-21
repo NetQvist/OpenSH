@@ -13,7 +13,9 @@
 //!   reading, Likely), `clip_size`, `reload_time` (s per clip; for one-round clips the
 //!   loading time per round), `Range.range`/`Range.angle` (maximum range and its elevation),
 //!   `obj_Turret.Traverse`/`Elevation` limits and speeds (degrees, degrees per second),
-//!   `ammo_storage` `AP`/`HE`/`AA`/`SS` (`shell` link, `amount`), `Fire.Muzzles[]`.
+//!   `ammo_storage` `AP`/`HE`/`AA`/`SS` (`shell` link, `amount`), `Fire.Muzzles[]`;
+//!   for the drawn gun `recoil_dist` (m the barrel runs back at a shot), `recoil_time` (s
+//!   it takes to return) and `anm_reload` (the node whose clip plays when a reload ends).
 //! - Shells: `amun_Shell` of `Shells.sim` (`Detonation.range`: the time fuse's range for
 //!   AA and star shells) and `AmmoDamageInfo` of the library `.zon` files
 //!   (`notes/formats/zon.md`: `MinEF`/`MaxEF` effect, `AP` penetration, `MinRadius`/
@@ -204,6 +206,16 @@ pub struct GunParams {
     /// sound table names the report of an effect `Particles.P<nn>_<effect>` (the game picks
     /// the gun's sound by it). `None` without a link (the mods' directors and range finders).
     pub muzzle_effect: Option<String>,
+    /// How far the barrel runs back along its bore at a shot (m; `recoil_dist`, *data*: the
+    /// figure is metres; 0 without one). Drawn only.
+    pub recoil_dist: f64,
+    /// Seconds the barrel takes to return from a shot (`recoil_time`, *data*; 0 without
+    /// one: the barrel does not recoil). Drawn only; the round time is [`Self::round_interval`].
+    pub recoil_time: f64,
+    /// The node whose clip plays once when a reload ends (`anm_reload`, *data*: the stock
+    /// 8.8 cm deck gun names its loader's socket, every other stock gun none; `None` without
+    /// one: the gun has no reload clip).
+    pub reload_anim: Option<String>,
 }
 
 /// The firing windows of a turret tree: the array `key` (`obj_Turret.Fire` in a `wpn_Cannon`,
@@ -411,6 +423,9 @@ impl GunParams {
                 .collect(),
             table: RangeTable::new(v, range, angle, elevation.1.max(angle)),
             muzzle_effect: None,
+            recoil_dist: 0.0,
+            recoil_time: 0.0,
+            reload_anim: None,
         }
     }
 }
@@ -766,6 +781,17 @@ impl GunLibrary {
             ammo,
             table: RangeTable::new(muzzle_speed, max_range, angle, elevation.1.max(1.0)),
             muzzle_effect,
+            recoil_dist: t
+                .number("recoil_dist")
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0),
+            recoil_time: recoil.filter(|v| v.is_finite()).unwrap_or(0.0),
+            reload_anim: t
+                .get("anm_reload")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
         }
     }
 
@@ -997,6 +1023,42 @@ mod tests {
             slot.shell = None;
         }
         assert!(!prop.fires());
+    }
+
+    /// The drawn gun's recoil and reload clip come from the mount's record: a 0.5 m run
+    /// back over 0.8 s and the loader's socket; without them the barrel stands still.
+    #[test]
+    fn recoil_and_reload_clip_from_the_record() {
+        use opensh_formats::controllers::Property;
+        let prop = |name: &str, value: Value| Property {
+            name: name.into(),
+            value,
+        };
+        let tree = |props: Vec<Property>| PropertyTree {
+            class: "wpn_Cannon".into(),
+            properties: props,
+            diagnostics: Vec::new(),
+        };
+        let lib = GunLibrary::default();
+        let gun = lib.gun_from_tree(
+            &tree(vec![
+                prop("recoil_time", Value::Float(0.8)),
+                prop("recoil_dist", Value::Float(0.5)),
+                prop("clip_size", Value::Int(1)),
+                prop("reload_time", Value::Float(4.0)),
+                prop("anm_reload", Value::Str(" DMY_Loader ".into())),
+            ]),
+            "Deck",
+        );
+        assert!((gun.recoil_dist - 0.5).abs() < 1e-6);
+        assert!((gun.recoil_time - 0.8).abs() < 1e-6);
+        assert_eq!(gun.reload_anim.as_deref(), Some("DMY_Loader"));
+        let bare = lib.gun_from_tree(
+            &tree(vec![prop("anm_reload", Value::Str(String::new()))]),
+            "Deck",
+        );
+        assert_eq!((bare.recoil_dist, bare.recoil_time), (0.0, 0.0));
+        assert_eq!(bare.reload_anim, None);
     }
 
     #[test]

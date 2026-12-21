@@ -39,6 +39,10 @@ model loads.
   `pivot · R_y(−train) · pivot⁻¹` and those under the elevating node additionally by
   `pivot · R_x(elevation) · pivot⁻¹` (the per-node path of the propellers; nothing is added
   to `DrawInstance` or the frame). A ship broken in two keeps its guns at rest.
+- **Recoil** (`recoil_at`, `GunRig::drawn_transforms`): from each round (`UnitView::gun_motions`) the
+  elevating node's subtree stands back along its bore by `recoil_dist` m and returns linearly over
+  `recoil_time` s (*data*; none without), drawn 2.5° higher × the share still to run (*reference*); a
+  function of the shown time, drawn only (lay, muzzles and eyes stay); land sites' guns do not recoil.
 - **Cameras**: `World::posed_station_eyes` moves the station eyes whose dummies hang under a
   moving node with it (the gun cameras are children of the gun's body, placed by the gun's
   `.cam` `EditObjPos`: `game/rendering.md`, "Cameras"), so the eye rides

@@ -96,7 +96,7 @@ pub(super) fn engage_site(
     if tick.0 < m.laid_at.0 {
         return true;
     }
-    m.cooldown -= DT * crew.max(0.25);
+    m.count_down(DT * crew.max(0.25), tick);
     let mut shots = 0;
     while state.guns.rows[i].mounts[mi].cooldown <= 0.0 && shots < 8 {
         shots += 1;
@@ -174,7 +174,7 @@ pub(super) fn fire_at_site(
     let badly_damaged = mount_health(state, id, mi) <= MOUNT_DISABLED;
     let m = &mut state.guns.rows[i].mounts[mi];
     m.ammo[slot] -= 1;
-    m.fired += 1;
+    m.note_round(tick);
     m.loaded_kind = Some(kind);
     after_round(m, 0.0, badly_damaged);
     let impact = Tick(tick.0 + (traj.time / DT).round().max(1.0) as u64);

@@ -38,8 +38,8 @@ pub struct CrewFigure {
     pub clips: Vec<(Arc<BakedClip>, ClipBinding)>,
     /// The socket's driver (gun crews: the clip follows the gun's elevation or bearing).
     pub driver: Option<Driver>,
-    /// The driven clip is the loader's firing cycle (`…_fire`): its value is the seconds
-    /// since the gun's last shot.
+    /// The driven clip is the loader's reload clip (`…_fire`): its value is the seconds
+    /// since his gun's reload ended (held at the clip's end without one).
     pub fire: bool,
     /// Start offset into the first clip (seconds; *our choice*, from the socket index, so
     /// figures with the same loop are not in step).
@@ -130,8 +130,8 @@ impl CrewFigure {
     /// Advances the figure's state to `time` seconds of the game clock without posing it:
     /// runs its graph on `cues` (or loops its idle clips), or follows the controlling
     /// `value` of its driver (gun crews: elevation or bearing in degrees; the loader:
-    /// seconds since the shot); the clip timeline, the cross-fade, the sweep and the turn
-    /// to the way he walks. A crew's timeline ([`CrewTimeline`]) calls it on a fixed
+    /// seconds since his gun's reload ended); the clip timeline, the cross-fade, the sweep
+    /// and the turn to the way he walks. A crew's timeline ([`CrewTimeline`]) calls it on a fixed
     /// lattice of game time, so the state at a time does not depend on how often, or
     /// whether, the figure was drawn before.
     pub fn tick(&mut self, time: f64, cues: &CrewCues, value: Option<f32>) {

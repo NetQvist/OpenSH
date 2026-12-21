@@ -154,6 +154,10 @@ pub struct UnitView {
     /// The ranges of the unit's sensors from the data (`sensors::sensor_ranges`): the
     /// navigation map's circles round a clicked ship.
     pub sensor_ranges: sensors::SensorRanges,
+    /// Each gun mount's last round and last finished reload, in mount order
+    /// (`guns::mount_motions`; empty without guns): the drawn barrels recoil and the
+    /// loader's clip plays from them.
+    pub gun_motions: Vec<crate::guns::MountMotion>,
 }
 
 /// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
@@ -262,6 +266,7 @@ impl Default for UnitView {
             deck_cargo: None,
             fit_date: None,
             sensor_ranges: sensors::SensorRanges::default(),
+            gun_motions: Vec::new(),
         }
     }
 }
@@ -911,6 +916,7 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         deck_cargo: info.deck_cargo.clone(),
         fit_date: info.fit_date,
         sensor_ranges: sensors::sensor_ranges(state, id),
+        gun_motions: crate::guns::mount_motions(state, id),
     }
 }
 

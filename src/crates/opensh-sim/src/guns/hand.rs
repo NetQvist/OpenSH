@@ -171,7 +171,8 @@ pub(super) fn update(
         reload_mount(m, false, 0.0);
     }
     // The loaders work on whether or not the trigger is pulled; a ready round waits.
-    m.cooldown = (m.cooldown - DT * crew.max(0.25)).max(0.0);
+    m.count_down(DT * crew.max(0.25), tick);
+    m.cooldown = m.cooldown.max(0.0);
     let mut fired = false;
     let mut shots = 0;
     while tick.0 < hand.trigger.0 && state.guns.rows[i].mounts[mi].cooldown <= 0.0 && shots < 8 {
@@ -275,7 +276,7 @@ fn fire(
     let effect = damage.min_effect + (damage.max_effect - damage.min_effect) * draws[7];
     let m = &mut state.guns.rows[i].mounts[mi];
     m.ammo[slot] -= 1;
-    m.fired += 1;
+    m.note_round(tick);
     m.loaded_kind = Some(kind);
     after_round(m, 0.0, badly_damaged);
     let impact = Tick(tick.0 + (time / DT).round().max(1.0) as u64);

@@ -15,6 +15,13 @@
 //! Land sites (`crate::land::SiteModels`) carry the same rigs: their guns train on the
 //! boat the simulation's site fires at ([`SiteMount`]) and fire from their muzzles
 //! ([`World::site_muzzle`]), posed by the site's place and heading.
+//!
+//! A unit's barrels recoil on top of the lay ([`Recoil`], [`recoil_at`]): from each round
+//! the snapshot publishes (`UnitView::gun_motions`) the elevating node's subtree stands
+//! back along its bore by the gun's `recoil_dist` and returns linearly over its
+//! `recoil_time`, kicked up a little meanwhile; [`GunAims`] also keeps when each mount's
+//! last reload ended, for the loader's clip (`world::crew`). The lay, the muzzles and the
+//! station eyes stay at the lay itself.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -23,11 +30,11 @@ use std::ops::Range;
 use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_render::DrawInstance;
-use opensh_sim::guns::GunParams;
 use opensh_sim::guns::limits::MountLimits;
+use opensh_sim::guns::{GunParams, MountMotion};
 use opensh_sim::land::LandSiteView;
 use opensh_sim::snapshot::UnitView;
-use opensh_sim::{UnitId, UnitKind};
+use opensh_sim::{Tick, UnitId, UnitKind};
 
 use super::World;
 use crate::combat::Shooter;
@@ -111,6 +118,33 @@ fn fallen(t: f32) -> f32 {
 /// its gun is whole, and the sunk gun afterwards (instance indices stay valid).
 fn hidden() -> Mat4 {
     Mat4::from_scale(Vec3::splat(1e-4))
+}
+
+/// Elevation added to the drawn barrel at a round, times the share of the recoil still to
+/// run (degrees; *reference*): the gun's elevation clip jolts up and settles with the
+/// barrel's return.
+pub const MOUNT_KICK_DEGREES: f64 = 2.5;
+/// Elevation added to the value of the gun crew's elevation-driven clips at a round, times
+/// the share of the recoil still to run (degrees; *reference*; `world::crew`).
+pub const CREW_KICK_DEGREES: f64 = 0.5;
+
+/// The recoil of a gun that fired its last round at `shot`, at simulation time `time`
+/// (seconds): the barrel stands back by the gun's `recoil_dist` at the round and returns
+/// linearly to rest over its `recoil_time` (*data*); none before the round, after the
+/// return, or for a gun whose data gives no `recoil_time`. A pure function of the time.
+pub fn recoil_at(gun: &GunParams, shot: Option<Tick>, time: f64) -> Recoil {
+    let Some(shot) = shot.filter(|_| gun.recoil_time > 0.0) else {
+        return Recoil::default();
+    };
+    let age = time - shot.seconds();
+    if !(0.0..gun.recoil_time).contains(&age) {
+        return Recoil::default();
+    }
+    let share = 1.0 - age / gun.recoil_time;
+    Recoil {
+        share,
+        back: gun.recoil_dist.max(0.0) * share,
+    }
 }
 
 /// The nodes `node` and below: pre-order puts a subtree in one run of indices.
@@ -250,6 +284,7 @@ impl GunRig {
         Lay {
             train: wrap(yaw - self.rest_yaw),
             elevation: up.clamp(limits.0, limits.1.max(limits.0)) - self.rest_elevation,
+            recoil: Recoil::default(),
         }
     }
 
@@ -312,6 +347,7 @@ impl GunRig {
         Lay {
             train: wrap(now - self.rest_yaw),
             elevation: step(from.elevation, to.elevation, self.elevation_speed),
+            recoil: from.recoil,
         }
     }
 
@@ -326,6 +362,24 @@ impl GunRig {
             train * p * Mat4::from_rotation_x(lay.elevation as f32) * p.inverse()
         });
         (train, barrel)
+    }
+
+    /// [`Self::transforms`] as drawn: the elevating node's subtree also recoils
+    /// ([`Lay::recoil`]): back along the bore by [`Recoil::back`] and up by
+    /// [`MOUNT_KICK_DEGREES`] × [`Recoil::share`]. A mount without an elevating node does
+    /// not recoil.
+    pub fn drawn_transforms(&self, lay: Lay) -> (Mat4, Mat4) {
+        let r = lay.recoil;
+        if r == Recoil::default() || self.barrel_pivot.is_none() {
+            return self.transforms(lay);
+        }
+        let kicked = Lay {
+            elevation: lay.elevation + MOUNT_KICK_DEGREES.to_radians() * r.share,
+            ..lay
+        };
+        let (train, barrel) = self.transforms(kicked);
+        let back = Mat4::from_translation(-self.bore * r.back as f32);
+        (train, barrel * back)
     }
 
     /// The turn that moves model node `node` at `lay`, if it hangs on this mount.
@@ -401,17 +455,56 @@ impl GunRig {
         Lay {
             train: wrap(step(0.0, d, self.train_speed) + from.train),
             elevation: step(from.elevation, to.elevation, self.elevation_speed),
+            recoil: from.recoil,
         }
     }
 }
 
-/// A mount's lay away from its rest pose (rad): training clockwise, elevation up.
+/// A mount's lay away from its rest pose (rad): training clockwise, elevation up; and the
+/// recoil drawn on top of it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lay {
     /// Training.
     pub train: f64,
     /// Elevation.
     pub elevation: f64,
+    /// The barrel's recoil from the last round, drawn only ([`GunRig::drawn_transforms`]):
+    /// the lay itself, the muzzles and the station eyes ignore it.
+    pub recoil: Recoil,
+}
+
+/// A barrel's recoil at one moment ([`recoil_at`]; zero at rest).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Recoil {
+    /// The share of the recoil still to run: 1 at the round, 0 back at rest.
+    pub share: f64,
+    /// How far the barrel stands back along its bore (m): `recoil_dist` × share.
+    pub back: f64,
+}
+
+/// When a rig's mount last finished a reload and the node its gun's reload clip plays on
+/// (`anm_reload`; `world::crew` starts the loader's clip there).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReloadClip {
+    /// The node (`None`: the gun has no reload clip).
+    pub node: Option<String>,
+    /// The last reload's end (simulation seconds; `None` before the first).
+    pub at: Option<f64>,
+}
+
+impl ReloadClip {
+    /// Seconds into the reload clip of the figure at socket `socket` at simulation time
+    /// `time`: from the last reload's end on (the clip plays once from its start and
+    /// stays at its end); `None` (the clip held at its end, the loader at rest) before the
+    /// first reload, before the reload's end, or when the clip plays on another node.
+    pub fn seconds(&self, socket: &str, time: f64) -> Option<f32> {
+        let node = self.node.as_deref()?;
+        if !node.eq_ignore_ascii_case(socket) {
+            return None;
+        }
+        let since = time - self.at?;
+        (since >= 0.0).then_some(since as f32)
+    }
 }
 
 pub use opensh_present::combat::{MountTarget, SiteMount, mount_targets, site_mounts};
@@ -474,6 +567,8 @@ pub struct AimInput<'a> {
     /// Wall seconds since the last update (the player's own gun follows the view in real
     /// time, also while paused).
     pub wall_seconds: Option<f64>,
+    /// The simulation time shown (seconds): the barrels' recoil is a function of it.
+    pub time: f64,
     /// The land sites drawn (the snapshot's).
     pub sites: &'a [LandSiteView],
     /// Their guns and targets ([`site_mounts`]).
@@ -491,15 +586,19 @@ pub struct GunAims {
     fall: HashMap<UnitId, Vec<f32>>,
     /// The land sites' (by site index).
     sites: HashMap<u32, Vec<Lay>>,
+    /// Each rig's reload clip, per unit.
+    reloads: HashMap<UnitId, Vec<ReloadClip>>,
 }
 
 /// A simulation mount as a rig lays it: its gun and its target's pose, if it has one
-/// (with whether the target flies).
+/// (with whether the target flies), whether it is wrecked, its limits and its last round
+/// and reload.
 type MountAim<'a> = (
     &'a GunParams,
     Option<(UnitPose, bool)>,
     bool,
     Option<&'a MountLimits>,
+    MountMotion,
 );
 
 /// Lays `rigs` (their lays in `lays`) of a mount standing at `pose` on the targets of the
@@ -507,11 +606,13 @@ type MountAim<'a> = (
 /// that name); the rig carrying `player`'s eye follows the view instead. A wrecked mount
 /// (the third of its tuple) keeps the lay it had (the wreck copies it once, at the
 /// destruction; `twoteam/behaviour_spec_two_team.md` 7.4 (A)) and its rig's `sunk` share
-/// goes to 1 at once (a gun without a wreck model drops by `fall` seconds instead).
+/// goes to 1 at once (a gun without a wreck model drops by `fall` seconds instead). A whole
+/// mount's barrel recoils from its last round ([`recoil_at`]) and `reloads` keeps its gun's
+/// reload clip.
 fn lay_rigs(
     rigs: &[GunRig],
     lays: &mut Vec<Lay>,
-    (sunk, fall): (&mut Vec<f32>, &mut Vec<f32>),
+    (sunk, fall, reloads): (&mut Vec<f32>, &mut Vec<f32>, &mut Vec<ReloadClip>),
     pose: &UnitPose,
     mounts: &[MountAim<'_>],
     player: Option<PlayerAim>,
@@ -520,12 +621,14 @@ fn lay_rigs(
     lays.resize(rigs.len(), Lay::default());
     sunk.resize(rigs.len(), 0.0);
     fall.resize(rigs.len(), 0.0);
+    reloads.resize(rigs.len(), ReloadClip::default());
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    for (((rig, lay), sunk), fall) in rigs
+    for ((((rig, lay), sunk), fall), reload) in rigs
         .iter()
         .zip(lays.iter_mut())
         .zip(sunk.iter_mut())
         .zip(fall.iter_mut())
+        .zip(reloads.iter_mut())
     {
         let nth = seen.entry(rig.name.as_str()).or_insert(0);
         let mount = mounts
@@ -533,6 +636,12 @@ fn lay_rigs(
             .filter(|m| m.0.name.eq_ignore_ascii_case(&rig.name))
             .nth(*nth);
         *nth += 1;
+        let node = mount.and_then(|m| m.0.reload_anim.as_deref());
+        if reload.node.as_deref() != node {
+            reload.node = node.map(str::to_string);
+        }
+        reload.at = mount.and_then(|m| m.4.reloaded).map(Tick::seconds);
+        lay.recoil = Recoil::default();
         let destroyed = mount.is_some_and(|m| m.2);
         let wrecked = !rig.wreck_instances.is_empty() && destroyed;
         if rig.drop_depth > 0.0 && destroyed {
@@ -557,7 +666,7 @@ fn lay_rigs(
                 rig.lay_for_in(p.bearing, p.elevation, limits, elev),
                 input.wall_seconds,
             )
-        } else if let Some((gun, Some((t, air)), _, _)) = mount {
+        } else if let Some((gun, Some((t, air)), _, _, _)) = mount {
             let (bearing, elevation) = lay_on(pose, rig.pivot(), t, gun, *air);
             (
                 rig.lay_for_in(bearing, elevation, limits, elev),
@@ -567,6 +676,7 @@ fn lay_rigs(
             (Lay::default(), input.sim_seconds)
         };
         *lay = rig.slew_in(*lay, want, seconds, limits);
+        lay.recoil = mount.map_or(Recoil::default(), |m| recoil_at(m.0, m.4.shot, input.time));
     }
 }
 
@@ -579,6 +689,11 @@ impl GunAims {
     /// The sunk share (0 whole .. 1 gone) of each rig's intact gun, if laid.
     pub fn sunk_of(&self, id: UnitId) -> Option<&[f32]> {
         self.sunk.get(&id).map(Vec::as_slice)
+    }
+
+    /// The reload clips of a unit's rigs (rig order), if laid.
+    pub fn reloads_of(&self, id: UnitId) -> Option<&[ReloadClip]> {
+        self.reloads.get(&id).map(Vec::as_slice)
     }
 
     /// The lays of a land site's rigs (rig order), if laid.
@@ -599,6 +714,7 @@ impl GunAims {
         self.lays.retain(|id, _| pose_of(*id).is_some());
         self.sunk.retain(|id, _| pose_of(*id).is_some());
         self.fall.retain(|id, _| pose_of(*id).is_some());
+        self.reloads.retain(|id, _| pose_of(*id).is_some());
         for unit in input.units {
             let rigs = world.gun_rigs(unit);
             if rigs.is_empty() || !unit.alive {
@@ -607,17 +723,26 @@ impl GunAims {
             let Some(pose) = pose_of(unit.id) else {
                 continue;
             };
+            // The unit's mounts in mount order: the n-th one's round and reload are the
+            // snapshot's n-th.
             let mounts: Vec<MountAim<'_>> = input
                 .targets
                 .iter()
                 .filter(|m| m.unit == unit.id)
-                .map(|m| (&*m.gun, target_of(m.target), m.wrecked, m.limits.as_deref()))
+                .enumerate()
+                .map(|(n, m)| {
+                    let motion = unit.gun_motions.get(n).copied().unwrap_or_default();
+                    let limits = m.limits.as_deref();
+                    (&*m.gun, target_of(m.target), m.wrecked, limits, motion)
+                })
                 .collect();
             let lays = self.lays.entry(unit.id).or_default();
             let sunk = self.sunk.entry(unit.id).or_default();
             let fall = self.fall.entry(unit.id).or_default();
+            let reloads = self.reloads.entry(unit.id).or_default();
             let player = input.player.filter(|p| p.unit == unit.id);
-            lay_rigs(rigs, lays, (sunk, fall), pose, &mounts, player, input);
+            let kept = (sunk, fall, reloads);
+            lay_rigs(rigs, lays, kept, pose, &mounts, player, input);
         }
         self.sites
             .retain(|s, _| input.sites.iter().any(|v| v.site == *s));
@@ -630,10 +755,13 @@ impl GunAims {
                 .site_mounts
                 .iter()
                 .filter(|m| m.site == site.site)
-                .map(|m| (&*m.gun, target_of(m.target), false, None))
+                .map(|m| {
+                    let motion = MountMotion::default();
+                    (&*m.gun, target_of(m.target), false, None, motion)
+                })
                 .collect();
             let lays = self.sites.entry(site.site).or_default();
-            let drops = (&mut Vec::new(), &mut Vec::new());
+            let drops = (&mut Vec::new(), &mut Vec::new(), &mut Vec::new());
             lay_rigs(rigs, lays, drops, &site_pose(site), &mounts, None, input);
         }
     }
@@ -744,7 +872,8 @@ fn lay_on(
 }
 
 /// Turns the instances of a unit's mounts drawn from `first` on (its model's instances in
-/// order) to their lays; `transform` is the unit's pose.
+/// order) to their lays, the barrels recoiled ([`GunRig::drawn_transforms`]); `transform`
+/// is the unit's pose.
 pub(crate) fn pose_instances(
     out: &mut [DrawInstance],
     first: usize,
@@ -757,7 +886,7 @@ pub(crate) fn pose_instances(
         if *lay == Lay::default() {
             continue;
         }
-        let (train, barrel) = rig.transforms(*lay);
+        let (train, barrel) = rig.drawn_transforms(*lay);
         for (list, turn) in [
             (&rig.train_instances, train),
             (&rig.barrel_instances, barrel),

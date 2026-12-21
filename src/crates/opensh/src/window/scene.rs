@@ -312,6 +312,7 @@ impl Scene3d {
                 player: crate::world::guns::PlayerAim::of(view, player),
                 sim_seconds: sim,
                 wall_seconds: wall.map(f64::from),
+                time,
                 sites: &snap.land,
                 site_mounts: &self.combat_view.site_mounts,
             },

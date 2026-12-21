@@ -150,7 +150,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             if tick.0 < m.laid_at.0 {
                 continue;
             }
-            m.cooldown -= DT * crew.max(0.25);
+            m.count_down(DT * crew.max(0.25), tick);
             if !on {
                 // The loaders keep the round ready; it is fired once the gun bears.
                 m.cooldown = m.cooldown.max(0.0);
@@ -453,7 +453,7 @@ pub(super) fn fire_round(
     let effect = damage.min_effect + (damage.max_effect - damage.min_effect) * round.rnd(7);
     let m = &mut state.guns.rows[i].mounts[mi];
     m.ammo[slot] -= 1;
-    m.fired += 1;
+    m.note_round(tick);
     m.loaded_kind = Some(kind);
     // AI crews wait a random moment before each volley, up to the data's `Max fire wait`
     // scaled by their rating ([`ai_pause`]); the player's crews and aircraft fire when ready.
@@ -1082,6 +1082,7 @@ pub(super) fn reload_mount(m: &mut Mount, disabled: bool, pause: f64) {
     m.in_clip = m.gun.clip.max(1);
     m.volley_left = m.in_clip.min(VOLLEY_MAX);
     m.cooldown = m.cooldown.max(0.0) + own + pause;
+    m.clock.reloading = true;
 }
 
 #[cfg(test)]

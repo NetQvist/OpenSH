@@ -88,6 +88,7 @@ fn the_camera_rides_with_the_gun() {
             Lay {
                 train: 0.0,
                 elevation: 0.3,
+                ..Lay::default()
             },
         )
         .unwrap();
@@ -236,6 +237,7 @@ fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
         player: None,
         sim_seconds: None,
         wall_seconds: None,
+        time: 0.0,
         sites: &[],
         site_mounts: &[],
     };
@@ -243,9 +245,15 @@ fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
     lay_rigs(
         &rigs,
         &mut lays,
-        (&mut Vec::new(), &mut Vec::new()),
+        (&mut Vec::new(), &mut Vec::new(), &mut Vec::new()),
         &pose,
-        &[(&*gun, Some((boat, false)), false, None)],
+        &[(
+            &*gun,
+            Some((boat, false)),
+            false,
+            None,
+            MountMotion::default(),
+        )],
         None,
         &input,
     );
@@ -280,10 +288,12 @@ fn slewing_keeps_to_the_speeds_and_the_short_way() {
     let from = Lay {
         train: 170f64.to_radians(),
         elevation: 0.0,
+        ..Lay::default()
     };
     let to = Lay {
         train: -170f64.to_radians(),
         elevation: 1.0,
+        ..Lay::default()
     };
     let one = rig.slew(from, to, Some(0.1));
     // 9° of training (90°/s) across ±180°, 4.5° of elevation.
@@ -402,15 +412,17 @@ fn a_gun_without_a_wreck_drops_through_the_deck_and_is_removed() {
         player: None,
         sim_seconds: Some(0.2),
         wall_seconds: None,
+        time: 0.0,
         sites: &[],
         site_mounts: &[],
     };
-    let (mut lays, mut sunk, mut fall) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut lays, mut sunk, mut fall, mut reloads) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut step = |destroyed: bool, input: &AimInput<'_>| {
         let mut rigs = [rig.clone()];
         rigs[0].name = gun.name.to_ascii_lowercase();
-        let mounts = [(&*gun, None, destroyed, None)];
-        let drops = (&mut sunk, &mut fall);
+        let mounts = [(&*gun, None, destroyed, None, MountMotion::default())];
+        let drops = (&mut sunk, &mut fall, &mut reloads);
         lay_rigs(&rigs, &mut lays, drops, &pose, &mounts, None, input);
         sunk[0]
     };
@@ -426,4 +438,118 @@ fn a_gun_without_a_wreck_drops_through_the_deck_and_is_removed() {
     // A still has it fallen already.
     input.sim_seconds = None;
     assert_eq!(step(true, &input), 1.0);
+}
+
+/// The deck gun of [`deck_gun_and_flak`] with a recoil of 0.4 m over 0.8 s and its loader's
+/// reload clip on `DMY_Loader`.
+fn recoiling_gun() -> GunParams {
+    GunParams {
+        name: "88mm_Deck".into(),
+        recoil_dist: 0.4,
+        recoil_time: 0.8,
+        reload_anim: Some("DMY_Loader".into()),
+        ..GunParams::stand_in_deck_gun()
+    }
+}
+
+#[test]
+fn the_recoil_runs_back_at_the_round_and_returns_over_the_recoil_time() {
+    let gun = recoiling_gun();
+    let shot = Some(Tick(100));
+    let at = |time: f64| recoil_at(&gun, shot, time);
+    let near = |r: Recoil, share: f64, back: f64| {
+        (r.share - share).abs() < 1e-9 && (r.back - back).abs() < 1e-9
+    };
+    // The round at 5 s: back by the whole 0.4 m, half way home at 5.4 s, at rest from 5.8 s.
+    assert!(near(at(5.0), 1.0, 0.4), "{:?}", at(5.0));
+    assert!(near(at(5.4), 0.5, 0.2), "{:?}", at(5.4));
+    assert_eq!(at(5.81), Recoil::default());
+    assert_eq!(at(4.99), Recoil::default(), "not before the round");
+    assert_eq!(recoil_at(&gun, None, 5.0), Recoil::default());
+    let still = GunParams {
+        recoil_time: 0.0,
+        ..recoiling_gun()
+    };
+    assert_eq!(recoil_at(&still, shot, 5.0), Recoil::default());
+}
+
+/// On a synthetic mount laid by the snapshot's motion: at the round's tick the drawn
+/// barrel stands back by `recoil_dist` along its bore (and kicked up), after the recoil
+/// time it is at rest again; the lay, the muzzle and the station eyes never move with it.
+/// The reload clip starts at the reload's end tick on the socket the gun names.
+#[test]
+fn a_laid_mount_recoils_from_its_round_and_starts_the_reload_clip_at_the_reload_end() {
+    let rigs = [GunRig::of(&deck_gun_and_flak(), &[]).remove(0)];
+    let gun = recoiling_gun();
+    let pose = UnitPose {
+        id: UnitId(0),
+        position: DVec3::ZERO,
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let motion = MountMotion {
+        shot: Some(Tick(200)),
+        reloaded: Some(Tick(260)),
+    };
+    let (mut lays, mut sunk, mut fall, mut reloads) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut lay_at = |time: f64| {
+        let input = AimInput {
+            units: &[],
+            poses: &[],
+            targets: &[],
+            player: None,
+            sim_seconds: Some(0.05),
+            wall_seconds: None,
+            time,
+            sites: &[],
+            site_mounts: &[],
+        };
+        let mounts = [(&gun, None, false, None, motion)];
+        let kept = (&mut sunk, &mut fall, &mut reloads);
+        lay_rigs(&rigs, &mut lays, kept, &pose, &mounts, None, &input);
+        (lays[0], reloads[0].clone())
+    };
+    let rig = &rigs[0];
+    let tip = rig.muzzles[0];
+    // At rest the gun points along the bow (−z); the round at tick 200 (10 s).
+    let (lay, _) = lay_at(10.0);
+    assert_eq!(
+        (lay.train, lay.elevation),
+        (0.0, 0.0),
+        "the lay is untouched"
+    );
+    assert!((lay.recoil.back - 0.4).abs() < 1e-9 && (lay.recoil.share - 1.0).abs() < 1e-9);
+    let (_, barrel) = rig.drawn_transforms(lay);
+    let drawn = barrel.transform_point3(tip);
+    // Kicked up 2.5° about the trunnions, then 0.4 m back along the kicked bore.
+    let (s, c) = MOUNT_KICK_DEGREES.to_radians().sin_cos();
+    let reach = 2.75 - 0.4;
+    let want = tip + Vec3::new(0.0, (reach * s) as f32, (2.75 - reach * c) as f32);
+    assert!(drawn.abs_diff_eq(want, 1e-4), "{drawn} {want}");
+    assert_eq!(
+        rig.muzzle(lay, 0),
+        rig.muzzle(Lay::default(), 0),
+        "flash at the lay"
+    );
+    // Drawn: the barrel's instances take the recoil, the training's do not.
+    let (train, _) = rig.drawn_transforms(lay);
+    assert_eq!(train, rig.transforms(lay).0);
+    // After the recoil time it is back at rest.
+    let (lay, _) = lay_at(10.8);
+    assert_eq!(lay, Lay::default());
+    assert_eq!(rig.drawn_transforms(lay), rig.transforms(Lay::default()));
+    // The reload clip: none before the reload's end (13 s), from its start there.
+    let (_, reload) = lay_at(12.0);
+    assert_eq!(reload.node.as_deref(), Some("DMY_Loader"));
+    assert_eq!(reload.seconds("dmy_loader", 12.0), None);
+    assert_eq!(reload.seconds("dmy_loader", 13.0), Some(0.0));
+    assert_eq!(reload.seconds("DMY_Loader", 14.5), Some(1.5));
+    assert_eq!(reload.seconds("DMY_Gunner", 14.5), None, "another socket");
+    let none = ReloadClip {
+        node: None,
+        at: Some(13.0),
+    };
+    assert_eq!(none.seconds("DMY_Loader", 14.5), None, "no reload clip");
 }

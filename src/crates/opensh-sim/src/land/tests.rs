@@ -36,6 +36,9 @@ fn gun(name: &str, role: GunRole) -> GunParams {
         }],
         table: crate::guns::ballistics::RangeTable::new(800.0, 15_000.0, 45.0, 45.0),
         muzzle_effect: None,
+        recoil_dist: 0.0,
+        recoil_time: 0.0,
+        reload_anim: None,
     }
 }
 

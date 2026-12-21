@@ -286,6 +286,9 @@ pub struct Mount {
     /// The kind of round in the breech (or the clip): a round of another kind first costs
     /// one reload cycle ([`Mount::change_ammo`]). `None` before the first round.
     loaded_kind: Option<AmmoKind>,
+    /// The last round's tick, the last finished reload's and whether a reload runs
+    /// ([`MotionClock`]: the drawn gun's recoil and reload clip).
+    clock: MotionClock,
 }
 
 impl Mount {
@@ -308,6 +311,7 @@ impl Mount {
             volleys: 0,
             ranged: 0,
             loaded_kind: None,
+            clock: MotionClock::default(),
             gun,
         }
     }
@@ -328,6 +332,7 @@ impl Mount {
         match self.loaded_kind {
             Some(k) if k != kind => {
                 self.cooldown = self.cooldown.max(0.0) + self.reload_cycle();
+                self.clock.reloading = true;
                 self.in_clip = self.gun.clip.max(1);
                 self.volley_left = self.gun.clip.clamp(1, VOLLEY_MAX);
                 self.loaded_kind = Some(kind);

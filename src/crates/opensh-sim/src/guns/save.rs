@@ -2,11 +2,11 @@
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
 //! volley, health, cooldown, target, land-site target, laying time, training,
-//! elevation, range-estimate bias, rounds fired, volleys at the target and the kind
-//! loaded; the stations' fire modes, ordered targets and sites, chosen ammunition and
-//! manned flags; the player flag; and the shells in flight (a round flown as a real shell,
-//! at aircraft or an AI ship's round at a ship or boat, with its flight: position,
-//! velocity, drag, fuse and range).
+//! elevation, range-estimate bias, rounds fired, volleys at the target, the kind
+//! loaded and the last round's and reload's ticks; the stations' fire modes, ordered
+//! targets and sites, chosen ammunition and manned flags; the player flag; and the shells
+//! in flight (a round flown as a real shell, at aircraft or an AI ship's round at a ship
+//! or boat, with its flight: position, velocity, drag, fuse and range).
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).
@@ -39,6 +39,7 @@ pub struct SavedMount {
     volleys: u32,
     ranged: u32,
     loaded_kind: Option<AmmoKind>,
+    clock: super::MotionClock,
 }
 
 impl Mount {
@@ -59,6 +60,7 @@ impl Mount {
             volleys: self.volleys,
             ranged: self.ranged,
             loaded_kind: self.loaded_kind,
+            clock: self.clock,
         }
     }
 
@@ -78,6 +80,7 @@ impl Mount {
         self.volleys = s.volleys;
         self.ranged = s.ranged;
         self.loaded_kind = s.loaded_kind;
+        self.clock = s.clock;
     }
 }
 

@@ -52,7 +52,7 @@ response there. Test coverage includes `real_crew_rosters_assemble`.
 | `lips::LipTable`, `mouth_at`, `envelope` | The lip-sync tables (`Phrases_Voice_<n>.dat`, folder from `Cfg/Localization.cfg`) as (time, shape) keys per phrase stem; the mouth between two shapes at a time. Without a phrase: a level from the voice line's loudness (`envelope`, `MouthPose::from_level`). |
 | `ranks::RankTable` | `Ranks.ini`: the rank and qualification cells cut from the rank atlas into the patch texture the `Rank_Deco` material shows (officer, petty officer, seaman insignia by grade; the qualification; decorations are not given in the rosters). |
 | `CrewKit` | Caches: parts, state graphs (`data/Library/*.dat` holding `StateMachineClass`), figures per (look, gear), baked clips, face rigs, rank textures. `crew_for(vfs, cache, model, roster, fill)` / `crew_on(.., sockets, ..)` give a `CrewSet`; `bytes()` its CPU memory. |
-| `CrewFigure`, `CrewSet` | Per figure: socket, station, look, model, its clips, graph runner. `update(time, cues, value)` runs the graph (or loops the idle clips without a graph; a gun crew's clip at the gun's value; the loader's `…_fire` clip at the seconds since the shot), starts a clip whose tracks carry the start-from-current flag (most of the data's crew clips) from the pose the figure is in, running to its key 1 over the first key interval (`Pose::apply_from`; the body from its current shape to the frame of the morph's key 1; `starting_from_pose()`), and cross-fades 0.25 s into any other clip (node transforms by scale/rotation/translation, the body by its positions; `fading()`), turns the figure for the bridge sweep (`StartRotate`, across his sector, about the socket's up axis) and to a contact or to rest (`RotateToTarget`, `RotateToRest`: 50 × the sweep speed) and sets the face. `CrewSet::set_storm` moves the bridge watch between its normal and storm sockets. `part_transforms()`, `body_pose()` / `body_mesh()`, `face_state()`, `facing(socket)` (the way he faces now, turn included). |
+| `CrewFigure`, `CrewSet` | Per figure: socket, station, look, model, its clips, graph runner. `update(time, cues, value)` runs the graph (or loops the idle clips without a graph; a gun crew's clip at the gun's value; the loader's `…_fire` clip at the seconds since his gun's reload ended), starts a clip whose tracks carry the start-from-current flag (most of the data's crew clips) from the pose the figure is in, running to its key 1 over the first key interval (`Pose::apply_from`; the body from its current shape to the frame of the morph's key 1; `starting_from_pose()`), and cross-fades 0.25 s into any other clip (node transforms by scale/rotation/translation, the body by its positions; `fading()`), turns the figure for the bridge sweep (`StartRotate`, across his sector, about the socket's up axis) and to a contact or to rest (`RotateToTarget`, `RotateToRest`: 50 × the sweep speed) and sets the face. `CrewSet::set_storm` moves the bridge watch between its normal and storm sockets. `part_transforms()`, `body_pose()` / `body_mesh()`, `face_state()`, `facing(socket)` (the way he faces now, turn included). |
 
 State graphs: a station's graph starts in its calm idle state and moves on the cues: the
 command room's men turn to the speaker on an order and answer it, switch to their alarmed
@@ -67,8 +67,21 @@ game's own speech system says the reports. The bridge watch turns to contacts ("
 watch", below). Faces follow the graph's `FacialChangeSet` /
 `LipsChangeSet`; a speaking man's mouth follows the lip-sync keys of the voice line, or its
 loudness. Gun crews have no graph: their `ExtAnimCtl` clip on the socket (`POS_88_vert`,
-`POS_AA_oriz`, ...) is set by the gun's elevation or bearing; the loader's firing cycle by
-the gun's last shot.
+`POS_AA_oriz`, ...) is set by the gun's elevation or bearing; an elevation-driven clip
+jolts up by 0.5° times the share of the barrel's recoil still to run after each round
+(`world::guns::CREW_KICK_DEGREES`, *reference*; `rendering/moving-parts.md`, "Gun mounts").
+
+**Reload clip.** The loader's `…_fire` clip plays once from its start, at speed 1, when his
+gun's reload ends, and then stays at its end: the gun's `anm_reload` (*data*, `wpn_Cannon`)
+names the socket whose clip it is (stock: the 8.8 cm deck gun's loader socket; every
+other stock gun names none, so their `…_fire` clips stay at rest). The reload's end is the
+tick the simulation's mount finishes the wait a reload starts (`MountMotion::reloaded`,
+published per mount in `UnitView::gun_motions`; the gun's reload with the crew's pause, or
+a change of round kind's reload cycle, run down at the crew's rate only while the mount is
+manned, laid and above the water, so damage and a slow crew delay it). `GunAims::reloads_of`
+keeps each rig's clip node and reload end (`ReloadClip`), and the figure's clip time is
+the simulation seconds since then (`world::crew::mount_turn`): a function of the game's
+time, never of the camera.
 
 ## Bridge watch
 
