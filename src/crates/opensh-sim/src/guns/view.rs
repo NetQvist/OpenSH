@@ -25,6 +25,9 @@ pub struct MountMotion {
 pub(crate) struct MotionClock {
     motion: MountMotion,
     pub(super) reloading: bool,
+    /// The wait running holds the reload cycle of a change of round kind
+    /// ([`Mount::change_ammo`]).
+    pub(super) changing: bool,
 }
 
 impl Mount {
@@ -32,7 +35,11 @@ impl Mount {
     /// wait runs out finishes then ([`MountMotion::reloaded`]).
     pub(super) fn count_down(&mut self, by: f64, tick: Tick) {
         self.cooldown -= by;
-        if self.clock.reloading && self.cooldown <= 0.0 {
+        if self.cooldown > 0.0 {
+            return;
+        }
+        self.clock.changing = false;
+        if self.clock.reloading {
             self.clock.reloading = false;
             self.clock.motion.reloaded = Some(tick);
         }

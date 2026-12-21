@@ -2,46 +2,72 @@
 
 use super::*;
 
-/// The land site mount `m` of `id` engages when it has no unit target (`land`): the
-/// station's ordered site (a defence or a structure), else, firing at will, the nearest
-/// hostile defence in reach. Only
-/// the player's side and surface guns (the deck gun; the observer's request, 2026-12-13); a
-/// site must be in action, hostile, within the gun's range and the visibility.
-pub(super) fn choose_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32> {
-    let row = &state.guns.rows[id.index()];
-    let player_side = row.player || state.units[id.index()].player;
-    if !player_side || m.gun.role == GunRole::AntiAircraft || state.land.sites.is_empty() {
-        return None;
-    }
-    let me = state.bodies[id.index()].position;
+/// Whether land site `si` can be fired at by `id`'s side at all: in action and hostile.
+pub(super) fn site_stands(state: &SimState, id: UnitId, si: u32) -> bool {
     let side = state.units[id.index()].side;
+    let site = state.land.sites.get(si as usize);
+    site.is_some_and(|s| s.in_action() && hostile(side, s.side))
+}
+
+/// Whether mount `m` of `id` can fire at land site `si` now: the site stands
+/// ([`site_stands`]) within the gun's range, the visibility and the mount's arc.
+fn site_in_reach(state: &SimState, id: UnitId, m: &Mount, si: u32) -> bool {
+    if !site_stands(state, id, si) {
+        return false;
+    }
+    let body = &state.bodies[id.index()];
+    let at = state.land.sites[si as usize].position;
     let reach = m
         .gun
         .max_range
         .min(m.gun.table.max_range())
         .min(state.sensors.environment.visibility.max(0.0));
-    let ok = |s: &crate::land::LandSite| {
-        s.in_action() && hostile(side, s.side) && horizontal(s.position - me) <= reach
-    };
-    let st = m.station.index();
-    if let Some(si) = row.site[st] {
-        return state
-            .land
-            .sites
-            .get(si as usize)
-            .filter(|s| ok(s))
-            .map(|_| si);
-    }
-    if row.mode[st] != FireMode::FireAtWill || row.ordered[st].is_some() {
+    let bearing = crate::air::flight::bearing(mount_origin(body, m), at);
+    let relative = (bearing - body.heading)
+        .rem_euclid(std::f64::consts::TAU)
+        .to_degrees();
+    horizontal(at - body.position) <= reach
+        && in_arc(&m.gun, relative)
+        && m.limits.as_ref().is_none_or(|l| l.open(relative))
+}
+
+/// Whether mount `m` of `id` fires at land sites at all: only the player's side, only
+/// surface guns (the deck gun; the observer's request, 2026-12-13), only firing at will.
+fn fires_at_sites(state: &SimState, id: UnitId, m: &Mount) -> bool {
+    let row = &state.guns.rows[id.index()];
+    (row.player || state.units[id.index()].player)
+        && m.gun.role == GunRole::Surface
+        && row.mode[m.station.index()] == FireMode::FireAtWill
+        && !state.land.sites.is_empty()
+}
+
+/// The land site ordered for mount `m`'s station (a defence or a structure), while the
+/// mount can fire at it.
+pub(super) fn ordered_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32> {
+    let si = state.guns.rows[id.index()].site[m.station.index()]?;
+    (fires_at_sites(state, id, m) && site_in_reach(state, id, m, si)).then_some(si)
+}
+
+/// The land site mount `m` of `id` engages when it has no unit target (`land`): the
+/// station's ordered site ([`ordered_site`]), else the nearest hostile defence it can fire at.
+pub(super) fn choose_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32> {
+    if !fires_at_sites(state, id, m) {
         return None;
     }
-    // Firing at will the gun takes defences only; a structure only when ordered.
+    if let Some(si) = ordered_site(state, id, m) {
+        return Some(si);
+    }
+    if state.guns.rows[id.index()].ordered[m.station.index()].is_some() {
+        return None;
+    }
+    let me = state.bodies[id.index()].position;
+    // At will the gun takes defences only; a structure only when ordered.
     state
         .land
         .sites
         .iter()
         .enumerate()
-        .filter(|(_, s)| ok(s) && s.kind.is_defence())
+        .filter(|&(i, s)| s.kind.is_defence() && site_in_reach(state, id, m, i as u32))
         .min_by(|a, b| horizontal(a.1.position - me).total_cmp(&horizontal(b.1.position - me)))
         .map(|(i, _)| i as u32)
 }

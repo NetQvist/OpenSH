@@ -31,12 +31,15 @@ site sees the boat (the night silhouette) and its light burns on her within 10 s
 
 ### Shooting at sites
 
-The deck gun of the player's side engages a land site (`guns`, `choose_site`): the site
-ordered for the station (`GunCommand::TargetSite`, a defence or a structure: from the gun
-view's bearing or a click on the maps, `game/maps.md` "Land targets"; a unit target clears
-it and the other way round), else, firing at will with no unit to engage, the nearest
-hostile defence in action within the gun's range and the visibility (structures only when
-ordered, *our choice*). Flak mounts and AI units do not shoot at sites.
+The deck gun of the player's side engages a land site while it fires at will (`guns`,
+`choose_site`): the site ordered for the station (`GunCommand::TargetSite`, a defence or a
+structure: from the gun view's bearing or a click on the maps, `game/maps.md` "Land targets";
+a unit target clears it and the other way round), before any unit, else, with no unit to
+engage, the nearest hostile defence in action (structures only when ordered, *our choice*);
+either within the gun's range, its arc and the visibility. An ordered site out of reach stays
+ordered while the gun fires at will on others; a destroyed one is dropped
+(`drop_gone_targets`). Holding fire, the gun fires at no site. Flak mounts and AI units do
+not shoot at sites.
 The gun lays as on a ship (slew plus `LAY_TIME`, the crew's range-estimate bias halving each
 round, a range set by hand overriding it) and each round falls round the site's position
 with the player's gunnery dispersion (`guns::ballistics::dispersion`, no crossing speed);
