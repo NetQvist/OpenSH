@@ -68,9 +68,9 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | `air` (`aircraft.md`, Damage: at half damage) |
 | `auto_repair_team` | extra | the repair team goes to the worst damage without an order | `damage::repair` (`damage-control.md`, "The team's place"): off, the team stays idle until the player sends it |
 | `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | `sensors::acoustic` (`Command::SonarPing`, `Command::EchoSounding`): every hydrophone within the sonar's range × the tunable `sensors.ping_betrayal_reach` (1.5) detects her (`sensors-periscopes-acoustic.md`, Player sonar, Echo sounding) |
-| `merchant_flight` | extra | merchants flee from a threat | not yet wired |
-| `convoy_emergency_turns` | extra | a convoy turns away from the side a torpedo hit | not yet wired |
-| `convoy_scatter` | extra | a convoy scatters after repeated hits | not yet wired |
+| `merchant_flight` | extra | merchants flee from a threat | `ai` (`ai.md`, Alarm): an alerted unarmed merchant on her own route runs from her threat to 10 km on zig-zag legs; off, she keeps her route (an alerted merchant's flank speed and the torpedo dodge run either way) |
+| `convoy_emergency_turns` | extra | a convoy turns away from the side a torpedo hit | `convoy::reactions` (`convoys.md`, Emergency turn): off, the convoy holds its course after a hit (the hit still counts, and members dodge and leave as ever) |
+| `convoy_scatter` | extra | a convoy scatters after repeated hits | `convoy::reactions` (`convoys.md`, Scatter): after repeated hits with no escort left, or at a surface raider in sight; off, the convoy never scatters |
 | `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | `sensors::observer::night_cut`: the player-side observers' visibility × 1 down to `Tuning::night_visibility` (the packs 0.5) as the sun sinks from 0° to −15°; both packs ship it off (`sensors-light-weather.md`, Night-vision cut) |
 | `pack_air_homing_torpedoes` | pack option | aircraft carry homing torpedoes from the data set's date | the profile's `[AIRCRAFT]` values (`Tuning::air_homing`: OAE from 1 July 1943, 600 s search, 75 % of the hull; stock and GWX none), which apply only with this option on; OAE ships it off (`aircraft.md`) |
 

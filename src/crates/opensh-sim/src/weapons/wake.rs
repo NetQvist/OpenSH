@@ -18,7 +18,8 @@
 //! A torpedo closing at a steady speed from beyond the visibility is therefore first seen at
 //! the distance where the rate summed over its run reaches the ship's fixed draw for it
 //! ([`sight_distance`]). What the AI does with a sighting (hard over away from it at full
-//! speed, 6.3 (A)) is the AI's choice.
+//! speed, 6.3 (A)) is the AI's choice; a dodge lasts while the torpedo still runs and
+//! closes on the ship ([`still_closing`], *reference*).
 //!
 //! An enemy ship's lookouts look at its detection rounds (twoteam/ai_escorts_spec_two_team.md
 //! 2.1 (A); `sensors::detect::Rounds`): a torpedo counts as seen while it lay within the
@@ -300,6 +301,29 @@ fn sightings_of<'a>(
             first,
         })
     })
+}
+
+/// Whether `torpedo` still runs and closes on `observer` (faster than [`CLOSING_MIN`]): a
+/// dodge of it lasts while it does and ends once it has passed or stopped. No sighting draw:
+/// a torpedo already seen is seen again at once.
+pub(crate) fn still_closing(state: &SimState, observer: UnitId, torpedo: UnitId) -> bool {
+    let (Some(o), Some(t)) = (
+        state.units.get(observer.index()),
+        state.units.get(torpedo.index()),
+    ) else {
+        return false;
+    };
+    if !o.alive || !t.alive || t.kind != UnitKind::Torpedo || state.weapons.run(torpedo).is_none() {
+        return false;
+    }
+    let (own, b) = (
+        state.bodies[observer.index()],
+        state.bodies[torpedo.index()],
+    );
+    let rel = plane(b.position) - plane(own.position);
+    let distance = rel.length();
+    let vel = direction(b.heading) * b.speed - direction(own.heading) * own.speed;
+    distance > 1e-6 && -rel.dot(vel) / distance > CLOSING_MIN
 }
 
 /// When an observer's lookouts look for torpedoes (twoteam/ai_escorts_spec_two_team.md

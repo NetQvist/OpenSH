@@ -259,3 +259,46 @@ fn ai_with_physics_slice_merchant_crosses_the_bow() {
     assert!((b.position.z + 2121.3).abs() < 200.0, "{}", b.position);
     assert!(b.speed > 3.0, "{}", b.speed);
 }
+
+/// The course an alerted unarmed merchant orders `seconds` after her alarm, her threat
+/// 1500 m on her starboard beam, with the `merchant_flight` switch `flight`.
+fn course_after_alarm(flight: bool, seconds: f64) -> f64 {
+    let speed = 8.0 * KNOT;
+    let route = Route::new(
+        vec![Waypoint::new(DVec3::new(0.0, 0.0, -50_000.0), speed)],
+        speed,
+    );
+    let (mut st, id) = state_with_ship(route);
+    if let ClassParams::Ship(p) = &mut st.classes[0].params {
+        p.unit_type = 102;
+    }
+    st.fidelity
+        .set(opensh_sim::fidelity::Switch::MerchantFlight, flight);
+    let now = st.tick;
+    st.ai.alert_at(id, now, DVec3::new(1500.0, 0.0, 0.0));
+    let mut course = None;
+    for _ in 0..(seconds / DT) as u64 {
+        for o in fake_tick(&mut st) {
+            if let (true, Command::Course(c)) = (o.unit == id, o.command) {
+                course = Some(c);
+            }
+        }
+    }
+    course.expect("a course").to_degrees().rem_euclid(360.0)
+}
+
+/// Faithful: an alerted unarmed merchant keeps her route's course (no flight, no
+/// zig-zag); with `merchant_flight` she turns away from the threat on zig-zag legs.
+#[test]
+fn an_alerted_merchant_flees_only_with_the_merchant_flight_switch() {
+    let held = course_after_alarm(false, 300.0);
+    assert!(
+        !(1.0..=359.0).contains(&held),
+        "on her route north: {held:.1}"
+    );
+    let fled = course_after_alarm(true, 300.0);
+    assert!(
+        (200.0..340.0).contains(&fled),
+        "away from the east: {fled:.1}"
+    );
+}

@@ -1,6 +1,6 @@
 //! One simulation tick in the fixed system order:
-//! weather → daylight → detail levels → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
-//! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
+//! weather → daylight → detail levels → orders → AI (helmsmen, convoys, escorts, then torpedo dodges) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
+//! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm (damaged ships leave their formations) → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
 //! script (objectives, triggers, events) → the spent units' release (`SimState::release_spent`),
 //! then attention (reads the tick's events, changes no state).
@@ -57,6 +57,7 @@ pub fn step_probed<P: StepProbe>(
     crate::convoy::orders(state, &mut all, events);
     asw::orders(state, &mut all, events);
     asw::expand_orders(state, &mut all);
+    ai::dodge_orders(state, &mut all);
     ai::manual::apply(state, &mut all);
     crate::avoid::update(state, &mut all);
     crate::crew::posts::refuse_orders(state, &mut all, events);
@@ -118,6 +119,7 @@ pub fn step_probed<P: StepProbe>(
     probe.after("damage");
     crate::fittings::react_to_events(state, first, events);
     ai::alarm(state, first, events);
+    crate::convoy::leave_damaged(state, first, events);
     probe.after("alarm");
     crate::fire::update(state, events);
     probe.after("fire");

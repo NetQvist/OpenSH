@@ -124,8 +124,11 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   ship (or surfaced boat) sees, with the closest approach, its time, a `threat` flag
   (passes within half the hull length + 30 m) and a `first` flag (seen for the first time
   this tick; a first sighting gives the escorts a contact, "Escorts", Torpedo alarm);
-  `wake::dodge_side` is the rudder side away from it. The AI helmsmen put the rudder hard
-  over away from the nearest threatening torpedo they see, at full speed ("AI"). The drive (`TorpedoParams::propulsion` from the
+  `wake::dodge_side` is the rudder side away from it. Every AI ship (convoy members and
+  hunting escorts too) puts the rudder hard over away from the nearest threatening torpedo
+  she sees, at full speed, and holds it until that torpedo has passed (no longer closing
+  faster than `CLOSING_MIN`) or stopped (`wake::still_closing`: no new sighting draw, a
+  torpedo already seen stays seen; *reference*; `ai.md`, Torpedo evasion). The drive (`TorpedoParams::propulsion` from the
   designation: `G7a` steam, `G7e`/`G7es` electric, `G7ut` turbine) still decides the
   visible surface wake (rendering).
 

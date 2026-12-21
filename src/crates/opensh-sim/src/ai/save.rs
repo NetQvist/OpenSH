@@ -1,7 +1,8 @@
 //! Save of the AI table (`sim.ai`): per unit the helmsman (route with its waypoints and
 //! zig-zag, the waypoint steered for, progress, the last orders given, the suspension
-//! flag), the tick it was alerted and the threat it knows. Nothing is left out: routes
-//! are replaced by scripts during play, so they are saved whole.
+//! flag), the tick it was alerted and the threat it knows, and the torpedo dodges under
+//! way. Nothing is left out: routes are replaced by scripts during play, so they are saved
+//! whole.
 
 use opensh_save::Value;
 use opensh_save::json::load_option_into;
@@ -20,6 +21,7 @@ pub struct SavedAi {
     threat: Vec<Option<glam::DVec3>>,
     boats: Vec<BoatRow>,
     manual: Vec<Option<super::manual::Manual>>,
+    dodges: Vec<super::Dodge>,
 }
 
 impl opensh_save::Mirror for AiState {
@@ -32,6 +34,7 @@ impl opensh_save::Mirror for AiState {
             threat: self.threat.clone(),
             boats: self.boats.rows.clone(),
             manual: self.manual.clone(),
+            dodges: self.dodges.clone(),
         }
     }
 
@@ -48,6 +51,7 @@ impl opensh_save::Mirror for AiState {
         self.boats.rows = saved.boats;
         self.manual = saved.manual;
         self.manual.resize(self.rows.len(), None);
+        self.dodges = saved.dodges;
         Ok(())
     }
 

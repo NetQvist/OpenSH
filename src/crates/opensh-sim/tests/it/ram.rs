@@ -163,11 +163,13 @@ fn heavy_merchant_keeps_on_over_a_boat_in_her_path() {
 }
 
 /// Attacked (rounds, a hit), an unarmed merchant runs from the boat it sees at flank speed
-/// and zig-zags; she never comes at it.
+/// and zig-zags (OpenSH's `merchant_flight`); she never comes at it.
 #[test]
 fn attacked_merchant_runs_and_zigzags() {
     // A surfaced boat 1500 m on her starboard beam; the merchant is alerted.
     let (mut s, ship, boat) = world(Side::Allies, DVec3::new(1500.0, 0.0, 0.0));
+    s.fidelity
+        .set(opensh_sim::fidelity::Switch::MerchantFlight, true);
     let now = s.tick;
     s.ai.alert(ship, now);
     let mut events = Vec::new();

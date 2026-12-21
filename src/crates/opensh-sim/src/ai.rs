@@ -5,15 +5,23 @@
 //! player units alike. Orders are only emitted when they change. Everything is a pure
 //! function of the state, the tick and [`SimState::seed`], so runs are deterministic.
 //!
+//! Torpedo dodges ([`update`], [`dodge_orders`]): every AI ship whose lookouts see a torpedo
+//! heading for her (`weapons::wake`) puts the rudder hard over away from it at full speed
+//! until it has passed or stopped, convoy members and hunting escorts included: while the
+//! dodge lasts their helm is hers, and the course and speed the convoy or the escort AI
+//! wants are given back when it ends (*reference*).
+//!
 //! Alarm ([`alarm`]): a ship that is attacked (shells fired at it, a hit, an explosion
 //! close by; not a torpedo launch alone) stays alerted, and so does an armed merchant
 //! that sees a surfaced hostile boat within its guns' reach; an alerted merchant runs at
-//! flank speed and opens fire with any guns it has (`guns`). An alerted unarmed merchant
-//! (not in a convoy) also turns away: it steers straight away from the threat it knows
-//! (the boat in sight, the gun that fired at it, an explosion) to [`FLEE_RANGE`] and
-//! zig-zags ([`ZigZag::evasive`]); the observer's rule of thumb (the observer, 2026-12-12, from
-//! play): unarmed merchants almost always turn away, run and zig-zag rather than come at
-//! the boat (no ship turns in to ram, `ram`). Observed by an
+//! flank speed and opens fire with any guns it has (`guns`). Damage also takes a ship out
+//! of her formation (`convoy::leave_damaged`). With the `merchant_flight` switch (OpenSH's own,
+//! off in Faithful) an alerted unarmed merchant (not in a convoy) also turns away: it
+//! steers straight away from the threat it knows (the boat in sight, the gun that fired at
+//! it, an explosion) to [`FLEE_RANGE`] and zig-zags ([`ZigZag::evasive`]); the observer's
+//! rule of thumb (the observer, 2026-12-12, from play): unarmed merchants almost always
+//! turn away, run and zig-zag rather than come at the boat (no ship turns in to ram,
+//! `ram`). Without it she keeps her route. Observed by an
 //! agent playing the original stock game (2026-12-12): a stopped armed merchant went from
 //! 0 to 7 kn within 60 s and its deck gun opened fire; in later runs a stopped armed merchant 900 m from the surfaced boat reported "Enemy
 //! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
@@ -29,6 +37,7 @@ use opensh_core::angle::angle_diff;
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
+use crate::fidelity::Switch;
 use crate::physics::Telegraph;
 use crate::scratch::{fill_live, refill};
 use crate::sensors::acoustic::hostile;
@@ -46,10 +55,10 @@ const COURSE_EPSILON: f64 = 0.1_f64 * std::f64::consts::PI / 180.0;
 const STOP_SPEED: f64 = 0.05;
 /// An explosion within this distance of a ship alerts it (m). *Guess* (as `attention`).
 pub const ALARM_EXPLOSION_RANGE: f64 = 2000.0;
-/// An alerted unarmed merchant runs straight away from the threat it knows (the boat in
-/// sight, the gun that fired at it, an explosion) until it is this far from it (m), then
-/// goes back to its route. *Guess* (the observer, 2026-12-12, from play: unarmed merchants
-/// almost always turn away, run and zig-zag).
+/// With the `merchant_flight` switch, an alerted unarmed merchant runs straight away from
+/// the threat it knows (the boat in sight, the gun that fired at it, an explosion) until it
+/// is this far from it (m), then goes back to its route. *Guess* (the observer, 2026-12-12,
+/// from play: unarmed merchants almost always turn away, run and zig-zag).
 pub const FLEE_RANGE: f64 = 10_000.0;
 /// An explosion closer than this many hull lengths is the ship's own hit: it gives no
 /// direction to run from. *Guess.*
@@ -290,10 +299,58 @@ impl Helmsman {
     }
 }
 
+/// One ship's torpedo dodge under way ([`update`] keeps the table, the helmsman or
+/// [`dodge_orders`] steers it).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Dodge {
+    /// The ship.
+    unit: UnitId,
+    /// The torpedo she dodges.
+    torpedo: UnitId,
+    /// The rudder side held hard over (±1), fixed for the whole dodge.
+    side: f64,
+    /// Her full speed (m/s, negative astern); `None`: she keeps her speed.
+    full: Option<f64>,
+    /// The torpedo has passed or stopped: [`dodge_orders`] gives back what was wanted and
+    /// the next tick drops the row.
+    ended: bool,
+    /// The convoy or the escort AI steers her: [`dodge_orders`] holds her helm.
+    held: bool,
+    /// What they want meanwhile (a course, or a rudder while spiralling) and their speed,
+    /// given back when the dodge ends.
+    wish_course: Option<f64>,
+    wish_rudder: Option<f64>,
+    wish_speed: Option<f64>,
+    /// The rudder and the speed [`dodge_orders`] has ordered.
+    rudder_given: bool,
+    speed_given: Option<f64>,
+}
+
+impl Default for Dodge {
+    fn default() -> Self {
+        Self {
+            unit: UnitId(0),
+            torpedo: UnitId(0),
+            side: 1.0,
+            full: None,
+            ended: false,
+            held: false,
+            wish_course: None,
+            wish_rudder: None,
+            wish_speed: None,
+            rudder_given: false,
+            speed_given: None,
+        }
+    }
+}
+
 /// AI table: one row per unit (`None` = not AI-controlled).
 #[derive(Debug, Clone, Default)]
 pub struct AiState {
     rows: Vec<Option<Helmsman>>,
+    /// The torpedo dodges under way, in unit order (few at a time).
+    pub(crate) dodges: Vec<Dodge>,
     /// When each unit was alerted ([`alarm`]); `None` = not yet.
     alerted: Vec<Option<Tick>>,
     /// Where an alerted unit last knew its threat to be (the boat in sight, the gun that
@@ -321,6 +378,15 @@ impl AiState {
             *r = None;
         }
         self.set_manual(id, None);
+        self.dodges.retain(|d| d.unit != id);
+    }
+
+    /// The rudder side (±1) a ship holds hard over dodging a torpedo, while she does.
+    pub fn dodging(&self, id: UnitId) -> Option<f64> {
+        self.dodges
+            .iter()
+            .find(|d| d.unit == id && !d.ended)
+            .map(|d| d.side)
     }
 
     /// Where an alerted unit last knew its threat to be.
@@ -438,7 +504,7 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
 /// (A)). Full is the class telegraph's Ahead Full (*data*); a ship without one keeps its
 /// speed.
 /// `running`: the running torpedoes lookouts can see (`weapons::wake::fill_running`).
-fn evasion(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<(f64, Option<f64>)> {
+fn start_dodge(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<Dodge> {
     let body = state.bodies.get(id.index())?;
     let w = crate::weapons::wake::nearest_threat_among(state, id, running)?;
     let side =
@@ -450,7 +516,62 @@ fn evasion(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<(f64, Opt
         }
         _ => None,
     };
-    Some((side, full))
+    Some(Dodge {
+        unit: id,
+        torpedo: w.torpedo,
+        side,
+        full,
+        ..Dodge::default()
+    })
+}
+
+/// Whether unit `id` dodges torpedoes this tick: a live AI ship (or a boat on a helmsman's
+/// route) that a helmsman, the convoy or the escort AI steers, not docked, not out of the
+/// fight (`dropped`), not under the AI U-boats' tactics.
+fn may_dodge(state: &SimState, id: UnitId, dropped: &[bool]) -> bool {
+    let i = id.index();
+    state
+        .units
+        .get(i)
+        .is_some_and(|u| u.alive && !u.player && !u.docked)
+        && !dropped.get(i).copied().unwrap_or(false)
+        && !state.ai.boats.controls(id)
+        && (state.ai.rows.get(i).is_some_and(Option::is_some)
+            || state.convoy.steers(id)
+            || state.asw.controls(id))
+}
+
+/// Keeps the dodge table (`AiState::dodges`): the rows that ended last tick go; a dodge ends
+/// once its torpedo has passed or stopped (`wake::still_closing`) or the ship may no longer
+/// dodge ([`may_dodge`]); a ship not dodging starts on the nearest torpedo she sees heading
+/// for her ([`start_dodge`]; only while one a lookout can see runs, `running`). One
+/// torpedo at a time: the next is taken once the dodge ends.
+fn update_dodges(state: &mut SimState, running: &[UnitId], dropped: &[bool]) {
+    if running.is_empty() && state.ai.dodges.is_empty() {
+        return;
+    }
+    let mut dodges = std::mem::take(&mut state.ai.dodges);
+    dodges.retain(|d| !d.ended);
+    for d in &mut dodges {
+        if !may_dodge(state, d.unit, dropped)
+            || !crate::weapons::wake::still_closing(state, d.unit, d.torpedo)
+        {
+            d.ended = true;
+        }
+    }
+    if !running.is_empty() {
+        let n = dodges.len();
+        for id in state.live_ids() {
+            if dodges[..n].iter().any(|d| d.unit == id) || !may_dodge(state, id, dropped) {
+                continue;
+            }
+            if let Some(d) = start_dodge(state, id, running) {
+                dodges.push(d);
+            }
+        }
+        dodges.sort_by_key(|d| d.unit);
+    }
+    state.ai.dodges = dodges;
 }
 
 /// Appends the orders AI-controlled units give this tick.
@@ -471,30 +592,34 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     // Every value below is the "nothing" for a unit not alive, and a unit alive is never
     // removed: only the live rows are worked out.
     let n = state.ai.rows.len();
-    let live = || state.live_ids().filter(move |id| id.index() < n);
     // Ships out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)) stop and steer
     // no more.
-    fill_live(dropped, n, false, live(), |id| {
-        crate::asw::dropped_out(state, id)
-    });
-    // Torpedo wakes seen heading for a hull: that ship turns hard away at full speed (only
-    // while a torpedo a lookout can see runs at all, so the check costs nothing otherwise).
+    fill_live(
+        dropped,
+        n,
+        false,
+        state.live_ids().filter(|id| id.index() < n),
+        |id| crate::asw::dropped_out(state, id),
+    );
+    // Torpedo wakes seen heading for a hull: that ship turns hard away at full speed until
+    // the torpedo has passed or stopped (only while a torpedo a lookout can see runs or a
+    // dodge lasts, so the check costs nothing otherwise). The helmsman steers its own
+    // ships' dodges; `dodge_orders` those of the convoy and the escort AI.
     crate::weapons::wake::fill_running(state, running);
+    update_dodges(state, running, dropped);
+    let live = || state.live_ids().filter(move |id| id.index() < n);
     evasions.clear();
-    if !running.is_empty() {
+    if !state.ai.dodges.is_empty() {
+        let dodges = &state.ai.dodges;
         fill_live(evasions, n, None, live(), |id| {
-            let i = id.index();
-            (state.ai.rows[i].is_some()
-                && state
-                    .units
-                    .get(i)
-                    .is_some_and(|u| u.alive && !u.player && !u.docked))
-            .then(|| evasion(state, id, running))
-            .flatten()
+            dodges
+                .iter()
+                .find(|d| d.unit == id && !d.ended)
+                .map(|d| (d.side, d.full))
         });
     }
-    // Alerted unarmed merchants run: from the nearest hostile boat they hold in sight,
-    // else from the last threat they knew (`alarm`).
+    // With the `merchant_flight` switch, alerted unarmed merchants run: from the nearest
+    // hostile boat they hold in sight, else from the last threat they knew (`alarm`).
     fill_live(runners, n, false, live(), |id| runs_when_alerted(state, id));
     subs.clear();
     if runners.contains(&true) {
@@ -614,11 +739,139 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     state.scratch.ai = scratch;
 }
 
-/// Whether a unit is an alerted, unarmed AI merchant on a helmsman's route (it runs from
-/// the threat and zig-zags; convoy members follow the convoy, armed ones fight).
+/// True for the orders that turn or drive a ship.
+fn is_helm(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Course(_) | Command::Rudder(_) | Command::Speed(_) | Command::Telegraph(_)
+    )
+}
+
+/// The dodges of the ships the convoy or the escort AI steers (after every AI system has
+/// given its orders, before the helm overrides and the collision avoidance): while a dodge
+/// lasts their helm orders are held back (the latest course, rudder and speed they want
+/// are kept), the rudder goes hard over to the dodge's side once and full speed is ordered
+/// (the class telegraph's Ahead Full, never below the speed they want; astern if she was
+/// going astern) on the order's throttle law. When the dodge ends, the course (or the
+/// spiral's rudder) and the speed they want are given back unless they order anew this
+/// tick, and the convoy orders its member again. The helmsman steers its own ships' dodges
+/// ([`update`]). Collision avoidance (`avoid`) still overrides a dodge, and a helm override
+/// (`manual`) replaces it.
+pub fn dodge_orders(state: &mut SimState, orders: &mut Vec<Order>) {
+    if state.ai.dodges.is_empty() {
+        return;
+    }
+    let mut dodges = std::mem::take(&mut state.ai.dodges);
+    for d in &mut dodges {
+        let id = d.unit;
+        if !state.units.get(id.index()).is_some_and(|u| u.alive) {
+            continue;
+        }
+        let others = state.convoy.steers(id) || state.asw.controls(id);
+        if d.ended {
+            if d.held {
+                give_back(state, d, orders);
+            }
+            continue;
+        }
+        if !others {
+            // The helmsman has her again (an escort back from her hunt, a ship that left
+            // her formation): it orders the dodge itself.
+            d.held = false;
+            d.rudder_given = false;
+            d.speed_given = None;
+            continue;
+        }
+        if !d.held {
+            d.held = true;
+            let helm = state.physics.helm(id);
+            d.wish_course = helm.ordered_course;
+            d.wish_rudder = helm.ordered_course.is_none().then_some(helm.rudder);
+            d.wish_speed = helm.ordered_speed;
+        }
+        orders.retain(|o| {
+            if o.unit != id || !is_helm(&o.command) {
+                return true;
+            }
+            match o.command {
+                Command::Course(c) => {
+                    d.wish_course = Some(c);
+                    d.wish_rudder = None;
+                }
+                Command::Rudder(r) => {
+                    d.wish_rudder = Some(r);
+                    d.wish_course = None;
+                }
+                Command::Speed(s) => d.wish_speed = Some(s),
+                _ => {}
+            }
+            false
+        });
+        if !d.rudder_given {
+            d.rudder_given = true;
+            orders.push(Order {
+                unit: id,
+                command: Command::Rudder(d.side * crate::physics::model::MAX_RUDDER),
+            });
+        }
+        let speed = match d.full {
+            Some(f) if f < 0.0 => Some(f),
+            Some(f) => Some(f.max(d.wish_speed.unwrap_or(0.0))),
+            None => d.wish_speed,
+        };
+        if let Some(s) = speed
+            && d.speed_given != Some(s)
+        {
+            d.speed_given = Some(s);
+            orders.push(Order {
+                unit: id,
+                command: Command::Speed(s),
+            });
+        }
+        state
+            .physics
+            .set_speed_law(id, crate::physics::SpeedLaw::Order);
+    }
+    state.ai.dodges = dodges;
+}
+
+/// Gives back what the convoy or the escort AI wanted when a dodge it held ends
+/// ([`dodge_orders`]): the course (else the spiral's rudder, else the heading she has) and
+/// the speed, each unless they order one anew this tick (no speed to a ship out of the
+/// fight).
+fn give_back(state: &mut SimState, d: &Dodge, orders: &mut Vec<Order>) {
+    let id = d.unit;
+    let ordered = |f: fn(&Command) -> bool| orders.iter().any(|o| o.unit == id && f(&o.command));
+    let turn = ordered(|c| matches!(c, Command::Course(_) | Command::Rudder(_)));
+    let drive = ordered(|c| matches!(c, Command::Speed(_) | Command::Telegraph(_)));
+    if !turn {
+        let command = match (d.wish_course, d.wish_rudder) {
+            (Some(c), _) => Command::Course(c),
+            (None, Some(r)) => Command::Rudder(r),
+            (None, None) => Command::Course(state.bodies[id.index()].heading),
+        };
+        orders.push(Order { unit: id, command });
+    }
+    // A ship out of the fight stays stopped (`update` stops her once, on change only).
+    if !drive
+        && !crate::asw::dropped_out(state, id)
+        && let Some(s) = d.wish_speed
+    {
+        orders.push(Order {
+            unit: id,
+            command: Command::Speed(s),
+        });
+    }
+    state.convoy.reorder(id);
+}
+
+/// Whether a unit is an alerted, unarmed AI merchant on a helmsman's route and the
+/// `merchant_flight` switch is on (it runs from the threat and zig-zags; convoy members
+/// follow the convoy, armed ones fight; without the switch she keeps her route).
 fn runs_when_alerted(state: &SimState, id: UnitId) -> bool {
     let i = id.index();
-    state.ai.alerted(id)
+    state.fidelity.on(Switch::MerchantFlight)
+        && state.ai.alerted(id)
         && state.ai.rows.get(i).is_some_and(Option::is_some)
         && state
             .units

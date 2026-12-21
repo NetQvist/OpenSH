@@ -1,17 +1,22 @@
 //! Convoys (`convoy`) and the escort AI against a boat (`asw`): formation keeping through
-//! a turn, zig-zag, emergency turn, straggler, scatter, the screen's station and sweeps out,
-//! a screen sonar finding a boat unpinged, an escort's hunt and return, hedgehog and star
-//! shells; synthetic classes, no data. The 40-ship timing is the `stress_convoy_*` test
+//! a turn, zig-zag, torpedo dodges of members and hunting escorts, members leaving at their
+//! first damage or too far from the leader, the lead passing on, emergency turn and scatter
+//! (OpenSH's switches), straggler, the screen's station and sweeps out, a screen sonar
+//! finding a boat unpinged, an escort's hunt and return, hedgehog and star shells;
+//! synthetic classes, no data. The 40-ship timing is the `stress_convoy_*` test
 //! (`--ignored`).
 
 use crate::common::boat_class;
 use glam::DVec3;
-use opensh_sim::ai::{Route, Waypoint};
+use opensh_sim::ai::{Route, Waypoint, bearing_of};
 use opensh_sim::asw::{self, AswFit, EscortMode, Launcher};
 use opensh_sim::convoy::{self, ConvoyId, MemberState, Reaction};
+use opensh_sim::fidelity::{Fidelity, Profile, Switch};
+use opensh_sim::physics::model::MAX_RUDDER;
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::{EJECT_SECONDS, Guidance, SubmarineFit, TorpedoParams};
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
@@ -61,6 +66,19 @@ struct Convoy {
 /// `rows × cols` merchants (`spacing` between columns, half between rows) heading north
 /// at `speed_kn`, escorts on a ring 2.5 km outside, the route north 20 km, then east.
 fn convoy(cols: usize, rows: usize, escorts: usize, speed_kn: f64, date: u32, seed: u64) -> Convoy {
+    formation(cols, rows, escorts, speed_kn, date, seed, 0)
+}
+
+/// [`convoy`] formed on its ship `lead` (the merchants first, then the escorts).
+fn formation(
+    cols: usize,
+    rows: usize,
+    escorts: usize,
+    speed_kn: f64,
+    date: u32,
+    seed: u64,
+    lead: usize,
+) -> Convoy {
     let mut state = SimState::new(seed);
     let m = state.add_class(cargo(11.0));
     let e = state.add_class(asw::stand_in_escort_class());
@@ -100,7 +118,7 @@ fn convoy(cols: usize, rows: usize, escorts: usize, speed_kn: f64, date: u32, se
             },
         ));
     }
-    let leader = ids[0];
+    let leader = ids[lead];
     let lp = state.bodies[leader.index()].position;
     let route = Route::new(
         vec![
@@ -291,11 +309,8 @@ fn fast_convoy_zigzags() {
     assert!(max > 20.0 && min < -20.0, "legs {min:.0}..{max:.0}°");
 }
 
-#[test]
-fn torpedo_hit_turns_the_convoy_away_and_back() {
-    let mut c = convoy(3, 2, 2, 8.0, 19_410_601, 7);
-    c.run(60.0, |_| {});
-    // A hit on the starboard column.
+/// A torpedo hit on the starboard column of `c` (no damage: the reaction alone).
+fn hit_starboard(c: &mut Convoy) {
     let hit = c.merchants[2];
     let tick = c.state.tick;
     c.events.push(SimEvent {
@@ -306,7 +321,18 @@ fn torpedo_hit_turns_the_convoy_away_and_back() {
             position: c.state.bodies[hit.index()].position,
         },
     });
-    convoy::update(&mut c.state, 0, &mut c.events);
+    let first = c.events.len() - 1;
+    convoy::update(&mut c.state, first, &mut c.events);
+}
+
+/// OpenSH's emergency turn (`convoy_emergency_turns`, on in OpenSH+): a hit turns the
+/// formation together away from the side that was hit and back after the turn's time.
+#[test]
+fn torpedo_hit_turns_the_convoy_away_and_back() {
+    let mut c = convoy(3, 2, 2, 8.0, 19_410_601, 7);
+    c.state.fidelity = Fidelity::new(Profile::OpenShPlus);
+    c.run(60.0, |_| {});
+    hit_starboard(&mut c);
     let v = c.state.convoy.view(c.id).unwrap();
     let Reaction::EmergencyTurn { offset, .. } = v.reaction else {
         panic!("{:?}", v.reaction);
@@ -327,6 +353,25 @@ fn torpedo_hit_turns_the_convoy_away_and_back() {
         c.state.convoy.view(c.id).unwrap().reaction,
         Reaction::Steady
     );
+}
+
+/// Faithful: a hit is counted (the convoy is alerted) but the formation holds its course.
+#[test]
+fn a_faithful_convoy_holds_its_course_after_a_hit() {
+    let mut c = convoy(3, 2, 2, 8.0, 19_410_601, 7);
+    c.run(60.0, |_| {});
+    hit_starboard(&mut c);
+    let v = c.state.convoy.view(c.id).unwrap();
+    assert_eq!((v.reaction, v.hits), (Reaction::Steady, 1));
+    assert!(convoy::is_alerted(&c.state, c.id));
+    c.run(600.0, |_| {});
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyEmergencyTurn { .. })),
+        0
+    );
+    let h = c.state.bodies[c.merchants[0].index()].heading;
+    let off = opensh_sim::physics::model::angle_diff(h, 0.0).to_degrees();
+    assert!(off.abs() < 15.0, "still on her course north: {off:.0}");
 }
 
 #[test]
@@ -351,8 +396,10 @@ fn a_ship_that_cannot_keep_up_straggles() {
     assert_eq!((v.on_station, v.stragglers), ((3, 0), 1));
 }
 
+/// OpenSH's scatter order (`convoy_scatter`): a hostile surface warship in sight scatters
+/// the convoy, the merchants fanning out; Faithful holds the formation.
 #[test]
-fn a_surface_raider_scatters_the_convoy() {
+fn a_surface_raider_scatters_the_convoy_only_with_the_switch() {
     let mut c = convoy(3, 2, 1, 8.0, 19_400_601, 4);
     let r = c.state.add_class(raider());
     c.state.spawn(
@@ -368,6 +415,13 @@ fn a_surface_raider_scatters_the_convoy() {
         },
     );
     c.run(600.0, |_| {});
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyScattered { .. })),
+        0,
+        "Faithful: no scatter"
+    );
+    c.state.fidelity.set(Switch::ConvoyScatter, true);
+    c.run(60.0, |_| {});
     assert_eq!(
         c.count(|k| matches!(k, SimEventKind::ConvoyScattered { .. })),
         1
@@ -966,4 +1020,310 @@ fn stress_convoy_40_ships() {
         c.count(|k| matches!(k, SimEventKind::Collision { .. }))
     );
     assert_eq!(v.on_station, (32, 8));
+}
+
+/// A torpedo class of data `type` `type_index` (0: the `T_I` family, the only one whose
+/// track lookouts see; 2: `T_II`).
+fn torpedo_class(type_index: i32) -> UnitClass {
+    UnitClass {
+        name: format!("torpedo{type_index}"),
+        model: String::new(),
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 12_500.0)],
+            type_index,
+            guidance: Guidance::Straight,
+            ..TorpedoParams::default()
+        }),
+    }
+}
+
+/// Fires a torpedo of data `type` `type_index` at 30 kt from a friendly boat (no hunt,
+/// nothing to avoid) 1 km on `target`'s starboard beam, aimed ahead of her by her run while
+/// it closes; returns it.
+fn torpedo_at(c: &mut Convoy, target: UnitId, type_index: i32) -> UnitId {
+    let mut class = boat_class();
+    class.name = "DodgeBoat".into();
+    c.state.weapons.register_fit(
+        "DodgeBoat",
+        SubmarineFit {
+            unit: "boat".into(),
+            class_name: "DodgeBoat".into(),
+            fore_tubes: 1,
+            aft_tubes: 0,
+            kinds: vec![torpedo_class(type_index)],
+            tubes: vec![Some(0)],
+            fore_reserve: vec![],
+            aft_reserve: vec![],
+            fore_external: vec![],
+            aft_external: vec![],
+            fore_reload_seconds: 600.0,
+            aft_reload_seconds: 600.0,
+            transfer_seconds: 396.0,
+            eject_seconds: EJECT_SECONDS,
+            salvos: Vec::new(),
+            slots: Default::default(),
+        },
+    );
+    let bc = c.state.add_class(class);
+    let t = c.state.bodies[target.index()];
+    let right = DVec3::new(t.heading.cos(), 0.0, t.heading.sin());
+    let at = (t.position + right * 1000.0).with_y(0.0);
+    let velocity = t.forward().with_y(0.0) * t.speed;
+    let mut aim = t.position;
+    for _ in 0..4 {
+        let run = EJECT_SECONDS + (aim - at).with_y(0.0).length() / (30.0 * KNOT);
+        aim = t.position + velocity * run;
+    }
+    let course = bearing_of(aim - at);
+    let boat = c.state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Allies,
+        bc,
+        true,
+        Body {
+            position: at,
+            heading: course,
+            ..Body::default()
+        },
+    );
+    c.state.weapons.open_doors_at_once(boat);
+    let from = c.events.len();
+    let fire = Order {
+        unit: boat,
+        command: Command::Fire {
+            tube: 0,
+            course,
+            depth: 4.0,
+            speed_setting: 0,
+        },
+    };
+    step(&mut c.state, &[fire], &mut c.events);
+    c.events[from..]
+        .iter()
+        .find_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { torpedo, .. } => Some(torpedo),
+            _ => None,
+        })
+        .expect("a torpedo was fired")
+}
+
+/// Runs `c` up to 150 s after a torpedo was fired at `ship`: `None` if her lookouts never
+/// saw it heading for her. Else, from the dodge's first tick until it ends, her rudder is
+/// ordered hard over to the dodge's one side (whenever collision avoidance does not have
+/// her) and at least her full speed; once it ends her course is ordered again. Returns
+/// whether `steered` (the convoy or the escort AI has her) held as the dodge started.
+fn dodge_of(c: &mut Convoy, ship: UnitId, steered: fn(&SimState, UnitId) -> bool) -> Option<bool> {
+    let full = match &c.state.class_of(ship).params {
+        ClassParams::Ship(p) => {
+            p.telegraph.fraction(opensh_sim::command::EngineOrder::Full) * p.max_speed()
+        }
+        _ => 0.0,
+    };
+    let mut start: Option<(f64, bool)> = None;
+    for _ in 0..150 * 20 {
+        step(&mut c.state, &[], &mut c.events);
+        let now = c.state.ai.dodging(ship);
+        match (start, now) {
+            (None, Some(side)) => start = Some((side, steered(&c.state, ship))),
+            (Some(_), None) => break,
+            _ => {}
+        }
+        if let (Some((side, _)), Some(s)) = (start, now) {
+            assert_eq!(s, side, "one side for the whole dodge");
+            if !c.state.avoid.active(ship) {
+                assert_eq!(
+                    c.state.physics.ordered_rudder(ship),
+                    Some(side * MAX_RUDDER),
+                    "hard over away from the torpedo"
+                );
+                let speed = c.state.physics.helm(ship).ordered_speed.unwrap_or(0.0);
+                assert!(speed >= full - 1e-9, "full speed: {speed} < {full}");
+            }
+        }
+    }
+    let (_, steered_then) = start?;
+    assert_eq!(
+        c.state.ai.dodging(ship),
+        None,
+        "the torpedo passed or stopped"
+    );
+    c.run(5.0, |_| {});
+    assert_eq!(
+        c.state.physics.ordered_rudder(ship),
+        None,
+        "her course is ordered again"
+    );
+    Some(steered_then)
+}
+
+/// A convoy member whose lookouts see a `T_I` family torpedo heading for her turns hard
+/// away at full speed while the convoy steers her, and takes her course again once it has
+/// passed or stopped.
+#[test]
+fn a_convoy_member_dodges_a_torpedo_she_sees() {
+    for seed in 1..=20 {
+        let mut c = convoy(1, 2, 0, 8.0, 19_410_601, seed);
+        c.run(20.0, |_| {});
+        let ship = c.merchants[0];
+        torpedo_at(&mut c, ship, 0);
+        if let Some(held) = dodge_of(&mut c, ship, |s, u| s.convoy.steers(u)) {
+            assert!(held, "the convoy steered her as the dodge started");
+            return;
+        }
+    }
+    panic!("no seed's lookouts saw the torpedo");
+}
+
+/// A hunting escort dodges a `T_I` family torpedo she sees while the escort AI has her: the
+/// dodge comes before the hunt's course.
+#[test]
+fn a_hunting_escort_dodges_a_torpedo_she_sees() {
+    for seed in 1..=20 {
+        let mut c = convoy(1, 2, 1, 8.0, 19_410_601, seed);
+        c.run(10.0, |_| {});
+        let escort = c.escorts[0];
+        let b = c.state.bodies[escort.index()];
+        let datum = b.position + b.forward().with_y(0.0) * 8000.0;
+        asw::tell_datum(&mut c.state, escort, datum).unwrap();
+        c.run(60.0, |_| {});
+        assert!(c.state.asw.controls(escort), "on her way to the datum");
+        torpedo_at(&mut c, escort, 0);
+        if let Some(held) = dodge_of(&mut c, escort, |s, u| s.asw.controls(u)) {
+            assert!(held, "hunting as the dodge started");
+            return;
+        }
+    }
+    panic!("no seed's lookouts saw the torpedo");
+}
+
+/// A torpedo of a family whose track lookouts cannot see (`T_II`) is never dodged.
+#[test]
+fn an_unseen_torpedo_family_is_not_dodged() {
+    for seed in 1..=3 {
+        let mut c = convoy(1, 2, 0, 8.0, 19_410_601, seed);
+        c.run(20.0, |_| {});
+        let ship = c.merchants[0];
+        let t = torpedo_at(&mut c, ship, 2);
+        for _ in 0..100 * 20 {
+            step(&mut c.state, &[], &mut c.events);
+            assert_eq!(c.state.ai.dodging(ship), None, "seed {seed}");
+            if !c.state.units[t.index()].alive {
+                break;
+            }
+        }
+    }
+}
+
+/// A member's first damage takes her out of the formation for good: she sails on alone on
+/// her own route; a damaged leader hands the lead to a warship on station; the rest keep
+/// their stations.
+#[test]
+fn a_member_leaves_the_formation_at_her_first_damage() {
+    let mut c = convoy(2, 2, 1, 8.0, 19_410_601, 5);
+    c.run(30.0, |_| {});
+    let damage = |c: &mut Convoy, unit: UnitId| {
+        let tick = c.state.tick;
+        let first = c.events.len();
+        c.events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Damaged {
+                unit,
+                integrity: 0.9,
+            },
+        });
+        convoy::leave_damaged(&mut c.state, first, &mut c.events);
+    };
+    let hit = c.merchants[3];
+    damage(&mut c, hit);
+    assert_eq!(
+        c.state.convoy.member_state(hit),
+        Some(MemberState::Straggling)
+    );
+    assert!(!c.state.convoy.steers(hit));
+    assert!(c.state.ai.helmsman(hit).is_some(), "on her own route");
+    // A later damage finds her gone already.
+    damage(&mut c, hit);
+    let left = |c: &Convoy, u: UnitId| {
+        c.count(|k| matches!(k, SimEventKind::ConvoyStraggler { unit, .. } if *unit == u))
+    };
+    assert_eq!(left(&c, hit), 1);
+    // The leader damaged: the lead passes to the escort on station.
+    let leader = c.merchants[0];
+    assert_eq!(c.state.convoy.leader(c.id), Some(leader));
+    damage(&mut c, leader);
+    assert_eq!(c.state.convoy.leader(c.id), Some(c.escorts[0]));
+    c.run(300.0, |_| {});
+    let v = c.state.convoy.view(c.id).unwrap();
+    assert_eq!((v.on_station, v.stragglers), ((2, 1), 2));
+    assert_eq!(v.reaction, Reaction::Steady);
+    for &m in &c.merchants[1..3] {
+        assert!(c.station_error(m) < 500.0, "{m:?} on station");
+    }
+    for u in [hit, leader] {
+        assert!(c.state.bodies[u.index()].speed > 2.0, "{u:?} sails on");
+    }
+}
+
+/// A member farther than 25 km from the leader leaves the formation; one nearer runs back
+/// to her station.
+#[test]
+fn a_member_farther_than_25_km_from_the_leader_leaves() {
+    let mut c = convoy(2, 2, 0, 8.0, 19_410_601, 6);
+    c.run(10.0, |_| {});
+    let (far, near) = (c.merchants[3], c.merchants[2]);
+    c.state.bodies[far.index()].position.x += 26_000.0;
+    c.state.bodies[near.index()].position.x += 20_000.0;
+    c.run(2.0, |_| {});
+    assert_eq!(
+        c.state.convoy.member_state(far),
+        Some(MemberState::Straggling)
+    );
+    assert_eq!(
+        c.state.convoy.member_state(near),
+        Some(MemberState::OnStation)
+    );
+    const { assert!(convoy::LEAVE_DISTANCE == 25_000.0) };
+}
+
+/// The leading escort breaks off to hunt and is sunk while her convoy sails on: the lead
+/// passes to the other escort, the formation keeps its route, stations and speed; nothing
+/// scatters, stalls or collides.
+#[test]
+fn the_convoy_sails_on_when_its_leading_escort_is_sunk() {
+    let mut c = formation(2, 2, 2, 8.0, 19_410_601, 8, 4);
+    let (lead, other) = (c.escorts[0], c.escorts[1]);
+    assert_eq!(c.state.convoy.leader(c.id), Some(lead));
+    c.run(60.0, |_| {});
+    let b = c.state.bodies[lead.index()];
+    asw::tell_datum(
+        &mut c.state,
+        lead,
+        b.position + DVec3::new(-4000.0, 0.0, 3000.0),
+    )
+    .unwrap();
+    c.run(120.0, |_| {});
+    assert!(c.state.asw.controls(lead), "she broke off to hunt");
+    c.state.units[lead.index()].alive = false;
+    let start = c.state.convoy.view(c.id).unwrap().position;
+    c.run(900.0, |_| {});
+    assert_eq!(c.state.convoy.leader(c.id), Some(other));
+    assert_eq!(c.state.convoy.member_state(lead), Some(MemberState::Lost));
+    let v = c.state.convoy.view(c.id).unwrap();
+    assert_eq!(v.reaction, Reaction::Steady);
+    assert_eq!((v.on_station.0, v.stragglers), (4, 0));
+    let run = (v.position - start).with_y(0.0).length();
+    assert!(
+        run > 0.8 * 8.0 * KNOT * 900.0,
+        "the guide sails on: {run:.0} m"
+    );
+    for &m in &c.merchants {
+        assert!(c.station_error(m) < 600.0, "{m:?} on station");
+        assert!(c.state.bodies[m.index()].speed > 3.0, "{m:?} under way");
+    }
+    assert_eq!(c.count(|k| matches!(k, SimEventKind::Collision { .. })), 0);
+    assert_eq!(
+        c.count(|k| matches!(k, SimEventKind::ConvoyScattered { .. })),
+        0
+    );
 }

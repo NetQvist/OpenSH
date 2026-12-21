@@ -10,10 +10,15 @@
 //! back to its station; screening escorts keep theirs and now and then sweep out from it
 //! (the escort doctrine's screen row, `asw::doctrine::Screen`; Hard escorts weave). The
 //! helmsman of a member is suspended while the convoy steers it (`ai`); the escort AI
-//! (`asw`) takes an escort away to hunt and the convoy brings it back. After the tick's
-//! weapons ([`update`]) a torpedoed convoy turns together away, a convoy facing a surface
-//! raider (or left without escorts under heavy losses) scatters, and merchants that cannot
-//! keep up fall out as stragglers on their own route.
+//! (`asw`) takes an escort away to hunt and the convoy brings it back; a member dodging a
+//! torpedo has the helm to herself while she does (`ai::dodge_orders`). Merchants that
+//! cannot keep up fall out as stragglers on their own route, and so does any member at her
+//! first damage or farther than [`LEAVE_DISTANCE`] from the leader ([`leave`], *reference*);
+//! when the leader is lost or leaves, the lead passes on ([`ConvoyState::leader`]) and the
+//! formation sails on. After the tick's weapons ([`update`]) a torpedoed convoy keeps its
+//! course; with OpenSH's own switches it turns together away (`convoy_emergency_turns`), and
+//! a convoy facing a surface raider (or left without escorts under heavy losses) scatters
+//! (`convoy_scatter`).
 
 mod drive;
 mod reactions;
@@ -324,9 +329,27 @@ impl ConvoyState {
         self.sweeps.iter().find(|s| s.unit == id).map(|s| s.to)
     }
 
-    /// The ship a convoy forms on (its guide; the escort AI's group leader).
+    /// The ship that leads a convoy (the escort AI's group leader): the ship it formed on,
+    /// and once she is sunk or has left the formation the member the lead passed to
+    /// ([`pass_lead`]).
     pub fn leader(&self, id: ConvoyId) -> Option<UnitId> {
         self.convoys.get(id.0 as usize).map(|c| c.leader)
+    }
+
+    /// Makes the convoy give member `id` her course and speed again on its next orders
+    /// (her helm was someone else's meanwhile: a torpedo dodge, `ai::dodge_orders`).
+    pub(crate) fn reorder(&mut self, id: UnitId) {
+        let Some((c, m)) = self.member_of.get(id.index()).copied().flatten() else {
+            return;
+        };
+        if let Some(m) = self
+            .convoys
+            .get_mut(c as usize)
+            .and_then(|c| c.members.get_mut(m as usize))
+        {
+            m.last_course = None;
+            m.last_speed = None;
+        }
     }
 
     /// How many convoys there are (formed so far; ids `0..count`).
@@ -616,6 +639,95 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
     Some(id)
 }
 
+/// A member farther than this from her convoy's leader leaves the formation (m).
+/// *Reference.*
+pub const LEAVE_DISTANCE: f64 = 25_000.0;
+
+/// Takes ship `id` out of her formation for good (her first damage, `ai::alarm`; too far
+/// from the leader, [`update`]): she drops her station and sails on alone on the rest of
+/// the convoy's route, shifted by her station, at its leg speed, as a straggler does
+/// (*reference*); the lead passes on if she led ([`pass_lead`]). Nothing happens to a
+/// ship that is no member keeping station or whose convoy has scattered. Returns whether
+/// she left.
+pub fn leave(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> bool {
+    let Some((ci, k)) = state.convoy.member_of.get(id.index()).copied().flatten() else {
+        return false;
+    };
+    let keeps_station = state.convoy.convoys.get(ci as usize).is_some_and(|c| {
+        c.reaction != Reaction::Scattered
+            && c.members
+                .get(k as usize)
+                .is_some_and(|m| m.unit == id && m.state == MemberState::OnStation)
+    });
+    if !keeps_station {
+        return false;
+    }
+    // On her own from here: a group comes back to full detail first.
+    crate::detail::ungroup(state, ConvoyId(ci));
+    let tick = state.tick;
+    let units = &state.units;
+    let c = &mut state.convoy.convoys[ci as usize];
+    let m = &mut c.members[k as usize];
+    m.state = MemberState::Straggling;
+    m.behind = None;
+    let station = m.station;
+    let route = c.route_for(station, c.leg_speed);
+    let convoy = c.id;
+    pass_lead(c, |u| units.get(u.index()).is_some_and(|i| i.alive));
+    state.convoy.sweeps.retain(|s| s.unit != id);
+    state.ai.set_route(id, route);
+    tracing::debug!(convoy = convoy.0, unit = id.0, "left the formation");
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::ConvoyStraggler { convoy, unit: id },
+    });
+    true
+}
+
+/// Takes every live ship damaged this tick (the `Damaged` events from `events[first]` on,
+/// after the damage) out of her formation ([`leave`], *reference*: her first damage; a
+/// later one finds her gone already).
+pub fn leave_damaged(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
+    let mut k = first;
+    while k < events.len() {
+        if let SimEventKind::Damaged { unit, .. } = events[k].kind
+            && state
+                .units
+                .get(unit.index())
+                .is_some_and(|u| u.alive && u.kind == UnitKind::Ship)
+        {
+            leave(state, unit, events);
+        }
+        k += 1;
+    }
+}
+
+/// Passes convoy `c`'s lead on when its leader is sunk or no longer keeps station: to the
+/// first live member on station that is no merchant, else to the first live merchant on
+/// station (*ours*: a warship leads the escorts' group while one is left; the lead never
+/// goes to a ship outside the formation). With no one on station the lead stays.
+fn pass_lead(c: &mut Convoy, alive: impl Fn(UnitId) -> bool) {
+    let leads = c
+        .members
+        .iter()
+        .any(|m| m.unit == c.leader && m.state == MemberState::OnStation)
+        && alive(c.leader);
+    if leads {
+        return;
+    }
+    let on = |m: &&Member| m.state == MemberState::OnStation && alive(m.unit);
+    let next = c
+        .members
+        .iter()
+        .filter(on)
+        .find(|m| !m.merchant)
+        .or_else(|| c.members.iter().find(on));
+    if let Some(m) = next {
+        tracing::debug!(convoy = c.id.0, leader = m.unit.0, "the lead passes on");
+        c.leader = m.unit;
+    }
+}
+
 /// Whether convoy `id` is alerted (an escort hunts, or a torpedo hit within the alarm
 /// window; `drive::alerted`).
 pub fn is_alerted(state: &SimState, id: ConvoyId) -> bool {
@@ -745,6 +857,41 @@ mod tests {
         assert_eq!(station_throttle(v, DVec3::new(0.0, 0.0, -300.0), 0.0), 1.0);
         // A side offset is not along the path.
         assert_eq!(station_throttle(v, DVec3::new(80.0, 0.0, 0.0), 4.0), 0.0);
+    }
+
+    /// The lead passes to the first warship on station, else the first merchant on station;
+    /// it stays with a leader on station, and with no one left on station.
+    #[test]
+    fn the_lead_passes_to_a_warship_on_station_first() {
+        let member = |u: u32, merchant: bool, state: MemberState| Member {
+            unit: UnitId(u),
+            merchant,
+            state,
+            ..Member::default()
+        };
+        let mut c = Convoy {
+            leader: UnitId(1),
+            members: vec![
+                member(1, true, MemberState::Straggling),
+                member(2, true, MemberState::OnStation),
+                member(3, false, MemberState::Lost),
+                member(4, false, MemberState::OnStation),
+            ],
+            ..Convoy::default()
+        };
+        let all = |_: UnitId| true;
+        pass_lead(&mut c, all);
+        assert_eq!(c.leader, UnitId(4), "the warship on station");
+        pass_lead(&mut c, all);
+        assert_eq!(c.leader, UnitId(4), "she keeps it");
+        // Sunk: the merchant on station.
+        pass_lead(&mut c, |u| u != UnitId(4));
+        assert_eq!(c.leader, UnitId(2));
+        for m in &mut c.members {
+            m.state = MemberState::Lost;
+        }
+        pass_lead(&mut c, all);
+        assert_eq!(c.leader, UnitId(2), "no one to take it");
     }
 
     #[test]

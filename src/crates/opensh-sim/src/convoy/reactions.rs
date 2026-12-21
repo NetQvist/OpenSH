@@ -1,13 +1,29 @@
-//! Reactions to the tick's events ([`update`]): emergency turns and scatter orders (part of
-//! [`super`]).
+//! Reactions to the tick's events ([`update`]): the hits a convoy counts, the lead passing
+//! on, members too far from the leader leaving, and OpenSH's own emergency turns and
+//! scatter orders (part of [`super`]).
 
 use super::*;
+use crate::fidelity::Switch;
 
 /// Reactions to the tick's events (after weapons and the depth charges; the tick's events
-/// start at `events[first]`): emergency turns and scatter orders.
+/// start at `events[first]`): every torpedo hit on a member is counted (the convoy's alarm
+/// window, `drive::alerted`); the lead passes on from a leader sunk or gone
+/// ([`pass_lead`]); once a second members farther than [`LEAVE_DISTANCE`] from the leader
+/// leave ([`leave`]). With `convoy_emergency_turns` a hit turns the convoy away
+/// ([`ConvoyConfig::emergency_turn`]); with `convoy_scatter` the convoy scatters
+/// ([`should_scatter`]); in Faithful it holds its course.
 pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let cfg = state.convoy.config;
+    let turns = state.fidelity.on(Switch::ConvoyEmergencyTurns);
+    {
+        let units = &state.units;
+        for c in &mut state.convoy.convoys {
+            if c.reaction != Reaction::Scattered && !c.members.is_empty() {
+                pass_lead(c, |u| units.get(u.index()).is_some_and(|i| i.alive));
+            }
+        }
+    }
     // Torpedo hits are rare: the list stays empty and unallocated on most ticks.
     let hits: Vec<UnitId> = events[first.min(events.len())..]
         .iter()
@@ -32,6 +48,9 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
             continue;
         }
         c.hits.push(tick);
+        if !turns {
+            continue;
+        }
         // Turn away from the side that was hit (a hit on the starboard side of the
         // formation turns it to port).
         let station = c.members[k as usize].station;
@@ -57,17 +76,46 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
             });
         }
     }
-    // Scatter checks, once a second.
+    // The distance and scatter checks, once a second.
     if !tick.0.is_multiple_of(20) {
         return;
     }
+    let scatters = state.fidelity.on(Switch::ConvoyScatter);
     for ci in 0..state.convoy.convoys.len() {
-        if should_scatter(state, ci, &cfg) {
+        for unit in too_far(state, ci) {
+            leave(state, unit, events);
+        }
+        if scatters && should_scatter(state, ci, &cfg) {
             scatter(state, ci, events);
         }
     }
 }
 
+/// The live members of convoy `ci` keeping station farther than [`LEAVE_DISTANCE`] from
+/// its leader (horizontally; none while the leader is not a live member on station).
+pub(super) fn too_far(state: &SimState, ci: usize) -> Vec<UnitId> {
+    let c = &state.convoy.convoys[ci];
+    let alive = |u: UnitId| state.units.get(u.index()).is_some_and(|i| i.alive);
+    let leads = c
+        .members
+        .iter()
+        .any(|m| m.unit == c.leader && m.state == MemberState::OnStation);
+    if c.reaction == Reaction::Scattered || !leads || !alive(c.leader) {
+        return Vec::new();
+    }
+    let at = flat(state.bodies[c.leader.index()].position);
+    c.members
+        .iter()
+        .filter(|m| m.state == MemberState::OnStation && m.unit != c.leader && alive(m.unit))
+        .filter(|m| (flat(state.bodies[m.unit.index()].position) - at).length() > LEAVE_DISTANCE)
+        .map(|m| m.unit)
+        .collect()
+}
+
+/// Whether convoy `ci` scatters (with the `convoy_scatter` switch, [`update`]): merchants on
+/// station and no escort left after [`ConvoyConfig::scatter_losses`] hits within
+/// [`ConvoyConfig::loss_window`], or a hostile surface warship in sight within
+/// [`ConvoyConfig::raider_range`].
 pub(super) fn should_scatter(state: &SimState, ci: usize, cfg: &ConvoyConfig) -> bool {
     let c = &state.convoy.convoys[ci];
     if c.reaction == Reaction::Scattered {
