@@ -466,6 +466,9 @@ struct Hurt {
     no_fuel: bool,
     /// What the wind allows on the snorkel (`Tuning::snorkel_wind`; stock: no limit).
     snorkel: SnorkelLimit,
+    /// The snorkel's line at its mast's state (keel depth, m;
+    /// `sensors::periscope::snorkel_line`).
+    snorkel_line: f64,
     /// Silent running: no pumps.
     silent: bool,
     /// Rigged for silent running under a data set's depth creep

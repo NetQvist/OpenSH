@@ -23,7 +23,9 @@
 //! Extensible parts ([`Extensible`]: periscopes, aerial and radar masts, the snorkel) come
 //! from the `obj_Extensible` and `obj_Snorkel` controllers in the same-stem `.sim` of the
 //! unit and of every mounted file (a conning tower's `.sim` holds its masts'; `notes/formats/dat/unit-assembly.md`,
-//! "Periscope masts").
+//! "Periscope masts"). The `SNK` mount point is equipment like any other: by its dates the
+//! VII and IX carry the casing's cover there, then the snorkel lying along the casing
+//! (`crate::masts::snorkel_mast`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -52,9 +54,6 @@ pub struct UnitOptions {
     /// Date `YYYYMMDD`; entries whose window excludes it are skipped. `None` = ignore dates
     /// (if several entries target one node, the last one wins).
     pub date: Option<u32>,
-    /// Also mount damage/sinking masks (`SNK` mount points, `eqp.md`). Off for an intact
-    /// unit.
-    pub damage_masks: bool,
     /// `Loadout` label to use. Entries without a label (the base set) always apply; entries
     /// of the chosen label override them per node; other labels are skipped (our reading of
     /// `eqp.md`, Likely). `None` = base set only.
@@ -115,10 +114,7 @@ fn select_pass(ini: &Ini, options: &UnitOptions, labelled: bool, chosen: &mut Ve
         let (Some(node), Some(link)) = (section.get("NodeName"), section.get("LinkName")) else {
             continue;
         };
-        if node.is_empty()
-            || node.eq_ignore_ascii_case("NULL")
-            || (!options.damage_masks && node.eq_ignore_ascii_case("SNK"))
-        {
+        if node.is_empty() || node.eq_ignore_ascii_case("NULL") {
             continue;
         }
         let label_ok = match (section.get("Loadout"), &options.loadout) {

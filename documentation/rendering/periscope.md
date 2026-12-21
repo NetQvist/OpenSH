@@ -50,10 +50,39 @@ towers also the rotating sleeve and the pennant line).
   above the water) and the XXI's 1.7–2.4 m; lowered to their hull's wake node, their keels
   reach 3.8 m (II) and 5.7–6.2 m (XXI, `.cfg` `Draft` 6.3 m), and their periscope heads
   4.2–4.8 m above the reference point like the VII/IX's.
-- Not moved: the snorkel (only the XXI's model carries one, `obj_Snorkel` with 5 m in 10 s;
-  the VII/IX snorkels mount as `SNK` equipment, which OpenSH does not draw, and the
-  simulation has no snorkel mast height) and the radar and aerial masts (`obj_Extensible`
-  `type` 3 with `max_height` 0: they do not rise).
+- Not moved: the radar and aerial masts (`obj_Extensible` `type` 3 with `max_height` 0:
+  they do not rise).
+
+## Snorkel mast
+
+The snorkel moves on the model with the simulation's snorkel level (game side,
+`opensh/src/world/masts.rs`; the level and its rules: `simulation/depth/snorkel-mast.md`).
+
+- **Mount**: the `SNK` point is mounted like any other equipment by its dates
+  (`opensh_assets::unit`): the VII and IX carry the casing's cover there until the
+  snorkel's date, then the snorkel lying along the casing (stock from 1943-07, OAE from
+  1944-03, GWX from 1944-01 on the VIIC). The XXI's snorkel is part of her own model.
+- **Mast**: the model's `obj_Snorkel` (`opensh_assets::masts::snorkel_mast`, shared with
+  the simulation): its node subtree, its kind (*reference*: upright when its node's up axis
+  has an upward component above 0.9, else hinged), its foot (the node's origin) and its
+  reach along its axis. `MastRig::of` gives it a rig beside the periscopes
+  (`RigMast::Snorkel`).
+- **Pose** (`SnorkelGeometry::transform`): at level 0 the rest pose; a vertical mast (the
+  XXI's) lifted `level × max_height` along its axis (5 m); a hinged one (the VII's and IX's)
+  turned `level × (90° − stowed angle)` about the horizontal axis through its foot that
+  swings its axis up, so it stands upright over its foot fully raised (its head at the
+  raised height the simulation's snorkel line uses: stock VIIC 7.79 m, IXC 9.87 m above the
+  model's waterline). It does not turn with the scopes. `World::snorkel_head` gives the
+  drawn head.
+- **Source**: `UnitView::snorkel` (the level, every unit; moved by the simulation over
+  `ext_time` ÷ (1 − damage), 10 s whole) and `UnitView::snorkel_destroyed`: a destroyed
+  snorkel is shrunk to a point with its subtree like a destroyed periscope.
+- **Per boat and set** (1944-06-01; `opensh/tests/it/real_masts.rs`): the XXI vertical in
+  all three sets; hinged: stock VIIB, VIIC, IXB, IXC, IXD2; OAE VIIC, VIIC/41, VIIF, IXB,
+  IXC, IXD2; GWX VIIC/41 and VIIF. GWX's VIIC and IX mount snorkel equipment with no
+  `obj_Snorkel`: it is drawn lying along the casing and does not move.
+- The wake feathers of the masts (`effects/wake-wash-and-cost.md`) leave a hinged snorkel
+  out; a vertical one leaves its feather at its rest pose.
 
 ## Periscope eyepiece
 

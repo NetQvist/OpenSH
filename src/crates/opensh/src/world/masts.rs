@@ -1,6 +1,6 @@
-//! Periscope masts that rise and lower with the simulation's periscopes
-//! (`documentation/rendering/periscope.md`, "Periscope masts"; data: `notes/formats/dat/unit-assembly.md`,
-//! "Periscope masts").
+//! Periscope and snorkel masts that rise and lower with the simulation's masts
+//! (`documentation/rendering/periscope.md`, "Periscope masts", "Snorkel mast"; data:
+//! `notes/formats/dat/unit-assembly.md`, "Periscope masts").
 //!
 //! The masts and their figures come from the model ([`opensh_assets::masts`]: the conning
 //! tower's `obj_Extensible` controllers, `type` 0 attack and 1 observation, with the travel
@@ -12,6 +12,13 @@
 //! (`UnitView::masts_destroyed`) is hidden with its whole subtree. The player's masts also
 //! turn about their axes to where each periscope points ([`ScopeTurns`]: each scope its own
 //! train, `View::scope_aim`).
+//!
+//! The snorkel mast ([`opensh_assets::masts::snorkel_mast`]: the model's `obj_Snorkel`, the
+//! XXI's own or the equipment on the VII's and IX's `SNK` point) moves with the
+//! simulation's snorkel level (`UnitView::snorkel`): a vertical one rises along its axis by
+//! `level × max_height`, a hinged one turns about its foot from its stowed angle up to
+//! vertical. A destroyed snorkel (`UnitView::snorkel_destroyed`) is hidden with its
+//! subtree.
 //! [`World::draw_list`] moves the scene instances (the per-node draw path of the
 //! propellers and gun mounts).
 
@@ -19,7 +26,7 @@ use std::ops::Range;
 
 use glam::{Mat4, Vec3};
 use opensh_assets::Model;
-use opensh_assets::masts::{MastGeometry, periscope_masts};
+use opensh_assets::masts::{MastGeometry, SnorkelGeometry, periscope_masts, snorkel_mast};
 use opensh_render::DrawInstance;
 use opensh_sim::UnitId;
 use opensh_sim::sensors::periscope::Scope;
@@ -27,14 +34,20 @@ use opensh_sim::snapshot::UnitView;
 
 use super::World;
 
-/// A unit's two masts as the simulation gives them, by [`Scope::index`]: the raised share
-/// (`UnitView::periscopes`) and whether each is destroyed (`UnitView::masts_destroyed`).
+/// A unit's masts as the simulation gives them: the two periscopes by [`Scope::index`] (the
+/// raised share, `UnitView::periscopes`, and whether each is destroyed,
+/// `UnitView::masts_destroyed`) and the snorkel (`UnitView::snorkel`,
+/// `UnitView::snorkel_destroyed`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct MastStates {
-    /// Raised share 0..=1 of each mast.
+    /// Raised share 0..=1 of each periscope mast.
     pub extensions: [f64; 2],
-    /// Each mast destroyed: not drawn.
+    /// Each periscope mast destroyed: not drawn.
     pub destroyed: [bool; 2],
+    /// Raised share 0..=1 of the snorkel.
+    pub snorkel: f64,
+    /// The snorkel destroyed: not drawn.
+    pub snorkel_destroyed: bool,
 }
 
 impl MastStates {
@@ -43,13 +56,20 @@ impl MastStates {
         Self {
             extensions: unit.periscopes,
             destroyed: unit.masts_destroyed,
+            snorkel: unit.snorkel,
+            snorkel_destroyed: unit.snorkel_destroyed,
         }
     }
 
-    /// Whether the mast at index `k` must be posed: raised, modelled raised (`drop`),
-    /// turned or destroyed (hidden).
-    fn moves(&self, k: usize, drop: f32, turn: f64) -> bool {
-        self.extensions[k] > 0.0 || drop > 0.0 || turn != 0.0 || self.destroyed[k]
+    /// The raised share and the destroyed flag of `mast`.
+    fn of_mast(&self, mast: &RigMast) -> (f64, bool) {
+        match mast {
+            RigMast::Periscope { scope, .. } => {
+                let k = scope.index();
+                (self.extensions[k], self.destroyed[k])
+            }
+            RigMast::Snorkel(_) => (self.snorkel, self.snorkel_destroyed),
+        }
     }
 }
 
@@ -59,86 +79,162 @@ fn hidden() -> Mat4 {
     Mat4::from_scale(Vec3::splat(1e-4))
 }
 
-/// A periscope mast of a loaded model, ready to raise.
+/// What a [`MastRig`] moves.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RigMast {
+    /// A periscope mast.
+    Periscope {
+        /// Which periscope.
+        scope: Scope,
+        /// The mast's geometry and figures.
+        geometry: MastGeometry,
+    },
+    /// The snorkel mast.
+    Snorkel(SnorkelGeometry),
+}
+
+/// A periscope or snorkel mast of a loaded model, ready to raise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MastRig {
-    /// Which periscope.
-    pub scope: Scope,
-    /// The mast's geometry and figures.
-    pub geometry: MastGeometry,
+    /// The mast.
+    pub mast: RigMast,
     /// Scene instances that move with it.
     instances: Vec<usize>,
 }
 
 impl MastRig {
-    /// The periscope masts of a model; `parts` are the scene instances of each model part
-    /// (`SceneImporter::add_model`). A mast without drawn parts is skipped.
+    /// The periscope masts and the snorkel of a model; `parts` are the scene instances of
+    /// each model part (`SceneImporter::add_model`). A mast without drawn parts is skipped.
     pub fn of(model: &Model, parts: &[Range<usize>]) -> Vec<MastRig> {
-        periscope_masts(model)
-            .into_iter()
-            .filter_map(|g| {
-                let scope = *Scope::ALL.get(g.scope)?;
-                let instances: Vec<usize> = model
-                    .parts
-                    .iter()
-                    .zip(parts)
-                    .filter(|(p, _)| g.nodes.contains(&p.node))
-                    .flat_map(|(_, r)| r.clone())
-                    .collect();
-                (!instances.is_empty()).then_some(MastRig {
-                    scope,
-                    geometry: g,
-                    instances,
-                })
+        let instances = |nodes: &Range<usize>| -> Vec<usize> {
+            model
+                .parts
+                .iter()
+                .zip(parts)
+                .filter(|(p, _)| nodes.contains(&p.node))
+                .flat_map(|(_, r)| r.clone())
+                .collect()
+        };
+        let periscopes = periscope_masts(model).into_iter().filter_map(|g| {
+            let scope = *Scope::ALL.get(g.scope)?;
+            Some(MastRig {
+                instances: instances(&g.nodes),
+                mast: RigMast::Periscope { scope, geometry: g },
             })
+        });
+        let snorkel = snorkel_mast(model).map(|g| MastRig {
+            instances: instances(&g.nodes),
+            mast: RigMast::Snorkel(g),
+        });
+        periscopes
+            .chain(snorkel)
+            .filter(|r| !r.instances.is_empty())
             .collect()
     }
 
-    /// The housed head (model space).
-    pub fn head(&self) -> Vec3 {
-        self.geometry.head
+    /// Which periscope (`None` for the snorkel).
+    pub fn scope(&self) -> Option<Scope> {
+        match self.mast {
+            RigMast::Periscope { scope, .. } => Some(scope),
+            RigMast::Snorkel(_) => None,
+        }
     }
 
-    /// How far the mast stands raised above housed (m) at `extension`.
+    /// The periscope mast's geometry (`None` for the snorkel).
+    pub fn periscope(&self) -> Option<&MastGeometry> {
+        match &self.mast {
+            RigMast::Periscope { geometry, .. } => Some(geometry),
+            RigMast::Snorkel(_) => None,
+        }
+    }
+
+    /// The snorkel's geometry (`None` for a periscope).
+    pub fn snorkel(&self) -> Option<&SnorkelGeometry> {
+        match &self.mast {
+            RigMast::Snorkel(g) => Some(g),
+            RigMast::Periscope { .. } => None,
+        }
+    }
+
+    /// The housed (stowed) head (model space).
+    pub fn head(&self) -> Vec3 {
+        match &self.mast {
+            RigMast::Periscope { geometry, .. } => geometry.head,
+            RigMast::Snorkel(g) => g.head(),
+        }
+    }
+
+    /// How far a periscope mast stands raised above housed (m) at `extension` (0 for the
+    /// snorkel, which [`MastRig::transform`] moves its own way).
     pub fn lift(&self, extension: f64) -> f32 {
-        extension.clamp(0.0, 1.0) as f32 * self.geometry.travel
+        self.periscope()
+            .map_or(0.0, |g| extension.clamp(0.0, 1.0) as f32 * g.travel)
+    }
+
+    /// How far the rest pose stands raised (m; 0 but for a periscope modelled raised).
+    fn drop(&self) -> f32 {
+        self.periscope().map_or(0.0, |g| g.drop)
     }
 
     /// The model-space move of the mast from its rest pose at `extension` (0 = housed:
-    /// the rest pose, or `drop` down for a mast modelled raised), turned `turn` radians
-    /// (relative to the bow, clockwise from above) about its own axis through the head.
+    /// the rest pose, or `drop` down for a periscope modelled raised), a periscope turned
+    /// `turn` radians (relative to the bow, clockwise from above) about its own axis through
+    /// the head; the snorkel lifted or swung up by its kind
+    /// (`SnorkelGeometry::transform`; it does not turn).
     pub fn transform(&self, extension: f64, turn: f64) -> Mat4 {
-        let rise = Mat4::from_translation(
-            self.geometry.axis * (self.lift(extension) - self.geometry.drop),
-        );
+        let geometry = match &self.mast {
+            RigMast::Periscope { geometry, .. } => geometry,
+            RigMast::Snorkel(g) => return g.transform(extension),
+        };
+        let rise = Mat4::from_translation(geometry.axis * (self.lift(extension) - geometry.drop));
         if turn == 0.0 {
             return rise;
         }
-        let pivot = self.geometry.head;
+        let pivot = geometry.head;
         rise * Mat4::from_translation(pivot)
-            * Mat4::from_axis_angle(self.geometry.axis, -turn as f32)
+            * Mat4::from_axis_angle(geometry.axis, -turn as f32)
             * Mat4::from_translation(-pivot)
     }
 
-    /// The model-space move of the mast in state `states` turned `turn` radians
+    /// This mast's train among the scopes' `turns` (0 for the snorkel).
+    fn turn(&self, turns: [f64; 2]) -> f64 {
+        self.scope().map_or(0.0, |s| turns[s.index()])
+    }
+
+    /// The model-space move of the mast in state `states` turned by the scopes' `turns`
     /// ([`MastRig::transform`]; shrunk out of sight when the mast is destroyed).
-    pub fn pose(&self, states: &MastStates, turn: f64) -> Mat4 {
-        let k = self.scope.index();
-        if states.destroyed[k] {
+    pub fn pose(&self, states: &MastStates, turns: [f64; 2]) -> Mat4 {
+        let (extension, destroyed) = states.of_mast(&self.mast);
+        if destroyed {
             hidden()
         } else {
-            self.transform(states.extensions[k], turn)
+            self.transform(extension, self.turn(turns))
         }
+    }
+
+    /// Whether the mast must be posed in `states` with the scopes' `turns`: raised,
+    /// modelled raised (`drop`), turned or destroyed (hidden).
+    fn moves(&self, states: &MastStates, turns: [f64; 2]) -> bool {
+        let (extension, destroyed) = states.of_mast(&self.mast);
+        extension > 0.0 || self.drop() > 0.0 || self.turn(turns) != 0.0 || destroyed
     }
 
     /// The head (model space) at `extension`.
     pub fn head_at(&self, extension: f64) -> Vec3 {
-        self.geometry.head + self.geometry.axis * self.lift(extension)
+        match &self.mast {
+            RigMast::Periscope { geometry, .. } => {
+                geometry.head + geometry.axis * self.lift(extension)
+            }
+            RigMast::Snorkel(g) => g.head_at(extension),
+        }
     }
 
-    /// Whether model node `node` rises with this mast.
+    /// Whether model node `node` moves with this mast.
     pub fn carries(&self, node: usize) -> bool {
-        self.geometry.nodes.contains(&node)
+        match &self.mast {
+            RigMast::Periscope { geometry, .. } => geometry.nodes.contains(&node),
+            RigMast::Snorkel(g) => g.nodes.contains(&node),
+        }
     }
 }
 
@@ -179,12 +275,9 @@ fn lifts(
     turns: [f64; 2],
 ) -> impl Iterator<Item = (usize, Mat4)> + '_ {
     rigs.iter()
-        .filter(move |r| {
-            let k = r.scope.index();
-            states.moves(k, r.geometry.drop, turns[k])
-        })
+        .filter(move |r| r.moves(&states, turns))
         .flat_map(move |r| {
-            let lift = r.pose(&states, turns[r.scope.index()]);
+            let lift = r.pose(&states, turns);
             r.instances.iter().map(move |&i| (i, lift))
         })
 }
@@ -195,7 +288,7 @@ fn lifts(
 pub(super) fn lift_of(rigs: &[MastRig], states: MastStates, turns: [f64; 2], node: usize) -> Mat4 {
     rigs.iter()
         .find(|r| r.carries(node))
-        .map_or(Mat4::IDENTITY, |r| r.pose(&states, turns[r.scope.index()]))
+        .map_or(Mat4::IDENTITY, |r| r.pose(&states, turns))
 }
 
 /// Raises and turns the instances of a unit's masts drawn from `first` on (its model's
@@ -218,7 +311,7 @@ pub(super) fn pose_instances(
 }
 
 impl World {
-    /// The periscope masts of a unit's model (empty without a model or masts).
+    /// The periscope and snorkel masts of a unit's model (empty without a model or masts).
     pub fn mast_rigs(&self, unit: &UnitView) -> &[MastRig] {
         self.loaded(unit).map_or(&[], |m| &m.masts)
     }
@@ -228,8 +321,17 @@ impl World {
     pub fn mast_head(&self, unit: &UnitView, scope: Scope) -> Option<Vec3> {
         self.mast_rigs(unit)
             .iter()
-            .find(|r| r.scope == scope)
+            .find(|r| r.scope() == Some(scope))
             .map(|r| r.head_at(unit.periscopes[scope.index()]))
+    }
+
+    /// Where the snorkel's head stands on the unit's model at its present level (model
+    /// space), if the model has a snorkel mast.
+    pub fn snorkel_head(&self, unit: &UnitView) -> Option<Vec3> {
+        self.mast_rigs(unit)
+            .iter()
+            .find(|r| r.snorkel().is_some())
+            .map(|r| r.head_at(unit.snorkel))
     }
 }
 
@@ -299,7 +401,7 @@ mod tests {
     fn shares(extensions: [f64; 2]) -> MastStates {
         MastStates {
             extensions,
-            destroyed: [false; 2],
+            ..MastStates::default()
         }
     }
 
@@ -309,8 +411,8 @@ mod tests {
         assert_eq!(rigs.len(), 2);
         let (attack, obs) = (&rigs[0], &rigs[1]);
         assert_eq!(
-            (attack.scope, obs.scope),
-            (Scope::Attack, Scope::Observation)
+            (attack.scope(), obs.scope()),
+            (Some(Scope::Attack), Some(Scope::Observation))
         );
         // Housed: the model's rest pose.
         assert_eq!(attack.transform(0.0, 0.0), Mat4::IDENTITY);
@@ -365,6 +467,7 @@ mod tests {
         let states = MastStates {
             extensions: [0.0, 1.0],
             destroyed: [true, false],
+            ..MastStates::default()
         };
         let moved: Vec<(usize, Mat4)> = lifts(&rigs, states, [0.0; 2]).collect();
         assert_eq!(moved.len(), 2);
@@ -382,5 +485,76 @@ mod tests {
         // Whole again, it is drawn housed in its rest pose (left out).
         let whole: Vec<_> = lifts(&rigs, shares([0.0, 0.0]), [0.0; 2]).collect();
         assert!(whole.is_empty());
+    }
+
+    /// The tower with a snorkel lying forward along the casing from its foot at 1.2 m
+    /// (6.5 m long, 0 m / 10 s), mounted on its own node with a piece riding on it.
+    fn tower_with_snorkel() -> Model {
+        let mut m = tower();
+        let foot = Vec3::new(-1.15, 1.2, -4.1);
+        let at = Mat4::from_translation(foot) * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let tube = Arc::new(MeshAsset {
+            positions: vec![Vec3::new(-0.15, 0.0, -0.3), Vec3::new(0.15, 6.5, 0.3)],
+            bounds: opensh_core::bounds::Aabb::new(
+                Vec3::new(-0.15, 0.0, -0.3),
+                Vec3::new(0.15, 6.5, 0.3),
+            ),
+            ..MeshAsset::default()
+        });
+        m.nodes.push(ModelNode {
+            name: "snorkel".into(),
+            parent: Some(0),
+            local: at,
+        });
+        m.parts.push(Part {
+            name: "snorkel".into(),
+            node: 4,
+            transform: at,
+            mesh: tube,
+        });
+        m.extensibles.push(Extensible {
+            node: 4,
+            kind: 5,
+            max_height: 0.0,
+            ext_time: 10.0,
+            snorkel: true,
+        });
+        m
+    }
+
+    #[test]
+    fn the_snorkel_swings_up_with_its_level_and_hides_when_destroyed() {
+        let rigs = MastRig::of(&tower_with_snorkel(), &[0..1, 1..2, 2..3, 3..4]);
+        assert_eq!(rigs.len(), 3);
+        let snorkel = &rigs[2];
+        assert_eq!(snorkel.scope(), None);
+        assert!(snorkel.snorkel().is_some() && snorkel.carries(4) && !snorkel.carries(3));
+        // Stowed: the rest pose, left out; only the periscopes would move.
+        assert!(
+            lifts(&rigs, MastStates::default(), [0.0; 2])
+                .next()
+                .is_none()
+        );
+        // Fully raised: standing upright over its foot; it does not turn with the scopes.
+        let up = MastStates {
+            snorkel: 1.0,
+            ..MastStates::default()
+        };
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, up, [1.0, 1.0]).collect();
+        let snk: Vec<_> = moved.iter().filter(|(i, _)| *i == 3).collect();
+        assert_eq!(snk.len(), 1);
+        let head = snk[0].1.transform_point3(snorkel.head());
+        assert!(
+            (head - Vec3::new(-1.15, 7.7, -4.1)).length() < 1e-4,
+            "{head}"
+        );
+        assert!((snorkel.head_at(1.0) - head).length() < 1e-4);
+        // Destroyed: hidden with its subtree.
+        let gone = MastStates {
+            snorkel_destroyed: true,
+            ..MastStates::default()
+        };
+        assert_eq!(lift_of(&rigs, gone, [0.0; 2], 4), hidden());
+        assert_eq!(lift_of(&rigs, gone, [0.0; 2], 3), Mat4::IDENTITY);
     }
 }

@@ -409,13 +409,18 @@ pub struct SubmarineParams {
     /// model (`data::load_unit_class`; stock VIIC 5.72); `None`: [`TOWER_HEIGHT`]. Use
     /// [`SubmarineParams::tower_height`].
     pub tower_top: Option<f64>,
-    /// Height of the raised snorkel's head above the surfaced waterline (m), from the model
-    /// that carries the snorkel's mast entry (`data::load_unit_class`: the snorkel's
-    /// extensible part, its top plus its travel): the boat's own (the XXI), else the
-    /// equipment mounted on her `SNK` mount point (the stock Type VII and IX: its mounting
-    /// place plus its own box top; twoteam/answers_round9_boat.md confB DIV 6.1 (A)); `None`
-    /// without one. Use [`SubmarineParams::snorkel_line`].
+    /// Height of the raised snorkel's head above the surfaced waterline (m), from the
+    /// model's snorkel mast fully raised (`data::load_unit_class`,
+    /// `opensh_assets::masts::snorkel_mast`): the boat's own (the XXI: its top plus its
+    /// travel), or the equipment mounted on her `SNK` mount point (the Type VII and IX: its
+    /// foot plus its reach standing upright; twoteam/answers_round9_boat.md confB DIV 6.1
+    /// (A)); `None` without one. Use [`SubmarineParams::snorkel_line`] and
+    /// [`SubmarineParams::snorkel_line_at`].
     pub snorkel_head: Option<f64>,
+    /// The snorkel mast's kind and time from the data's `obj_Snorkel`
+    /// (`sensors::periscope::SnorkelSpec`; the same mast as [`Self::snorkel_head`]); `None`:
+    /// no snorkel mast (no level, the fixed line).
+    pub snorkel_mast: Option<crate::sensors::periscope::SnorkelSpec>,
     /// The screws' hub from the boat's model (`data::load_unit_class`): metres aft of the
     /// model's origin (midships at the surfaced waterline) and height above the surfaced
     /// waterline (negative: below), the mean of the screws; `None` without propeller nodes.
@@ -504,22 +509,51 @@ impl HullRecord {
 /// twoteam/diving_spec_two_team.md 4.1 (A)).
 pub const ENGINES_LINE_MARGIN: f64 = 1.5;
 
+/// A hinged snorkel's raised share counts as fully up within this of 1 (the sum of the
+/// mast's steps; [`SubmarineParams::snorkel_line_at`]). *Ours.*
+pub const SNORKEL_UP_TOLERANCE: f64 = 1e-9;
+
 impl SubmarineParams {
-    /// The deepest keel depth (the gauge) at which the snorkel works: its head still above
-    /// the calm sea. The higher (deeper) of the normal line ([`Self::engines_line`]) and the
-    /// gauge's datum plus the head's height ([`SubmarineParams::snorkel_head`]: from the
-    /// model that carries the snorkel's mast entry, the boat's own or the mounted
-    /// equipment's; twoteam/diving_spec_two_team.md 6.1 (A); twoteam/answers_round9_boat.md
-    /// confB DIV 6.1 (A; A? for each boat's figure)). Without a head we found, the cfg's
-    /// `SnorkelDepth` + [`super::vertical::SNORKEL_DEPTH_MARGIN`] (*ours*, A?: not the rule,
-    /// which gives the normal line to a boat with no snorkel entry, but GWX's VII and IX
-    /// mount a snorkel whose mast entry our assembly does not find, and a boat without a
-    /// snorkel cannot raise one, `crew::posts`).
+    /// The deepest keel depth (the gauge) at which the snorkel works with its mast raised:
+    /// its head still above the calm sea (the crew's refusal; the physics uses
+    /// [`Self::snorkel_line_at`] the mast's state). The higher (deeper) of the normal line
+    /// ([`Self::engines_line`]) and the gauge's datum plus the head's height
+    /// ([`SubmarineParams::snorkel_head`]: from the model that carries the snorkel's mast
+    /// entry, the boat's own or the mounted equipment's; twoteam/diving_spec_two_team.md
+    /// 6.1 (A); twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for each boat's
+    /// figure)). Without a head we found, the cfg's `SnorkelDepth` +
+    /// [`super::vertical::SNORKEL_DEPTH_MARGIN`] (*ours*, A?: not the rule, which gives the
+    /// normal line to a boat with no snorkel entry, but GWX's VIIC and IX mount snorkel
+    /// equipment that carries no `obj_Snorkel`, and a boat without a snorkel cannot raise
+    /// one, `crew::posts`).
     pub fn snorkel_line(&self) -> f64 {
         let normal = self.engines_line();
         match self.snorkel_head {
             Some(head) => normal.max(self.depths.datum() + head.max(0.0)),
             None => normal.max(self.depths.snorkel + super::vertical::SNORKEL_DEPTH_MARGIN),
+        }
+    }
+
+    /// The snorkel's line at the mast's state `mast` (its kind and raised share; `None`: no
+    /// snorkel mast, or none known): the keel depth to which she counts as above water on
+    /// the snorkel. Without a snorkel mast or head, the fixed [`Self::snorkel_line`]. With
+    /// one, the boat's own line without it ([`Self::engines_line`]) until the mast stands:
+    /// a hinged mast only once fully up, a vertical one as soon as it is not fully down
+    /// (*reference*); then the deeper of that and the datum plus the raised head, the
+    /// [`Self::snorkel_line`]. It does not follow the head while the mast moves.
+    pub fn snorkel_line_at(&self, mast: Option<(opensh_assets::masts::SnorkelKind, f64)>) -> f64 {
+        use opensh_assets::masts::SnorkelKind;
+        let (Some(_), Some((kind, level))) = (self.snorkel_head, mast) else {
+            return self.snorkel_line();
+        };
+        let stands = match kind {
+            SnorkelKind::Hinged => level >= 1.0 - SNORKEL_UP_TOLERANCE,
+            SnorkelKind::Vertical => level > 0.0,
+        };
+        if stands {
+            self.snorkel_line()
+        } else {
+            self.engines_line()
         }
     }
 

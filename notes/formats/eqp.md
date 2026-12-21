@@ -5,7 +5,7 @@
 | **Status** | Confirmed for the syntax and the key set; Likely for node-letter semantics and the date/loadout logic |
 | **Provenance** | All 731 `.eqp` files of stock/OAE/GWX parsed (see `cfg.md` for the shared dialect); links verified against the same-base `.cfg` and `.dat` and against `Library/*` binaries (string occurrence only). Header comments written by the data authors inside many files explain loadouts. |
 | **Files** | stock 100 / OAE 298 / GWX 333. Folders: `Sea` 56/198/183, `Air` 13/31/68, `Land` 21/45/57, `Submarine` 8/22/23, `Ordnance` 2/2/2. One per unit folder (`<Base>/<Base>.eqp`). |
-| **OpenSH parser** | `opensh-formats::ini`; selection and mounting in `opensh-assets::unit` (base set always, chosen `Loadout` overrides per node — our reading, Likely; `SNK` damage masks skipped for intact units; a gun's `wpn_Cannon` gives its training and elevating nodes, `dat/unit-assembly.md` "Gun mounts"); real-data test `real_units_slow_playable_guns_by_date` checks the dated deck gun of every playable class on all three sets |
+| **OpenSH parser** | `opensh-formats::ini`; selection and mounting in `opensh-assets::unit` (base set always, chosen `Loadout` overrides per node — our reading, Likely; `SNK` mounted like any equipment by its dates (the VII/IX casing cover, then the snorkel); a gun's `wpn_Cannon` gives its training and elevating nodes, `dat/unit-assembly.md` "Gun mounts"); real-data test `real_units_slow_playable_guns_by_date` checks the dated deck gun of every playable class on all three sets |
 
 Dialect: see `cfg.md` (CRLF, `;` comments, `[Section]`, `Key=value`). 731/731 files parse strictly
 (no duplicates, no malformed lines); 4 files are single-line comment-only files without a newline.
@@ -52,7 +52,7 @@ Likely meaning from the commonest LinkNames:
 | `W` | 485 | `KGun`, `DCRack`, `DCRT`, `DC_thrower_2` | depth-charge throwers/racks |
 | `X` | 465 | `VdScharnRad02`, `VdFuMORadar`, `CV_SWO` | radar/aircraft models on special nodes |
 | `T` | 223 | `Rocket_rack1`, `21TorpedoTriple`, `21TorpedoQuad` | torpedo/rocket launchers |
-| `F` `Y` `Z` `I` `Q` `SNK` `FLS` | 127 / 63 / 75 / 26 / 6 / 52 / 3 | `GE_subFLG`, `Type_271_Bathurst`, `data/objects/Turm9c_2_hd`, `NSS_Uboattype9_SNK_*` | flags, radar variants, conning-tower objects, submarine "SNK" damage/wreck masks |
+| `F` `Y` `Z` `I` `Q` `SNK` `FLS` | 127 / 63 / 75 / 26 / 6 / 52 / 3 | `GE_subFLG`, `Type_271_Bathurst`, `data/objects/Turm9c_2_hd`, `NSS_Uboattype9_SNK_*` | flags, radar variants, conning-tower objects, the submarines' `SNK` snorkel and, before its date, the cover of the casing where it lies (`…_SNK_mask`) |
 
 ### Loadouts and dates
 - Aircraft (`Air`) and air-base/land platforms: the cfg lists loadout *names* in `[Loadout N] Name`, the `.eqp`

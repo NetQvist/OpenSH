@@ -204,13 +204,13 @@ lost unchanged (1289/96).
   `tests/it/real_load_profile.rs`, kept out of the test list: every mission of a set
   loaded with one catalogue, as the real-data tests do, or with `OPENSH_LOAD_FRESH` each
   with its own under a shared-data hold, as the game does). A submarine's assembled boat
-  model (some 0.1 s in GWX) was built three times a load (the class, the class's `SNK`
-  snorkel variant, the escorts' tower box); tests and tools held no shared data, so every
+  model (some 0.1 s in GWX) was built three times a load (the class, a variant with the
+  `SNK` snorkel, the escorts' tower box); tests and tools held no shared data, so every
   reader parsed the files again; and a run over many missions read every class, fit and
   data-set table again per mission. Now the load holds the shared data itself
   (`opensh_assets::shared::hold`), boat models are built once per load (`data::boat_model`,
-  keyed by `shared::file_key` and the `SNK` choice), a mission's classes and `SNK` models
-  are read side by side on up to 8 threads before the spawn (`UnitCatalog::preload`), and
+  keyed by `shared::file_key`, the `SNK` snorkel mounted), a mission's classes and boat
+  models are read side by side on up to 8 threads before the spawn (`UnitCatalog::preload`), and
   a catalogue keeps its classes and submarine fits (`load`, `submarine_fit`) and holds the
   set's tables (anti-submarine library, lamps, `HazardConfig::shared`, library scan;
   `hold_set_tables`, on the combat libraries' thread). Mean per mission, two interleaved

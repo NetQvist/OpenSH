@@ -351,14 +351,16 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                                 && *l <= 2.0 * params.ship.hull.length
                         });
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
-                // The snorkel's mast entry: in the boat's own model, else on the equipment
+                // The snorkel's mast entry: in the boat's own model, or on the equipment
                 // her `.eqp` mounts on the `SNK` point (twoteam/answers_round9_boat.md confB
-                // DIV 6.1 (A)).
-                params.snorkel_head =
-                    model_snorkel_head(&m, params.ship.hull.length).or_else(|| {
-                        boat_model_with(vfs, &model, true)
-                            .and_then(|e| equipment_snorkel_head(&e, params.ship.hull.length))
-                    });
+                // DIV 6.1 (A)); its kind and time, and the raised head.
+                let snorkel = opensh_assets::masts::snorkel_mast(&m);
+                params.snorkel_mast = snorkel
+                    .as_ref()
+                    .map(crate::sensors::periscope::SnorkelSpec::of);
+                params.snorkel_head = snorkel
+                    .as_ref()
+                    .and_then(|s| snorkel_head(s, params.ship.hull.length));
                 if let Some((hub, reach)) = model_screws(&m) {
                     params.screws = Some(hub);
                     params.screw_radius = Some(reach);
@@ -484,35 +486,24 @@ fn fitting_rules(vfs: &Vfs, m: &opensh_assets::Model) -> crate::fittings::Fittin
 /// The geometry of a boat's assembled model (`None`: no model; the periscope fallbacks and
 /// the data's draught apply).
 pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<std::sync::Arc<opensh_assets::Model>> {
-    boat_model_with(vfs, model, false)
+    boat_model_shared(vfs, model)
 }
 
-/// The assembled boat models of [`boat_model_with`] by data set, path and `SNK` choice,
-/// built once for their readers in a load (the class, the escorts' tower box, the
-/// periscopes; [`opensh_assets::shared`]): each built its own before, a third of a
-/// mission's load.
+/// The assembled boat models of [`boat_model`] by data set and path, built once for their
+/// readers in a load (the class, the escorts' tower box, the periscopes;
+/// [`opensh_assets::shared`]): each built its own before, a third of a mission's load.
 static BOAT_MODELS: opensh_assets::shared::Shared<opensh_assets::Model> =
     opensh_assets::shared::Shared::of_kind(opensh_assets::shared::Kind::Unit);
 
-/// [`boat_model`], with `snk` also the equipment of the `.eqp`'s `SNK` mount point (the
-/// stock VII and IX hang their snorkel there, the last dated entry winning; the assembly
-/// skips the point by default as a damage mask).
-fn boat_model_with(
-    vfs: &Vfs,
-    model: &str,
-    snk: bool,
-) -> Option<std::sync::Arc<opensh_assets::Model>> {
-    let key = format!(
-        "{}#{}",
-        opensh_assets::shared::file_key(vfs, model),
-        if snk { "snk" } else { "plain" }
-    );
+/// [`boat_model`], built once per load ([`BOAT_MODELS`]): without a date, so the last dated
+/// entry of each mount point wins (the VII's and IX's snorkel on their `SNK` point).
+fn boat_model_shared(vfs: &Vfs, model: &str) -> Option<std::sync::Arc<opensh_assets::Model>> {
+    let key = opensh_assets::shared::file_key(vfs, model);
     BOAT_MODELS
         .get_or_try(&key, || {
             let mut cache = opensh_assets::AssetCache::new();
             let options = opensh_assets::UnitOptions {
                 geometry_only: true,
-                damage_masks: snk,
                 ..opensh_assets::UnitOptions::default()
             };
             opensh_assets::load_unit(vfs, &mut cache, model, &options)
@@ -617,50 +608,19 @@ fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     (top >= MODEL_TOWER_SHARE.0 * length && top <= MODEL_TOWER_SHARE.1 * length).then_some(top)
 }
 
-/// Height of the raised snorkel's head above the surfaced waterline from a boat's model
-/// (m): the highest point of the snorkel's extensible part (an `obj_Snorkel`, or an
-/// extensible of the snorkel's kind 5) and its subtree, plus its full travel (twoteam/
-/// diving_spec_two_team.md 6.1 (A): the head's height from the model and mast). `None`
-/// without one in the model, or when implausible against `length`
-/// ([`MODEL_TOWER_SHARE`]'s upper bound).
-fn model_snorkel_head(m: &opensh_assets::Model, length: f64) -> Option<f64> {
-    let e = m.extensibles.iter().find(|e| e.snorkel || e.kind == 5)?;
-    let top = m
-        .parts
-        .iter()
-        .filter(|p| p.node == e.node || m.is_descendant(p.node, e.node))
-        .map(|p| {
-            let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
-            p.transform
-                .transform_point3(a)
-                .y
-                .max(p.transform.transform_point3(b).y)
-        })
-        .reduce(f32::max)?;
-    let head = f64::from(top) + f64::from(e.max_height.max(0.0));
-    (head > 0.0 && head <= MODEL_TOWER_SHARE.1 * length).then_some(head)
-}
-
 /// The surfaced displacement (long tons) of a `.sim` that carries none, which a `.sim`
 /// `mass` of 0 then means too (twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)).
 pub const DEFAULT_DISPLACEMENT: f64 = 1000.0;
 
-/// Height of the raised snorkel's head above the surfaced waterline (m) where the snorkel is
-/// mounted equipment (the stock VII and IX, on their `SNK` point): the mounting place's
-/// height plus the top of the equipment's own box in its own upright frame, plus its travel
-/// (a folding mast, stowed along the deck by its mount, counts fully raised at its raised
-/// height; twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for each boat's figure)).
-/// Stock VIIC 7.79 m, IXC 9.87 m before the model's shift. `None` as
-/// [`model_snorkel_head`].
-fn equipment_snorkel_head(m: &opensh_assets::Model, length: f64) -> Option<f64> {
-    let e = m.extensibles.iter().find(|e| e.snorkel || e.kind == 5)?;
-    let head = m
-        .parts
-        .iter()
-        .filter(|p| p.node == e.node)
-        .map(|p| p.transform.w_axis.y + p.mesh.bounds.max.y)
-        .reduce(f32::max)?;
-    let head = f64::from(head) + f64::from(e.max_height.max(0.0));
+/// Height of the raised snorkel's head above the surfaced waterline (m): the head of the
+/// model's snorkel mast fully raised (`opensh_assets::masts::SnorkelGeometry::head_at`): a
+/// vertical one's top plus its travel (the XXI's), a hinged one's foot plus its reach
+/// standing upright (the VII's and IX's, mounted on the `SNK` point; twoteam/
+/// diving_spec_two_team.md 6.1 (A); twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for
+/// each boat's figure)). Stock VIIC 7.79 m, IXC 9.87 m before the model's shift. `None`
+/// when implausible against `length` ([`MODEL_TOWER_SHARE`]'s upper bound).
+fn snorkel_head(s: &opensh_assets::masts::SnorkelGeometry, length: f64) -> Option<f64> {
+    let head = f64::from(s.head_at(1.0).y);
     (head > 0.0 && head <= MODEL_TOWER_SHARE.1 * length).then_some(head)
 }
 
@@ -889,6 +849,7 @@ fn submarine_params(
         masts: Box::default(),
         tower_top: None,
         snorkel_head: None,
+        snorkel_mast: None,
         screws: None,
         screw_radius: None,
         fittings: Default::default(),

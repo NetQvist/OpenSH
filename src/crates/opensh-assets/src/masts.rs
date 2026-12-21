@@ -8,10 +8,17 @@
 //! rest pose is housed; [`periscope_masts`] gives each mast's housed head, the direction it
 //! rises and its travel, for the renderer (moving the tube) and the simulation (the head's
 //! height above the boat's reference point) alike.
+//!
+//! A snorkel is an `obj_Snorkel` controller (an embedded `obj_Extensible`): on the boat's own
+//! model (the XXI's) or on the equipment her `.eqp` mounts on the `SNK` point (the VII and
+//! IX). [`snorkel_mast`] gives its node, how it moves ([`SnorkelKind`]: a node standing
+//! upright rises along its axis by `max_height`, any other swings about its foot from its
+//! stowed angle up to vertical), its time `ext_time` and its head, for the renderer and the
+//! simulation alike.
 
 use std::ops::Range;
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use opensh_core::bounds::Aabb;
 
 use crate::model::Model;
@@ -118,14 +125,143 @@ pub fn periscope_masts(model: &Model) -> Vec<MastGeometry> {
     out
 }
 
+/// A snorkel node whose up axis has more than this upward component stands upright and
+/// rises along it ([`SnorkelKind::Vertical`]; about 25° from vertical); any other is hinged.
+/// *Reference.*
+pub const UPRIGHT: f32 = 0.9;
+
+/// How a snorkel mast moves ([`snorkel_mast`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnorkelKind {
+    /// The node stands upright ([`UPRIGHT`]): it rises along its axis by its travel
+    /// (`max_height`), like a periscope (the XXI's).
+    Vertical,
+    /// The node lies along the casing: it swings about its foot from its stowed angle up to
+    /// vertical (the VII's and IX's, mounted on the `SNK` point).
+    Hinged,
+}
+
+/// The snorkel mast of a model ([`snorkel_mast`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnorkelGeometry {
+    /// The snorkel's node (index into [`Model::nodes`]).
+    pub node: usize,
+    /// The node and its subtree (pre-order), which move with it.
+    pub nodes: Range<usize>,
+    /// How it moves.
+    pub kind: SnorkelKind,
+    /// The node's up axis at rest (model space, unit): along the mast from its foot.
+    pub axis: Vec3,
+    /// The node's origin at rest (model space): the mast's foot, where a hinged mast turns.
+    pub pivot: Vec3,
+    /// How far the mast reaches from its foot along its axis (m): the farthest point of its
+    /// geometry.
+    pub reach: f32,
+    /// Full travel of a vertical mast (m, `max_height`; 0 for the hinged ones in the data).
+    pub travel: f32,
+    /// Time for the full travel or swing (s, `ext_time`).
+    pub ext_time: f32,
+}
+
+impl SnorkelGeometry {
+    /// The axis' angle above the horizontal at rest (radians; about π/2 for a vertical mast,
+    /// about 0 for one lying along the casing).
+    pub fn stowed(&self) -> f32 {
+        self.axis.y.clamp(-1.0, 1.0).asin()
+    }
+
+    /// The axis a hinged mast turns about (model space, unit, horizontal): the one that
+    /// swings its axis up towards vertical.
+    pub fn hinge(&self) -> Vec3 {
+        let h = self.axis.cross(Vec3::Y).normalize_or_zero();
+        if h == Vec3::ZERO { Vec3::X } else { h }
+    }
+
+    /// The model-space move of the mast from its rest pose at the raised share `level`
+    /// (0 = stowed, the rest pose; 1 = fully raised): a vertical mast lifted `level ×
+    /// travel` along its axis, a hinged one turned `level × (π/2 − stowed)` about its
+    /// [`hinge`](Self::hinge) through its foot.
+    pub fn transform(&self, level: f64) -> Mat4 {
+        let l = level.clamp(0.0, 1.0) as f32;
+        match self.kind {
+            SnorkelKind::Vertical => Mat4::from_translation(self.axis * (l * self.travel)),
+            SnorkelKind::Hinged => {
+                let angle = l * (std::f32::consts::FRAC_PI_2 - self.stowed());
+                Mat4::from_translation(self.pivot)
+                    * Mat4::from_axis_angle(self.hinge(), angle)
+                    * Mat4::from_translation(-self.pivot)
+            }
+        }
+    }
+
+    /// The head at rest (model space): the far end of the mast along its axis.
+    pub fn head(&self) -> Vec3 {
+        self.pivot + self.axis * self.reach
+    }
+
+    /// The head (model space) at the raised share `level`.
+    pub fn head_at(&self, level: f64) -> Vec3 {
+        self.transform(level).transform_point3(self.head())
+    }
+}
+
+/// The snorkel mast of a model: the first `obj_Snorkel` controller whose node draws
+/// geometry, its kind from its node's up axis ([`UPRIGHT`]), its reach from its subtree's
+/// geometry. `None` without one (a boat without a snorkel, or one whose snorkel equipment
+/// carries no controller).
+pub fn snorkel_mast(model: &Model) -> Option<SnorkelGeometry> {
+    let world = worlds(model);
+    model
+        .extensibles
+        .iter()
+        .filter(|e| e.snorkel)
+        .find_map(|e| {
+            let w = world.get(e.node).copied().unwrap_or_default();
+            let axis = w.transform_vector3(Vec3::Y).normalize_or_zero();
+            let axis = if axis == Vec3::ZERO { Vec3::Y } else { axis };
+            let pivot = w.w_axis.truncate();
+            let nodes = subtree(model, e.node);
+            let reach = model
+                .parts
+                .iter()
+                .filter(|p| nodes.contains(&p.node))
+                .flat_map(|p| {
+                    let Aabb { min: a, max: b } = p.mesh.bounds;
+                    (0..8).map(move |i| {
+                        let corner = Vec3::new(
+                            if i & 1 == 0 { a.x } else { b.x },
+                            if i & 2 == 0 { a.y } else { b.y },
+                            if i & 4 == 0 { a.z } else { b.z },
+                        );
+                        (p.transform.transform_point3(corner) - pivot).dot(axis)
+                    })
+                })
+                .reduce(f32::max)?;
+            Some(SnorkelGeometry {
+                node: e.node,
+                nodes,
+                kind: if axis.y > UPRIGHT {
+                    SnorkelKind::Vertical
+                } else {
+                    SnorkelKind::Hinged
+                },
+                axis,
+                pivot,
+                reach: reach.max(0.0),
+                travel: e.max_height.max(0.0),
+                ext_time: e.ext_time,
+            })
+        })
+}
+
 /// What raises a mast that can cut the water ([`WaterlineMast`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MastRaise {
     /// A periscope (0 attack, 1 observation): its head rises by its travel times the
     /// periscope's raised share.
     Periscope(usize),
-    /// Any other mast (aerial and radar masts, the snorkel, a snorkel-like mast): it stands
-    /// as the model draws it.
+    /// Any other mast (aerial and radar masts, a vertical snorkel, a snorkel-like mast): its
+    /// feather stands where the model draws it at rest.
     Fixed,
 }
 
@@ -156,7 +292,8 @@ impl WaterlineMast {
 
 /// Every mast of a model that can cut the water: the periscopes ([`periscope_masts`]) and
 /// the other `obj_Extensible` / `obj_Snorkel` parts that draw geometry (aerial and radar
-/// masts, `type` 3; a snorkel; a snorkel-like `type` 5), each at most once.
+/// masts, `type` 3; a vertical snorkel at its rest pose; a snorkel-like `type` 5), each at
+/// most once. A hinged snorkel ([`SnorkelKind::Hinged`]) is left out.
 pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
     let own_width = |node: usize| {
         crate::model::bounds_of(model.parts.iter().filter(|p| p.node == node))
@@ -175,9 +312,17 @@ pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
         })
         .collect();
     let on_periscope = |node: usize| periscopes.iter().any(|m| m.nodes.contains(&node));
+    // A hinged snorkel lies along the casing at rest: no mast standing in the water.
+    let hinged = snorkel_mast(model)
+        .filter(|s| s.kind == SnorkelKind::Hinged)
+        .map(|s| s.node);
     let mut seen: Vec<usize> = Vec::new();
     for e in &model.extensibles {
-        if matches!(e.kind, 0 | 1) || on_periscope(e.node) || seen.contains(&e.node) {
+        if matches!(e.kind, 0 | 1)
+            || on_periscope(e.node)
+            || seen.contains(&e.node)
+            || Some(e.node) == hinged
+        {
             continue;
         }
         seen.push(e.node);
@@ -266,6 +411,113 @@ mod tests {
         let r = periscope_masts(&tower(10.44));
         assert!((r[0].drop - 5.14).abs() < 1e-4, "{}", r[0].drop);
         assert!((r[0].head.y - 5.3).abs() < 1e-4);
+    }
+
+    /// A hull node with a snorkel node under it at `foot`, turned `local` (its geometry
+    /// 0..6.5 m along its own up axis), its `obj_Snorkel` 0 m / 10 s, and a child piece
+    /// riding on it.
+    fn snorkel_boat(foot: Vec3, local: Mat4, max_height: f32) -> Model {
+        let tube = Arc::new(MeshAsset {
+            positions: vec![Vec3::new(-0.15, 0.0, -0.3), Vec3::new(0.15, 6.5, 0.3)],
+            bounds: Aabb::new(Vec3::new(-0.15, 0.0, -0.3), Vec3::new(0.15, 6.5, 0.3)),
+            ..MeshAsset::default()
+        });
+        let at = Mat4::from_translation(foot) * local;
+        Model {
+            nodes: vec![
+                ModelNode {
+                    name: "hull".into(),
+                    parent: None,
+                    local: Mat4::IDENTITY,
+                },
+                ModelNode {
+                    name: "snorkel".into(),
+                    parent: Some(0),
+                    local: at,
+                },
+                ModelNode {
+                    name: "wake".into(),
+                    parent: Some(1),
+                    local: Mat4::IDENTITY,
+                },
+            ],
+            parts: vec![Part {
+                name: "snorkel".into(),
+                node: 1,
+                transform: at,
+                mesh: tube,
+            }],
+            extensibles: vec![Extensible {
+                node: 1,
+                kind: 5,
+                max_height,
+                ext_time: 10.0,
+                snorkel: true,
+            }],
+            ..Model::default()
+        }
+    }
+
+    #[test]
+    fn a_snorkel_lying_along_the_casing_swings_up_to_vertical_about_its_foot() {
+        // Mounted lying forward (its up axis turned to −Z, the bow) at 1.2 m.
+        let foot = Vec3::new(-1.15, 1.2, -4.1);
+        let lying = Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let s = snorkel_mast(&snorkel_boat(foot, lying, 0.0)).unwrap();
+        assert_eq!(s.kind, SnorkelKind::Hinged);
+        assert_eq!((s.node, s.nodes.clone()), (1, 1..3));
+        assert!((s.axis - Vec3::NEG_Z).length() < 1e-5, "{}", s.axis);
+        assert!(s.stowed().abs() < 1e-5);
+        assert!((s.reach - 6.5).abs() < 1e-4);
+        assert_eq!(s.ext_time, 10.0);
+        // Stowed: the rest pose, the head 6.5 m forward along the deck.
+        assert!(s.transform(0.0).abs_diff_eq(Mat4::IDENTITY, 1e-6));
+        assert!((s.head() - (foot + Vec3::new(0.0, 0.0, -6.5))).length() < 1e-4);
+        // Fully raised: standing straight up over its foot (90°), the foot unmoved.
+        assert!((s.head_at(1.0) - (foot + Vec3::new(0.0, 6.5, 0.0))).length() < 1e-4);
+        assert!((s.transform(1.0).transform_point3(foot) - foot).length() < 1e-5);
+        // Half way: 45°.
+        let h = s.head_at(0.5) - foot;
+        assert!((h.y - h.z.abs()).abs() < 1e-4 && h.z < 0.0, "{h}");
+        // Stowed tilted up 10°: it swings the remaining 80°.
+        let tilted = Mat4::from_rotation_x(-80f32.to_radians());
+        let t = snorkel_mast(&snorkel_boat(foot, tilted, 0.0)).unwrap();
+        assert_eq!(t.kind, SnorkelKind::Hinged);
+        assert!((t.stowed() - 10f32.to_radians()).abs() < 1e-5);
+        assert!((t.head_at(1.0) - (foot + Vec3::new(0.0, 6.5, 0.0))).length() < 1e-4);
+        // Not a mast standing in the water.
+        assert!(waterline_masts(&snorkel_boat(foot, lying, 0.0)).is_empty());
+    }
+
+    #[test]
+    fn an_upright_snorkel_rises_along_its_axis_by_its_travel() {
+        let foot = Vec3::new(0.95, -1.3, -0.1);
+        let model = snorkel_boat(foot, Mat4::IDENTITY, 5.0);
+        let s = snorkel_mast(&model).unwrap();
+        assert_eq!(s.kind, SnorkelKind::Vertical);
+        assert_eq!((s.travel, s.ext_time), (5.0, 10.0));
+        assert!((s.head().y - 5.2).abs() < 1e-4);
+        assert!((s.head_at(0.5).y - 7.7).abs() < 1e-4);
+        assert!((s.head_at(1.0).y - 10.2).abs() < 1e-4);
+        assert_eq!(s.head_at(2.0), s.head_at(1.0));
+        // About 20° from vertical still counts as upright (dot 0.94); 30° does not.
+        let lean = |deg: f32| {
+            snorkel_mast(&snorkel_boat(
+                foot,
+                Mat4::from_rotation_x(deg.to_radians()),
+                5.0,
+            ))
+            .unwrap()
+            .kind
+        };
+        assert_eq!(lean(20.0), SnorkelKind::Vertical);
+        assert_eq!(lean(30.0), SnorkelKind::Hinged);
+        // A vertical snorkel stands in the water as drawn.
+        assert_eq!(waterline_masts(&model).len(), 1);
+        // Only an `obj_Snorkel` makes a snorkel (a `type` 5 halyard does not).
+        let mut halyard = model;
+        halyard.extensibles[0].snorkel = false;
+        assert!(snorkel_mast(&halyard).is_none());
     }
 
     #[test]

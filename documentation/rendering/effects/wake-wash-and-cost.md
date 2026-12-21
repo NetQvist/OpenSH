@@ -11,13 +11,13 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   is one (the stock Type VIIC's periscopes: 5 s, ±1 m, full white from 5 m/s). The masts are the model's `obj_Extensible` /
   `obj_Snorkel` parts: the attack and observation periscopes, each at its drawn head
   raised by its own share (`UnitView::periscopes`, the share the world draws the mast
-  with), and the other masts (aerial and radar masts, a snorkel) where the model draws
-  them (they do not rise in OpenSH). Every boat, not only the player's, and independent of
+  with), and the other masts (aerial and radar masts, a vertical snorkel) where the model
+  draws them at rest (their feathers do not rise with them). Every boat, not only the player's, and independent of
   the camera and the station (the feather was once tied to the periscope looked through:
   the other scope, raised beside it, left none). A model without masts (a placeholder)
-  leaves one feather at the player's periscope height over the watch point. The Type VIIC
-  as assembled has no snorkel among its extensible parts in any set (the XXI's tower has
-  one, `obj_Snorkel`); the data's spray generators
+  leaves one feather at the player's periscope height over the watch point. The VII's and IX's
+  snorkel is hinged and lies along the casing at rest: it leaves no feather (the XXI's
+  vertical one does, `obj_Snorkel`); the data's spray generators
   are all at the stem and the stern, so a mast
   has no spray data of its own: each feather is the same narrow hull, and its stem spray
   is the hull wash's below, thrown to the speed head `U²/2g` (0.12 m at 3 kn, 0.5 m at

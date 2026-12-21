@@ -78,7 +78,7 @@ pub(super) fn step_ship_heel(body: &mut Body, hull: &HullResponse, draught: f64,
 pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     let ship = &p.ship;
     let surfaced = SubmarineParams::surfaced(body);
-    step_snorkel(p, row, body, surfaced, hurt.no_fuel);
+    step_snorkel(p, row, body, surfaced, hurt.no_fuel, hurt.snorkel_line);
     let drive = drive_mode(p, row, body, &hurt, surfaced);
     let Drive {
         diesel_drive,
@@ -900,8 +900,8 @@ fn on_diesels_charging(row: &Row, hurt: &Hurt) -> bool {
 }
 
 /// The snorkel: up when ordered, the boat counts as surfaced and her diesels run while
-/// the snorkel head stands above the calm sea, the keel no deeper than the head's line
-/// ([`SubmarineParams::snorkel_line`]); the waves at the
+/// the snorkel head stands above the calm sea, the keel no deeper than the line at the
+/// mast's state, `line` ([`SubmarineParams::snorkel_line_at`]); the waves at the
 /// head play no part, there is no head valve and no cut-out (twoteam/diving_spec_two_team.md
 /// 6.1 (A, A? for the waves)); no speed limit (6.2 (A); a data set's rule caps the
 /// telegraph instead, [`vertical::snorkel_cap`]). The time on the snorkel's diesels with
@@ -915,10 +915,11 @@ pub(super) fn step_snorkel(
     body: &Body,
     surfaced: bool,
     no_fuel: bool,
+    line: f64,
 ) {
     let keel = p.keel_depth(body);
     row.valve_shut = 0.0;
-    row.snorkelling = row.snorkel_ordered && !no_fuel && !surfaced && keel <= p.snorkel_line();
+    row.snorkelling = row.snorkel_ordered && !no_fuel && !surfaced && keel <= line;
     if !row.snorkelling {
         row.snorkel_time = 0.0;
         return;

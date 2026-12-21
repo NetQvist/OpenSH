@@ -274,8 +274,9 @@ Engine assembly (`opensh-assets`, 2026-12-11): the stock Type VIIC with its 1941
 (tower, 88 mm deck gun, 20 mm flak from `Library/`) assembles to 45 parts, 67.4 m long; all
 64 stock ship/submarine units assemble with every texture resolved. Some `SHD_` shadow meshes
 carry the visible flag (about 20 in stock), so the name prefix (`SHD_`, `reflect_`, `Pick_`)
-must also exclude them. Equipment on the `SNK` mount point is a sinking/damage mask, not
-part of the intact boat.
+must also exclude them. Equipment on the `SNK` mount point is the VII's and IX's snorkel
+(its later dated entry; an `obj_Snorkel` lying along the casing) or, before it, the cover of
+the casing where it would lie (the `…_SNK_mask` entries); both are part of the intact boat.
 
 #### Radar aerials (Likely, read from the data 2026-12-13)
 Tower sets (`Library/Sensors.dat`, the set's root node mounted on a tower's `cfg#R0n_`):

@@ -28,6 +28,12 @@
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
 //! water); a periscope out of action cannot be raised, and a destroyed one drops to housed
 //! at once and is not drawn ([`destroyed`], [`PeriscopeView::destroyed`]).
+//!
+//! A boat whose model carries a snorkel mast (`obj_Snorkel`, [`SnorkelSpec`]) raises it
+//! beside the periscopes ([`SnorkelMast`]; `documentation/simulation/depth/snorkel-mast.md`):
+//! its level moves toward the order ([`snorkel_wanted`]) at (1 − damage) ÷ `ext_time` per
+//! second, a destroyed snorkel drops to stowed and is not drawn, and the physics' snorkel
+//! line follows the mast's state ([`snorkel_line`], `SubmarineParams::snorkel_line_at`).
 
 mod save;
 
@@ -38,6 +44,8 @@ use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::DT;
 
 use super::{PERISCOPE_EYE_HEIGHT, PERISCOPE_MARGIN, SURFACED_MAX_DEPTH};
+use crate::physics::SubmarineParams;
+use opensh_assets::masts::{SnorkelGeometry, SnorkelKind};
 
 /// Travel (m) of a periscope whose class has no tower data: the stock data's value for
 /// every boat (`max_height`).
@@ -142,6 +150,69 @@ pub fn masts_of(m: &opensh_assets::Model) -> [Option<MastSpec>; 2] {
 /// [`masts_of`] the model at `model` (`[None; 2]` without one).
 pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
     crate::data::boat_model(vfs, model).map_or([None; 2], |m| masts_of(&m))
+}
+
+/// A snorkel mast's `ext_time` is taken no shorter than this (s), so a 0 in the data does
+/// not divide by zero. *Reference.*
+pub const SNORKEL_EXT_TIME_FLOOR: f64 = 0.001;
+
+/// A snorkel mast's figures from the data (the model's `obj_Snorkel`,
+/// `opensh_assets::masts::snorkel_mast`; `SubmarineParams::snorkel_mast`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnorkelSpec {
+    /// How it moves: rising along its axis, or swinging up from the casing.
+    pub kind: SnorkelKind,
+    /// Time for the full travel or swing, up or down (s, `ext_time`; stock, OAE and GWX
+    /// 10 s).
+    pub ext_time: f64,
+}
+
+impl SnorkelSpec {
+    /// The figures of the model's snorkel mast `g`.
+    pub fn of(g: &SnorkelGeometry) -> Self {
+        Self {
+            kind: g.kind,
+            ext_time: f64::from(g.ext_time),
+        }
+    }
+
+    /// Share of the travel moved per second at `damage` (0 whole ..= 1 no hit points
+    /// left): (1 − damage) ÷ `ext_time`, `ext_time` no shorter than
+    /// [`SNORKEL_EXT_TIME_FLOOR`] (*reference*).
+    pub fn rate_at(&self, damage: f64) -> f64 {
+        let ext_time = if self.ext_time.is_finite() {
+            self.ext_time.max(SNORKEL_EXT_TIME_FLOOR)
+        } else {
+            SNORKEL_EXT_TIME_FLOOR
+        };
+        (1.0 - damage.clamp(0.0, 1.0)) / ext_time
+    }
+
+    /// The level the mast moves to when `wanted` is asked at `level`: a vertical mast goes
+    /// to `wanted`; a hinged one's order snaps to fully up (more than its level) or fully
+    /// down (less) (*reference*).
+    pub fn target(&self, wanted: f64, level: f64) -> f64 {
+        let wanted = wanted.clamp(0.0, 1.0);
+        match self.kind {
+            SnorkelKind::Vertical => wanted,
+            SnorkelKind::Hinged if wanted > level => 1.0,
+            SnorkelKind::Hinged if wanted < level => 0.0,
+            SnorkelKind::Hinged => level,
+        }
+    }
+}
+
+/// A boat's snorkel mast.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SnorkelMast {
+    /// Raised share, 0 (stowed) ..= 1 (fully raised: standing upright, or its full travel).
+    pub level: f64,
+    /// The level it moves to ([`SnorkelSpec::target`]).
+    pub ordered: f64,
+    /// The snorkel is destroyed ([`snorkel_damage`] 1): stowed and not drawn. Set each tick
+    /// from the damage.
+    pub destroyed: bool,
 }
 
 /// Width (m) of a periscope's head seen from any side where the model gives no mast box.
@@ -275,6 +346,9 @@ pub struct PeriscopeState {
     /// depth limit; `SensorState::periscope_limit`).
     #[serde(skip)]
     limits: Vec<f64>,
+    /// Each unit's snorkel mast (stowed for a unit without one); a save without them loads
+    /// stowed.
+    snorkels: Vec<SnorkelMast>,
 }
 
 impl PeriscopeState {
@@ -289,6 +363,27 @@ impl PeriscopeState {
             _ => [MastSpec::FALLBACK; 2],
         });
         self.limits.push(limit);
+        self.snorkels
+            .resize(self.rows.len(), SnorkelMast::default());
+    }
+
+    /// A unit's snorkel mast (stowed for a unit without one).
+    pub fn snorkel(&self, id: UnitId) -> SnorkelMast {
+        self.snorkels.get(id.index()).copied().unwrap_or_default()
+    }
+
+    /// Sets a unit's snorkel mast at once (tests, scripts, scenario set-up); `level` 0..=1.
+    pub fn set_snorkel(&mut self, id: UnitId, level: f64) {
+        if id.index() >= self.rows.len() {
+            return;
+        }
+        if self.snorkels.len() < self.rows.len() {
+            self.snorkels
+                .resize(self.rows.len(), SnorkelMast::default());
+        }
+        let m = &mut self.snorkels[id.index()];
+        let l = level.clamp(0.0, 1.0);
+        (m.level, m.ordered) = (l, l);
     }
 
     /// A unit's mast `scope`, if it is a submarine.
@@ -370,6 +465,93 @@ pub fn damage(state: &SimState, id: UnitId, scope: Scope) -> f64 {
 /// left ([`damage`] 1). A destroyed mast drops to housed at once and is not drawn.
 pub fn destroyed(state: &SimState, id: UnitId, scope: Scope) -> bool {
     damage(state, id, scope) >= 1.0
+}
+
+/// The snorkel mast's figures of `id` (`SubmarineParams::snorkel_mast`; `None` for a unit
+/// without one).
+pub fn snorkel_spec(state: &SimState, id: UnitId) -> Option<SnorkelSpec> {
+    match &state.class_of(id).params {
+        ClassParams::Submarine(p) => p.snorkel_mast,
+        _ => None,
+    }
+}
+
+/// The damage of `id`'s snorkel: the share of the hit points lost by its equipment slot (the
+/// data's `Snorkel` item), 0 (whole) ..= 1 (none left); 0 for a boat without the item. It
+/// slows the mast ([`SnorkelSpec::rate_at`]).
+pub fn snorkel_damage(state: &SimState, id: UnitId) -> f64 {
+    state
+        .damage
+        .equipment(id)
+        .iter()
+        .find(|e| crate::damage::equipment::fit_slot(&e.name) == Some(crate::fit::Slot::Snorkel))
+        .map_or(0.0, |e| {
+            1.0 - state.damage.equipment_condition(id, e.slot).clamp(0.0, 1.0)
+        })
+}
+
+/// Whether `id`'s snorkel mast is ordered up: the snorkel is ordered up (the raise and
+/// snorkel-depth orders, `Command::Snorkel`), the boat is alive and submerged, not in a
+/// crash dive, and her ordered depth is neither the surface nor deeper than her snorkel
+/// line (`SubmarineParams::snorkel_line`); otherwise down (the lower order, a deeper depth
+/// order, surfacing, a crash dive). *Ours*: the data's orders mapped on OpenSH's own
+/// snorkel and depth orders.
+pub fn snorkel_wanted(state: &SimState, id: UnitId) -> bool {
+    let i = id.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return false;
+    }
+    let ClassParams::Submarine(p) = &state.class_of(id).params else {
+        return false;
+    };
+    let ordered = state.physics.helm(id).ordered_depth;
+    state.physics.snorkel_ordered(id)
+        && !SubmarineParams::surfaced(&state.bodies[i])
+        && !state.physics.crash_diving(id)
+        && !p.depths.surfaces(ordered)
+        && ordered <= p.snorkel_line()
+}
+
+/// The physics' snorkel line of `id` (keel depth, m) at its mast's present state
+/// (`SubmarineParams::snorkel_line_at`); 0 for a unit that is not a submarine.
+pub fn snorkel_line(state: &SimState, id: UnitId) -> f64 {
+    match &state.class_of(id).params {
+        ClassParams::Submarine(p) => {
+            let level = state.sensors.periscopes.snorkel(id).level;
+            p.snorkel_line_at(p.snorkel_mast.map(|s| (s.kind, level)))
+        }
+        _ => 0.0,
+    }
+}
+
+/// Moves each snorkel mast toward its order ([`snorkel_wanted`], [`SnorkelSpec::target`])
+/// at [`SnorkelSpec::rate_at`] its damage; a destroyed snorkel drops to stowed at once.
+fn update_snorkels(state: &mut SimState) {
+    let n = state.sensors.periscopes.rows.len();
+    if state.sensors.periscopes.snorkels.len() < n {
+        state
+            .sensors
+            .periscopes
+            .snorkels
+            .resize(n, SnorkelMast::default());
+    }
+    for i in 0..n {
+        let id = UnitId(i as u32);
+        let Some(spec) = snorkel_spec(state, id) else {
+            continue;
+        };
+        let damage = snorkel_damage(state, id);
+        let wanted = if snorkel_wanted(state, id) { 1.0 } else { 0.0 };
+        let m = &mut state.sensors.periscopes.snorkels[i];
+        m.destroyed = damage >= 1.0;
+        if m.destroyed {
+            (m.level, m.ordered) = (0.0, 0.0);
+            continue;
+        }
+        m.ordered = spec.target(wanted, m.level);
+        let step = spec.rate_at(damage) * DT;
+        m.level = (m.level + (m.ordered - m.level).clamp(-step, step)).clamp(0.0, 1.0);
+    }
 }
 
 /// The eye height (m above the water) of a submerged boat looking through a raised
@@ -473,7 +655,8 @@ pub fn apply_order(state: &mut SimState, order: Order) {
     }
 }
 
-/// Per tick, before detection: AI boats raise the attack periscope at periscope depth and
+/// Per tick, before detection: the snorkel masts move ([`update_snorkels`]); AI boats raise
+/// the attack periscope at periscope depth and
 /// lower it deeper; masts move towards their order over `ext_time` ÷ (1 − damage)
 /// ([`MastSpec::full_time_at`]) and a destroyed mast drops to housed at once
 /// ([`destroyed`]); a periscope is lowered when its head is
@@ -556,6 +739,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         state.sensors.periscopes.rows[i] = Some(row);
     }
+    update_snorkels(state);
 }
 
 /// The periscopes of a boat as its instruments show them (both lowered and working for a
@@ -694,6 +878,167 @@ mod tests {
         state.damage.set_equipment_health(id, 0, 1.0);
         update(&mut state, &mut events);
         assert!(!views(&state, id)[0].destroyed);
+    }
+
+    /// The data's snorkel equipment slot (`Snorkel`) of the default boat.
+    const SNORKEL_SLOT: u16 = 25;
+
+    /// An AI boat (orders carried out at once) with a snorkel mast of `kind` taking 10 s,
+    /// its raised head 3 m above her own line, held at a keel 1.5 m below her own line
+    /// (submerged, the head above the water once the mast stands), ordered to that depth.
+    fn snorkel_boat(kind: SnorkelKind) -> (SimState, UnitId, SubmarineParams, f64) {
+        let mut p = SubmarineParams::default();
+        let own = p.engines_line();
+        p.snorkel_head = Some(own + 3.0 - p.depths.datum());
+        p.snorkel_mast = Some(SnorkelSpec {
+            kind,
+            ext_time: 10.0,
+        });
+        let keel = own + 1.5;
+        let mut state = SimState::new(5);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(p.clone()),
+        });
+        let body = Body {
+            position: glam::DVec3::new(0.0, -p.depths.reference_depth(keel), 0.0),
+            ..Body::default()
+        };
+        let id = state.spawn("boat", UnitKind::Submarine, Side::Axis, class, false, body);
+        order(&mut state, id, Command::Depth(keel));
+        (state, id, p, keel)
+    }
+
+    fn order(state: &mut SimState, id: UnitId, command: Command) {
+        crate::physics::apply_order(state, Order { unit: id, command });
+    }
+
+    fn run(state: &mut SimState, seconds: f64) {
+        let mut events = Vec::new();
+        for _ in 0..(seconds / DT).round() as usize {
+            update(state, &mut events);
+        }
+    }
+
+    fn level(state: &SimState, id: UnitId) -> f64 {
+        state.sensors.periscopes.snorkel(id).level
+    }
+
+    #[test]
+    fn a_hinged_snorkel_swings_up_in_its_ext_time_and_lies_flat_surfaced() {
+        let (mut state, id, p, keel) = snorkel_boat(SnorkelKind::Hinged);
+        assert!(!snorkel_wanted(&state, id), "not ordered");
+        order(&mut state, id, Command::Snorkel(true));
+        assert!(snorkel_wanted(&state, id));
+        run(&mut state, 5.0);
+        let m = state.sensors.periscopes.snorkel(id);
+        assert!((m.level - 0.5).abs() < 1e-6, "{m:?}");
+        assert_eq!(m.ordered, 1.0, "the hinged order snaps to fully up");
+        // Half way up the line is still her own: a hinged mast counts only fully up.
+        assert_eq!(snorkel_line(&state, id), p.engines_line());
+        assert!(keel > snorkel_line(&state, id));
+        run(&mut state, 5.0);
+        assert!((level(&state, id) - 1.0).abs() < 1e-9);
+        assert_eq!(snorkel_line(&state, id), p.snorkel_line());
+        assert!(keel <= snorkel_line(&state, id), "snorkelling depth");
+        // Surfaced: stowed flat along the casing over the same time.
+        state.bodies[id.index()].position.y = 0.0;
+        assert!(!snorkel_wanted(&state, id));
+        run(&mut state, 10.0);
+        assert_eq!(level(&state, id), 0.0);
+        assert_eq!(snorkel_line(&state, id), p.engines_line());
+    }
+
+    #[test]
+    fn a_vertical_snorkel_rises_at_its_rate_and_counts_once_not_fully_down() {
+        let (mut state, id, p, _) = snorkel_boat(SnorkelKind::Vertical);
+        assert_eq!(snorkel_line(&state, id), p.engines_line());
+        order(&mut state, id, Command::Snorkel(true));
+        run(&mut state, 2.5);
+        assert!((level(&state, id) - 0.25).abs() < 1e-6);
+        assert_eq!(snorkel_line(&state, id), p.snorkel_line());
+        run(&mut state, 7.5);
+        assert!((level(&state, id) - 1.0).abs() < 1e-9);
+        // Lowered: down at the same rate.
+        order(&mut state, id, Command::Snorkel(false));
+        run(&mut state, 5.0);
+        assert!((level(&state, id) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_snorkel_goes_down_on_a_deeper_order_a_surfacing_or_a_crash_dive() {
+        for command in [
+            Command::Depth(40.0),
+            Command::Depth(0.0),
+            Command::BlowBallast,
+            Command::CrashDive,
+        ] {
+            let (mut state, id, _, _) = snorkel_boat(SnorkelKind::Hinged);
+            order(&mut state, id, Command::Snorkel(true));
+            run(&mut state, 10.0);
+            assert!((level(&state, id) - 1.0).abs() < 1e-9);
+            order(&mut state, id, command);
+            assert!(!snorkel_wanted(&state, id), "{command:?}");
+            run(&mut state, 10.0);
+            assert_eq!(level(&state, id), 0.0, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn snorkel_damage_slows_the_mast_and_a_destroyed_one_drops_and_hides() {
+        // Half its hit points: half the rate, half way up in the whole data time.
+        let (mut state, id, p, _) = snorkel_boat(SnorkelKind::Hinged);
+        state.damage.set_equipment_health(id, SNORKEL_SLOT, 0.5);
+        assert!((snorkel_damage(&state, id) - 0.5).abs() < 1e-9);
+        order(&mut state, id, Command::Snorkel(true));
+        run(&mut state, 10.0);
+        assert!((level(&state, id) - 0.5).abs() < 1e-6);
+        run(&mut state, 10.0);
+        assert!((level(&state, id) - 1.0).abs() < 1e-9);
+        // No hit points left: stowed at once, flagged for the renderer to hide, her own
+        // line again, and no order raises it.
+        state.damage.set_equipment_health(id, SNORKEL_SLOT, 0.0);
+        run(&mut state, DT);
+        let m = state.sensors.periscopes.snorkel(id);
+        assert_eq!((m.level, m.ordered, m.destroyed), (0.0, 0.0, true));
+        assert_eq!(snorkel_line(&state, id), p.engines_line());
+        let view = crate::snapshot::Snapshot::capture(&state).units[id.index()].clone();
+        assert!(view.snorkel_destroyed && view.snorkel == 0.0);
+        run(&mut state, 5.0);
+        assert_eq!(level(&state, id), 0.0);
+        // Repaired, it is a mast again.
+        state.damage.set_equipment_health(id, SNORKEL_SLOT, 1.0);
+        run(&mut state, 1.0);
+        assert!(!state.sensors.periscopes.snorkel(id).destroyed && level(&state, id) > 0.0);
+    }
+
+    #[test]
+    fn the_snorkel_spec_floors_its_time_and_snaps_a_hinged_order() {
+        let hinged = SnorkelSpec {
+            kind: SnorkelKind::Hinged,
+            ext_time: 0.0,
+        };
+        assert_eq!(hinged.rate_at(0.0), 1.0 / SNORKEL_EXT_TIME_FLOOR);
+        assert_eq!(hinged.rate_at(1.0), 0.0);
+        assert_eq!(hinged.target(0.6, 0.3), 1.0);
+        assert_eq!(hinged.target(0.2, 0.3), 0.0);
+        assert_eq!(hinged.target(0.3, 0.3), 0.3);
+        let vertical = SnorkelSpec {
+            kind: SnorkelKind::Vertical,
+            ext_time: 10.0,
+        };
+        assert_eq!(vertical.target(0.6, 0.3), 0.6);
+        assert_eq!(vertical.rate_at(0.5), 0.05);
+        // A boat without a snorkel mast keeps the fixed line and never raises one.
+        let (mut state, id) = boat();
+        state.sensors.periscopes.set_snorkel(id, 1.0);
+        let ClassParams::Submarine(p) = &state.class_of(id).params else {
+            unreachable!()
+        };
+        assert_eq!(snorkel_line(&state, id), p.snorkel_line());
+        update(&mut state, &mut Vec::new());
+        assert_eq!(level(&state, id), 1.0, "untouched without a mast");
     }
 
     #[test]

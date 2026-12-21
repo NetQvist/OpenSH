@@ -126,6 +126,13 @@ pub struct UnitView {
     /// Which of the two masts are destroyed (`sensors::periscope::Mast::destroyed`; same
     /// order): housed, and the model's mast is not drawn.
     pub masts_destroyed: [bool; 2],
+    /// Raised share of the snorkel mast (0 stowed ..= 1 raised;
+    /// `sensors::periscope::SnorkelMast::level`; 0 without one): the model's snorkel moves
+    /// with it.
+    pub snorkel: f64,
+    /// The snorkel is destroyed (`sensors::periscope::SnorkelMast::destroyed`): stowed, and
+    /// the model's snorkel is not drawn.
+    pub snorkel_destroyed: bool,
     /// Rudder angle (radians, + = starboard; `physics::Helm::rudder`): the model's rudders
     /// turn with it.
     pub rudder: f64,
@@ -260,6 +267,8 @@ impl Default for UnitView {
             burning_oil: Vec::new(),
             periscopes: [0.0; 2],
             masts_destroyed: [false; 2],
+            snorkel: 0.0,
+            snorkel_destroyed: false,
             rudder: 0.0,
             planes: [0.0; 2],
             bow_planes_out: 0.0,
@@ -921,6 +930,8 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
                 .mast(id, s)
                 .is_some_and(|m| m.destroyed)
         }),
+        snorkel: state.sensors.periscopes.snorkel(id).level,
+        snorkel_destroyed: state.sensors.periscopes.snorkel(id).destroyed,
         rudder: state.physics.helm(id).rudder,
         planes: state.physics.planes(id),
         bow_planes_out: state.physics.bow_planes_out(id),

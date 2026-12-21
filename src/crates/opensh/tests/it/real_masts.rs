@@ -10,6 +10,12 @@
 //!   observation 5.5/10; GWX VIIC attack 5/16.7 and observation 2.5/8.3, IIA 5/16.7 and
 //!   3/8.3, IXB/IXC/IXD2 5/16.7 both. The housed head is the model's, 3.5–6.5 m above the
 //!   reference point on every boat (the type II's too, its model lowered to its waterline).
+//! - The snorkel mast per boat and set on 1944-06-01 (`opensh_assets::masts::snorkel_mast`,
+//!   the renderer's rig): the XXI's own stands upright and rises 5 m in 10 s; the VII's and
+//!   IX's equipment on the `SNK` point lies along the casing and swings up to vertical over
+//!   its foot in 10 s (stock VII/IX; OAE VIIC, VIIC/41, VIIF, IXB, IXC, IXD2; GWX VIIC/41
+//!   and VIIF); a boat without a snorkel, or whose snorkel equipment carries no
+//!   `obj_Snorkel` (GWX VIIC and the IX), has none; on 1939-09-01 only the XXI has one.
 
 use std::path::PathBuf;
 
@@ -104,10 +110,11 @@ fn real_periscope_masts_follow_the_tower_data() {
                     max: top,
                 } = model.bounds().unwrap();
                 for r in &rigs {
-                    let g = &r.geometry;
+                    let (Some(scope), Some(g)) = (r.scope(), r.periscope()) else {
+                        continue;
+                    };
                     println!(
-                        "{var} {path} {date}: {:?} {} m / {} s, head {:.2}{} (model y {:.2}..{:.2})",
-                        r.scope,
+                        "{var} {path} {date}: {scope:?} {} m / {} s, head {:.2}{} (model y {:.2}..{:.2})",
                         g.travel,
                         g.ext_time,
                         r.head(),
@@ -124,13 +131,14 @@ fn real_periscope_masts_follow_the_tower_data() {
                     assert!((r.head_at(1.0).y - r.head().y - g.travel).abs() < 1e-3);
                     assert_eq!(r.head_at(0.0), r.head());
                 }
-                if rigs.is_empty() {
+                let periscopes: Vec<_> = rigs.iter().filter_map(|r| r.scope()).collect();
+                if periscopes.is_empty() {
                     println!("{var} {path} {date}: no periscope masts");
                 }
-                for (i, r) in rigs.iter().enumerate() {
-                    assert!(rigs[..i].iter().all(|q| q.scope != r.scope), "{path}");
+                for (i, s) in periscopes.iter().enumerate() {
+                    assert!(!periscopes[..i].contains(s), "{path}");
                 }
-                checked += rigs.len();
+                checked += periscopes.len();
             }
         }
         for (folder, attack, obs) in table(var) {
@@ -158,4 +166,118 @@ fn real_periscope_masts_follow_the_tower_data() {
         }
     }
     println!("{checked} masts checked");
+}
+
+/// The boats (folder names) with a snorkel mast on 1944-06-01 per data set: (vertical,
+/// hinged).
+fn snorkels(var: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match var {
+        "OPENSH_DATA" => (
+            &["NSS_Uboat21"],
+            &[
+                "NSS_Uboat7b",
+                "NSS_Uboat7c",
+                "NSS_Uboat9b",
+                "NSS_Uboat9c",
+                "NSS_Uboat9d2",
+            ],
+        ),
+        "OPENSH_DATA_OAE" => (
+            &["NSS_Uboat21"],
+            &[
+                "NSS_Uboat7c",
+                "NSS_Uboat7c41",
+                "NSS_Uboat7f",
+                "NSS_Uboat9b",
+                "NSS_Uboat9c",
+                "NSS_Uboat9d2",
+            ],
+        ),
+        _ => (&["NSS_Uboat21"], &["NSS_Uboat7c41", "NSS_Uboat7f"]),
+    }
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE / OPENSH_DATA_GWX"]
+fn real_snorkel_masts_by_boat_and_set() {
+    use opensh_assets::masts::SnorkelKind;
+    let mut checked = 0;
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(root) = root(var) else {
+            eprintln!("{var} not set; skipped");
+            continue;
+        };
+        let vfs = Vfs::new([root]).unwrap();
+        let mut cache = AssetCache::new();
+        let (vertical, hinged) = snorkels(var);
+        let boats: Vec<String> = vfs
+            .files_with_extension("dat")
+            .into_iter()
+            .map(|e| e.path.clone())
+            .filter(|p| {
+                let l = p.to_ascii_lowercase();
+                l.starts_with("data/submarine/nss_uboat") && l.matches('/').count() == 3
+            })
+            .collect();
+        for path in &boats {
+            let folder = path.split('/').nth(2).unwrap_or_default();
+            for date in [19390901, 19440601] {
+                let options = UnitOptions {
+                    date: Some(date),
+                    geometry_only: true,
+                    ..UnitOptions::default()
+                };
+                let Ok(model) = load_unit(&vfs, &mut cache, path, &options) else {
+                    continue;
+                };
+                let parts: Vec<_> = (0..model.parts.len()).map(|i| i..i + 1).collect();
+                let rig = MastRig::of(&model, &parts)
+                    .into_iter()
+                    .find(|r| r.snorkel().is_some());
+                let want = if folder == "NSS_Uboat21" || date > 19390901 {
+                    if vertical.contains(&folder) {
+                        Some(SnorkelKind::Vertical)
+                    } else if hinged.contains(&folder) {
+                        Some(SnorkelKind::Hinged)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let Some(r) = rig else {
+                    println!("{var} {folder} {date}: no snorkel mast");
+                    assert_eq!(want, None, "{var} {folder} {date}: no snorkel mast");
+                    continue;
+                };
+                let s = r.snorkel().unwrap();
+                println!(
+                    "{var} {folder} {date}: {:?} {} m / {} s, head {:.2} stowed, {:.2} raised",
+                    s.kind,
+                    s.travel,
+                    s.ext_time,
+                    r.head().y,
+                    r.head_at(1.0).y
+                );
+                assert_eq!(Some(s.kind), want, "{var} {folder} {date}");
+                assert!((s.ext_time - 10.0).abs() < 1e-3, "{var} {folder}: {s:?}");
+                let (stowed, raised) = (r.head(), r.head_at(1.0));
+                match s.kind {
+                    SnorkelKind::Vertical => {
+                        assert!((s.travel - 5.0).abs() < 1e-3, "{var} {folder}: {s:?}");
+                        assert!((raised.y - stowed.y - 5.0).abs() < 1e-3);
+                    }
+                    SnorkelKind::Hinged => {
+                        // Stowed along the casing, raised upright over its foot.
+                        assert!(stowed.y < 2.5, "{var} {folder}: {stowed}");
+                        let over = raised - s.pivot;
+                        assert!(over.x.abs() < 1e-3 && over.z.abs() < 1e-3, "{over}");
+                        assert!(raised.y > 7.0 && raised.y < 11.0, "{raised}");
+                    }
+                }
+                checked += 1;
+            }
+        }
+    }
+    println!("{checked} snorkel masts checked");
 }

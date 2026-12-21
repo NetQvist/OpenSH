@@ -39,7 +39,9 @@
   `tests/it/tuning.rs`, `silent_creep_*`).
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
   boat submerged and the snorkel head still above the calm sea
-  (the keel no deeper than the head's line, `SubmarineParams::snorkel_line`: the
+  (the keel no deeper than the head's line at the mast's state,
+  `SubmarineParams::snorkel_line_at`: her own line until the snorkel mast stands,
+  [snorkel-mast.md](snorkel-mast.md); raised, `SubmarineParams::snorkel_line`: the
   deeper of the normal engines' line and the gauge's datum plus the head's height above the
   surfaced waterline; each boat's figure a *guess*). The head comes from the model that carries the snorkel's extensible entry: the
   boat's own (its top plus its travel), or the equipment the `.eqp` mounts on the `SNK`
@@ -47,9 +49,9 @@
   equipment's own upright box plus its travel (a folding mast counts raised;
   `SubmarineParams::snorkel_head`). Lines (keel): stock VIIC and VIIB 12.3 m, IXB and IXC
   14.8 m, IXD2 15.3 m, XXI 16.6 m (head 10.3 m); OAE VIIC 14.6 m, IXC 14.5 m, XXI 16.7 m.
-  Boats whose snorkel head we do not find (GWX's VII and IX: their snorkel's entry is not
-  among the extensible parts we assemble) keep `SnorkelDepth` + 1.5 m (*ours*, *guess*). The chief's refusal
-  ("Snorkel not available!") uses the same line,
+  Boats whose snorkel head we do not find (GWX's VIIC and IX: their snorkel equipment
+  carries no `obj_Snorkel`) keep `SnorkelDepth` + 1.5 m (*ours*, *guess*). The chief's refusal
+  ("Snorkel not available!") uses the raised line,
   the diesels drive submerged at any speed: stock has no snorkel speed limit and the
   diesels give their full power, so flank on the
   snorkel is the diesels' power against the submerged resistance `k·u·(1 + u)` the motors'

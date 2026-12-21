@@ -4,7 +4,7 @@
 
 use opensh_vfs::Vfs;
 
-use super::{UnitCatalog, UnitEntry, boat_model_with, load_entry, model_path};
+use super::{UnitCatalog, UnitEntry, boat_model, load_entry, model_path};
 use crate::state::{UnitClass, UnitKind};
 
 /// The tables of a data set every mission's load reads, held by a catalogue
@@ -72,8 +72,8 @@ impl UnitCatalog {
     }
 
     /// Loads the classes `names` name ([`Self::load`]) side by side on several threads, and
-    /// for each submarine its boat model with the `SNK` equipment, which its class reads
-    /// when its own model has no snorkel (most boats; [`boat_model_with`]): a mission's
+    /// for each submarine its assembled boat model, which its class and its escorts read
+    /// ([`boat_model`]): a mission's
     /// load reads its classes this way before it spawns the units, which then find them
     /// read. Call it under a hold ([`opensh_assets::shared::hold`]), which keeps those
     /// models until the class reads them. What fails to load is left for the spawn (its
@@ -121,7 +121,7 @@ impl UnitCatalog {
                                 }
                             }
                             Task::Snorkel(model) => {
-                                boat_model_with(vfs, model, true);
+                                boat_model(vfs, model);
                             }
                         }
                     }

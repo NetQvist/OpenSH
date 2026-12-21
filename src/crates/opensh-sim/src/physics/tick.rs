@@ -349,6 +349,7 @@ impl Hurt {
             snorkel: state.tuning.snorkel_wind.map_or(SnorkelLimit::Free, |w| {
                 w.limit(state.sea.sea_state().map_or(0.0, |s| s.wind.speed))
             }),
+            snorkel_line: crate::sensors::periscope::snorkel_line(state, id),
             silent: state.sensors.acoustic.silent_running(id),
             creep_below: orders::creep_depth(state, id),
             pumps: crate::damage::repair::pump_health(state, id),
