@@ -270,6 +270,12 @@ impl Shell {
             let mut loaded = loaded;
             loaded.scenario.state.set_tuning(self.tuning.clone());
             crate::crash::set_fidelity(&loaded.scenario.state.fidelity.describe());
+            // The crew's look of life follows the game's own setting (a loaded save's too).
+            let crew_life = loaded
+                .scenario
+                .state
+                .fidelity
+                .on(opensh_sim::fidelity::Switch::CrewLife);
             let made = Instant::now();
             let replay = self.replay_mode();
             let start = super::super::lifecycle::GameStart {
@@ -310,6 +316,13 @@ impl Shell {
                 .set_flood_water(self.settings.video.graphics.flood_water);
             game.map.attack_aids = self.settings.maps.attack_aids;
             game.apply_debug_options(&self.settings.debug);
+            game.scene.crews.set_life(crew_life);
+            game.scene
+                .crews
+                .set_attention(self.settings.video.crew_look);
+            game.scene
+                .interiors
+                .set_crew_attention(self.settings.video.crew_look);
             game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
             game.input.keymap = self.key_map();
             game.input

@@ -21,6 +21,39 @@ fn resolution_reads_and_writes() {
 }
 
 #[test]
+fn crew_look_is_on_by_default_and_round_trips() {
+    let s = Settings::default();
+    assert!(s.video.crew_look, "the crew looks at the view by default");
+    assert!(to_text(&s).contains("CrewLook=1"));
+    let off = from_text(b"[Video]\nCrewLook=0\n", Settings::default());
+    assert!(!off.video.crew_look);
+    let back = from_text(to_text(&off).as_bytes(), Settings::default());
+    assert!(!back.video.crew_look);
+    // A file without the key keeps the default.
+    assert!(
+        from_text(b"[Video]\nVSync=1\n", Settings::default())
+            .video
+            .crew_look
+    );
+}
+
+#[test]
+fn crew_life_is_an_extra_of_the_game_rules() {
+    assert_eq!(Switch::CrewLife.kind(), SwitchKind::Extra);
+    let mut o = FidelityOptions::default();
+    assert!(!fidelity(&o).on(Switch::CrewLife), "off in Faithful");
+    o.profile = FidelityProfile::OpenShPlus;
+    assert!(fidelity(&o).on(Switch::CrewLife), "on in OpenSH+");
+    o.overrides.insert("crew_life".into(), false);
+    assert!(!fidelity(&o).on(Switch::CrewLife));
+    assert!(offered(
+        Switch::CrewLife,
+        &opensh_sim::tuning::Tuning::default()
+    ));
+    assert!(!Fidelity::new(Profile::Faithful).on(Switch::CrewLife));
+}
+
+#[test]
 fn graphics_options_round_trip_and_clamp() {
     let mut s = Settings::default();
     let g = &mut s.video.graphics;

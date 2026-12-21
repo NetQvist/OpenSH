@@ -93,6 +93,11 @@ pub(super) fn still_scene(
     scene.event_cam_option = video.event_camera;
     scene.underwater_visibility = video.graphics.underwater_visibility;
     scene.interiors.set_flood_water(video.graphics.flood_water);
+    // The crew's look of life follows the game's setting; "crew look at you" the config's.
+    let crew_life = opensh_sim::fidelity::Switch::CrewLife;
+    scene.crews.set_life(session.state.fidelity.on(crew_life));
+    scene.crews.set_attention(video.crew_look);
+    scene.interiors.set_crew_attention(video.crew_look);
     scene.propeller_time = Some(0.0);
     scene.lens.clock = snap.tick.seconds();
     scene.flash_age = args.flash_age;

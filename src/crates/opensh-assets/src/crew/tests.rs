@@ -1186,7 +1186,7 @@ fn walking_men_play_the_walk_clip_and_face_the_path() {
     f.stride.clip = Some(f.clips.len() - 1);
     let mut set = CrewSet { figures: vec![f] };
     set.face_watch(&[Mat4::IDENTITY]);
-    let calm = CrewCues::default();
+    let calm = lively();
     let entry = Some(Vec3::new(3.0, 0.0, 0.0));
     let seat = |_: &CrewFigure| Some(Vec3::ZERO);
     let mut t = 0.0;
@@ -1244,10 +1244,10 @@ fn the_first_known_crew_places_men_without_walking() {
         })
     };
     let mut timeline = CrewTimeline::default();
-    let unknown = CrewCues::default();
+    let unknown = lively();
     let known = CrewCues {
         men: vec![(1, 1)],
-        ..CrewCues::default()
+        ..lively()
     };
     for (i, cues) in [&unknown, &unknown, &known, &known, &known]
         .into_iter()
@@ -1269,7 +1269,7 @@ fn the_first_known_crew_places_men_without_walking() {
     // Later changes walk as before: the radio man's seat taken again, he comes in.
     let both = CrewCues {
         men: vec![(1, 2)],
-        ..CrewCues::default()
+        ..lively()
     };
     timeline.record(1.5, &both, &set.manned(&both));
     timeline.catch_up(&mut set, 1.5, seat, None, |_| None);
@@ -1347,4 +1347,292 @@ fn clips_without_the_flag_keep_the_cross_fade() {
     let flagged = from_pose_clip("x");
     assert!(flagged.clip.starts_from_current());
     assert!((flagged.clip.start_span() - 0.2).abs() < 1e-6);
+}
+
+/// Calm cues with crew life on (walks, tired pace, mood faces).
+fn lively() -> CrewCues {
+    CrewCues {
+        life: true,
+        ..CrewCues::default()
+    }
+}
+
+/// The sample figure with a walking clip and a face.
+fn walker() -> CrewFigure {
+    let mut f = figure(None, false);
+    let walk = baked("walk", 2.0);
+    let b = ClipBinding::new(&f.figure.model, walk.clip.clone(), 0, None).unwrap();
+    f.clips.push((walk, b));
+    f.stride.clip = Some(f.clips.len() - 1);
+    let mut model = (*f.figure).clone();
+    model.face = Some(Arc::new(FaceRig::bare()));
+    f.figure = Arc::new(model);
+    f
+}
+
+/// Without crew life a man leaving his seat is gone at once and one called comes at once
+/// (no walk), a worn-out man plays his clips at speed 1 and his face follows his graph
+/// alone; with it he walks, plays slower and looks scared and tired.
+#[test]
+fn crew_life_gates_walks_tired_pace_and_mood_faces() {
+    let worn = |life: bool| CrewCues {
+        moods: vec![CompartmentMood {
+            compartment: Station::Chief.compartment(),
+            fatigue: 1.0,
+            morale: 0.1,
+        }],
+        life,
+        ..CrewCues::default()
+    };
+    for life in [false, true] {
+        let cues = worn(life);
+        let mut set = CrewSet {
+            figures: vec![walker()],
+        };
+        set.face_watch(&[Mat4::IDENTITY]);
+        let seat = |_: &CrewFigure| Some(Vec3::ZERO);
+        let entry = Some(Vec3::X * 3.0);
+        set.walk(0.0, &[true], seat, entry);
+        set.update(0.0, &cues, |_| None);
+        // A tick of 0.1 s: the idle clip runs 0.1 s, or 20 % less when tired with life.
+        set.walk(0.1, &[true], seat, entry);
+        set.update(0.1, &cues, |_| None);
+        let f = &set.figures[0];
+        let want = if life { 0.08 } else { 0.1 };
+        assert!(
+            (f.clip_time - want).abs() < 1e-9,
+            "life {life}: {}",
+            f.clip_time
+        );
+        let face = f.face_state().expect("a face");
+        let scared = face.expression == "expressionscared";
+        assert_eq!(scared, life, "life {life}: {}", face.expression);
+        assert_eq!(
+            face.closed >= face::TIRED_LIDS - 1e-6,
+            life,
+            "{}",
+            face.closed
+        );
+        // He leaves: with life he walks off in the walking clip, without it he is gone.
+        set.walk(1.0, &[false], seat, entry);
+        set.update(1.1, &cues, |_| None);
+        let f = &set.figures[0];
+        if life {
+            assert!(matches!(f.walk, Walk::Moving { .. }));
+            assert_eq!(f.playing(), Some("walk"));
+        } else {
+            assert_eq!(f.walk, Walk::Away);
+            assert_ne!(f.playing(), Some("walk"));
+        }
+        // Called back: here at once without life.
+        set.walk(0.1, &[true], seat, entry);
+        set.update(1.2, &cues, |_| None);
+        assert_eq!(set.figures[0].walk == Walk::Here, !life);
+    }
+}
+
+/// A graph that turns the man to the viewer while he is looked at (`Camera on`, the eyes
+/// on the viewer) and back when he is not (`Camera off`, the eyes ahead).
+fn camera_figure() -> CrewFigure {
+    let mut f = figure(None, false);
+    let mut on = branch(
+        graph::KIND_EVENT,
+        &["Camera", "on"],
+        &[("EyeballSetTarget", "CrtCamera"), ("PlayAnimIntr", "dive")],
+    );
+    on.to = 1;
+    let poll = branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]);
+    let mut off = branch(
+        graph::KIND_EVENT,
+        &["Camera", "off"],
+        &[("EyeballSetTarget", ""), ("PlayAnimIntr", "idle")],
+    );
+    off.to = 0;
+    let mut hold = branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "dive")]);
+    hold.to = 1;
+    f.graph = Some(Arc::new(StateGraph {
+        name: "cam".into(),
+        states: vec![
+            graph::GraphState {
+                id: 0,
+                name: "Stalker_Idle".into(),
+                branches: vec![on, poll],
+            },
+            graph::GraphState {
+                id: 1,
+                name: "Stalker_Camera".into(),
+                branches: vec![off, hold],
+            },
+        ],
+    }));
+    f
+}
+
+/// The viewer 4.5 m off along the figure's way, looking at him (or away).
+fn viewer(looking: bool) -> eyes::Viewer {
+    eyes::Viewer {
+        eye: Vec3::new(0.0, -4.5, 0.0),
+        forward: if looking { Vec3::Y } else { Vec3::NEG_Y },
+    }
+}
+
+/// `Camera on` holds while the viewer looks at the man and `Camera off` once he looks
+/// away; without attention (`None`) nobody is looked at.
+#[test]
+fn the_camera_condition_follows_the_view() {
+    let mut set = CrewSet {
+        figures: vec![camera_figure()],
+    };
+    let calm = CrewCues::default();
+    let mut t = 0.0;
+    let mut frame = |set: &mut CrewSet, v: Option<eyes::Viewer>| {
+        t += 0.1;
+        set.update(t, &calm, |_| None);
+        set.attend(t, |_| v);
+    };
+    frame(&mut set, None);
+    frame(&mut set, None);
+    assert_eq!(set.figures[0].playing(), Some("idle"));
+    assert!(!set.figures[0].runner.attention.looked_at);
+    frame(&mut set, Some(viewer(false)));
+    frame(&mut set, Some(viewer(false)));
+    assert_eq!(set.figures[0].playing(), Some("idle"), "looked past");
+    frame(&mut set, Some(viewer(true)));
+    assert!(set.figures[0].runner.attention.looked_at);
+    frame(&mut set, Some(viewer(true)));
+    let f = &set.figures[0];
+    assert_eq!(f.playing(), Some("dive"), "turns to the viewer");
+    assert_eq!(f.runner.attention.target, eyes::EyeTarget::Viewer);
+    frame(&mut set, Some(viewer(false)));
+    frame(&mut set, Some(viewer(false)));
+    let f = &set.figures[0];
+    assert_eq!(f.playing(), Some("idle"), "turns back");
+    assert_eq!(f.runner.attention.target, eyes::EyeTarget::Ahead);
+    // Attention off: never looked at, `Camera off` holds.
+    frame(&mut set, None);
+    frame(&mut set, None);
+    assert!(!set.figures[0].runner.attention.looked_at);
+    assert_eq!(set.figures[0].playing(), Some("idle"));
+}
+
+/// The sample figure with an eye node (a small part 1.6 m up, looking along the figure's
+/// way, −Y) and the stock eye limits.
+fn eyed() -> CrewFigure {
+    let mut f = figure(None, false);
+    let mut model = (*f.figure).clone();
+    model.model.nodes.push(crate::ModelNode {
+        name: "<Eye_L>".into(),
+        parent: Some(0),
+        local: Mat4::from_translation(Vec3::new(0.03, 0.0, -1.6)),
+    });
+    let mut part = model.model.parts[0].clone();
+    part.name = "eye".into();
+    part.node = 2;
+    model.model.parts.push(part);
+    model.eyes = vec![(
+        2,
+        eyes::EyeBall {
+            node: "Eye_L".into(),
+            up: 7f32.to_radians(),
+            down: 7f32.to_radians(),
+            side: 18f32.to_radians(),
+            shift: 0.4,
+        },
+    )];
+    f.pose = Pose::new(&model.model);
+    f.figure = Arc::new(model);
+    f
+}
+
+/// The eye's look now (socket space): its part's turn of the figure's way (−Y).
+fn eye_look(f: &CrewFigure) -> Vec3 {
+    let m = f.part_transforms().nth(1).unwrap();
+    m.transform_vector3(Vec3::NEG_Y).normalize()
+}
+
+/// The eye turns to the viewer over `TargetToTarget` (0.4 s) and never past its limits.
+#[test]
+fn eyes_turn_to_the_viewer_within_their_limits() {
+    let mut f = eyed();
+    let calm = CrewCues::default();
+    let eye = Vec3::new(0.03, 0.0, -1.6);
+    // A viewer ahead, a little to the side and above (within the limits).
+    let at = eye + Vec3::new(0.3, -3.0, -0.2);
+    let v = eyes::Viewer {
+        eye: at,
+        forward: (eye - at).normalize(),
+    };
+    f.update(5.0, &calm, None);
+    f.attend(5.0, Some(v));
+    assert!(eye_look(&f).distance(Vec3::NEG_Y) < 1e-5, "starts ahead");
+    f.update(5.2, &calm, None);
+    f.attend(5.2, Some(v));
+    let half = f.runner.attention.gaze()[0];
+    f.update(5.4, &calm, None);
+    f.attend(5.4, Some(v));
+    let full = f.runner.attention.gaze()[0];
+    assert!(half.distance(full * 0.5) < 1e-5, "{half} {full}");
+    let want = (at - eye).normalize();
+    assert!(
+        eye_look(&f).distance(want) < 1e-3,
+        "{} vs {want}",
+        eye_look(&f)
+    );
+    // A viewer far off to the side and below: the eye stops at its limits.
+    let low = eye + Vec3::new(-3.0, -1.0, 2.0);
+    let v = eyes::Viewer {
+        eye: low,
+        forward: (eye - low).normalize(),
+    };
+    for k in 1..=10 {
+        let t = 5.4 + f64::from(k) * 0.1;
+        f.update(t, &calm, None);
+        f.attend(t, Some(v));
+        let g = f.runner.attention.gaze()[0];
+        assert!(
+            g.x.abs() <= 18f32.to_radians() + 1e-5 && g.y.abs() <= 7f32.to_radians() + 1e-5,
+            "{g}"
+        );
+    }
+    let g = f.runner.attention.gaze()[0];
+    assert!((g.x.abs() - 18f32.to_radians()).abs() < 1e-4, "{g}");
+    assert!((g.y.abs() - 7f32.to_radians()).abs() < 1e-4, "{g}");
+    // Attention off: back to straight ahead over 0.4 s.
+    f.attend(7.0, None);
+    f.attend(7.4, None);
+    assert!(eye_look(&f).distance(Vec3::NEG_Y) < 1e-5);
+}
+
+/// The viewer attention is never recorded: two crews recording the same game, one looked
+/// at every frame and one never, keep the same timeline (the cues and the work).
+#[test]
+fn attention_leaves_the_recorded_timeline_alone() {
+    let seat = |_: &CrewFigure| Some(Vec3::ZERO);
+    let mut runs: Vec<(CrewSet, CrewTimeline)> = (0..2)
+        .map(|_| {
+            (
+                CrewSet {
+                    figures: vec![camera_figure()],
+                },
+                CrewTimeline::default(),
+            )
+        })
+        .collect();
+    for i in 0..40 {
+        let t = f64::from(i) * 0.05;
+        let mut cues = lively();
+        if i == 20 {
+            cues.shock = Some(70.0);
+        }
+        for (k, (set, timeline)) in runs.iter_mut().enumerate() {
+            let wanted = set.manned(&cues);
+            timeline.record(t, &cues, &wanted);
+            timeline.catch_up(set, t, seat, None, |_| None);
+            timeline.pose(set, t, &cues);
+            set.attend(t, |_| (k == 0).then(|| viewer(true)));
+        }
+    }
+    assert_eq!(runs[0].0.figures[0].playing(), Some("dive"), "looked at");
+    assert_eq!(runs[1].0.figures[0].playing(), Some("idle"));
+    assert_eq!(format!("{:?}", runs[0].1), format!("{:?}", runs[1].1));
 }

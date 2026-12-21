@@ -830,8 +830,13 @@ fn real_crew_walking_clip() {
                     hand_to: None,
                 };
             }
+            // Walking is crew life's (the OpenSH+ extra).
+            let lively = CrewCues {
+                life: true,
+                ..CrewCues::default()
+            };
             for t in [0.3, 0.6, 1.0, 1.7] {
-                crew.update(t, &CrewCues::default(), |_| None);
+                crew.update(t, &lively, |_| None);
                 for f in &crew.figures {
                     assert_eq!(f.playing(), Some(crew::WALK_CLIP), "{set}: type {boat}");
                     let (Some(body), Some(mesh)) = (f.figure.body, f.body_mesh()) else {

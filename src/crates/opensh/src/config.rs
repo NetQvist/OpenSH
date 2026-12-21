@@ -148,6 +148,7 @@ pub fn to_text(s: &Settings) -> String {
     if let Some((w, h)) = v.resolution {
         out += &format!("Resolution={w}x{h}\n");
     }
+    out += &format!("CrewLook={}\n", flag(v.crew_look));
     out += &graphics_text(&v.graphics);
     let a = &s.audio;
     out += &format!(
@@ -555,6 +556,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     boolean("Video", "FullScreen", &mut s.video.full_screen);
     boolean("Video", "VSync", &mut s.video.vsync);
     boolean("Video", "HighTextures", &mut s.video.high_textures);
+    boolean("Video", "CrewLook", &mut s.video.crew_look);
     if let Some(v) = ini
         .section("Video")
         .and_then(|x| x.get_i64("ParticleDensity"))

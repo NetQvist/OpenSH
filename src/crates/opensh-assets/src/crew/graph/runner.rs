@@ -187,6 +187,9 @@ pub struct GraphRunner {
     /// Under [`CrewCues::quick`]: the clips the graph asked for since its clip on show
     /// counted as played at once ([`GraphRunner::quick_update`]).
     pub(crate) skipped: bool,
+    /// The viewer attention (`Camera on` / `off`, `EyeballSetTarget`, the eyes' gaze):
+    /// set per drawn frame by the host (`CrewSet::attend`), never one of the recorded cues.
+    pub attention: crate::crew::eyes::Attention,
 }
 
 impl GraphRunner {
@@ -209,6 +212,7 @@ impl GraphRunner {
             rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
             quick: false,
             skipped: false,
+            attention: crate::crew::eyes::Attention::default(),
         }
     }
 
@@ -384,9 +388,10 @@ impl GraphRunner {
             // `TrueDebug`: the only way out of the talk states (`…_TalkToMega`), read as
             // `true` (Likely: a debug-marked copy of it).
             "true" | "TrueDebug" => true,
-            // `Camera on` / `off`: the player's eye on the man. The camera never feeds the
-            // world (`instructions/code-conventions.md`): the eye is never on him.
-            "Camera" => arg.eq_ignore_ascii_case("off"),
+            // `Camera on` / `off`: the viewer looks at the man (the viewer attention, set
+            // per drawn frame by the host; presentation only, never a recorded cue).
+            "Camera" if arg.eq_ignore_ascii_case("on") => self.attention.looked_at,
+            "Camera" => arg.eq_ignore_ascii_case("off") && !self.attention.looked_at,
             "random" => {
                 let p = arg.parse::<f64>().unwrap_or(0.0);
                 self.random() < p
@@ -496,9 +501,10 @@ impl GraphRunner {
                     }
                 }
                 "RotateToRest" => self.sweep = Sweep::Rest,
-                // The only target in the data is the player's eye (`CrtCamera`), which
-                // never feeds the world: the eyes keep looking ahead.
-                "EyeballSetTarget" => {}
+                // `CrtCamera`: the eyes look at the viewer again; no target: ahead.
+                "EyeballSetTarget" => {
+                    self.attention.target = crate::crew::eyes::EyeTarget::of_arg(a.arg());
+                }
                 "PlayPhrase" if !a.arg().is_empty() => out.phrases.push(a.arg().to_string()),
                 // The clip stops where it stands (its further arguments are not read).
                 "StopAnim" if !a.arg().is_empty() => out.stops.push(a.arg().to_string()),

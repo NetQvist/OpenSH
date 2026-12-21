@@ -415,6 +415,10 @@ pub struct CrewCues {
     /// state): the clip playing runs to its end and holds, and the graphs' clip starts,
     /// interrupts and voice lines count as done at once (`CrewFigure::tick`).
     pub quick: bool,
+    /// Crew life (the OpenSH+ extra `crew_life`, a state): men walk to and from their
+    /// seats, tired men play their clips slower and faces show the moods. Off, men appear
+    /// and go at their seats, clips play at speed 1 and faces follow the graphs alone.
+    pub life: bool,
 }
 
 impl CrewCues {

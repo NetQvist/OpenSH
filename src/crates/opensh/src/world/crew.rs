@@ -14,14 +14,17 @@
 //! and each frame posed and appended to the world's draw list. They react to the cues
 //! [`cues`] derives from the simulation (the same cues drive the room's crew indoors); the
 //! loader's reload clip starts when his gun's reload ends (the gun's `anm_reload` names his
-//! socket, `GunAims::reloads_of`). Men the crew page sends up or down
-//! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
+//! socket, `GunAims::reloads_of`). With crew life (the OpenSH+ extra `crew_life`,
+//! [`Crews::set_life`]) men the crew page sends up or down walk between the hatch area (the
+//! middle of the bridge seats) and their seats; without it they appear and go there. The bridge
 //! watch sweeps the sectors the data gives each post, turns to a contact the boat gains and
 //! scans again when it is lost, and stands at the conning tower's storm sockets while the
 //! bridge is in a storm (the snapshot's `PlayerView::bridge_storm`; each man moves at the
-//! end of a clip, `CrewSet::set_storm`). The figures advance from the game alone
-//! (`Crews::advance`), never from the camera; the camera only decides which of them are
-//! drawn.
+//! end of a clip, `CrewSet::set_storm`). The figures advance from the game alone, never
+//! from the camera; the camera decides which of them are drawn and, with the view setting
+//! "crew look at you" ([`Crews::set_attention`]), feeds the viewer attention: the men's eyes
+//! turn to the view and a man looked at takes his graph's `Camera` branches
+//! (`CrewSet::attend`; presentation only, never recorded with the cues).
 
 pub mod cues;
 
@@ -213,6 +216,10 @@ pub struct Crews {
     /// The player's bridge is in a storm (the snapshot's `PlayerView::bridge_storm`, taken
     /// by [`Crews::draw_player`] and [`Crews::record_player`]).
     storm: bool,
+    /// Crew life is on (the game's `crew_life` switch, [`Crews::set_life`]).
+    life: bool,
+    /// The view setting "crew look at you" is off ([`Crews::set_attention`]).
+    attention_off: bool,
 }
 
 impl std::fmt::Debug for Crews {
@@ -251,6 +258,23 @@ impl Crews {
     pub fn set_quick(&mut self, above: bool) {
         self.quick = above;
         self.cues.quick = above;
+    }
+
+    /// Crew life (the game's fidelity switch `crew_life`, an OpenSH+ extra; off by default):
+    /// the cues say so ([`CrewCues::life`], outside and in the rooms, recorded with the other
+    /// cues): men walk to and from their seats, tired men play their clips slower and the
+    /// faces show the moods. Off, men appear and go at their seats, clips play at speed 1 and
+    /// faces follow the graphs alone.
+    pub fn set_life(&mut self, on: bool) {
+        self.life = on;
+        self.cues.life = on;
+    }
+
+    /// The view setting "crew look at you" (on by default): the men's eyes turn to the view
+    /// and the graphs' `Camera` condition holds for a man the view looks at
+    /// ([`attend`]). Off, the eyes look ahead and nobody is looked at.
+    pub fn set_attention(&mut self, on: bool) {
+        self.attention_off = !on;
     }
 
     /// Takes in a batch of simulation events (orders, shocks, hits, shots).
@@ -305,6 +329,7 @@ impl Crews {
         let speaking = speech.map_or_else(Vec::new, |s| self.lips.speaking(vfs, s));
         self.cues = self.tracker.frame(dt, snap, speaking);
         self.cues.quick = self.quick;
+        self.cues.life = self.life;
         self.cues.clone()
     }
 
@@ -587,8 +612,8 @@ impl Crews {
     /// Records the frame ([`Self::record`]); when the figures are seen (surfaced, the boat
     /// not hidden, within [`CREW_RANGE`]) brings them up to the game's time, writes their
     /// bodies and faces and appends the visible ones to `out`. Figures not seen do no
-    /// animation work. The camera decides only which figures are drawn (and the player's
-    /// own place), never a pose.
+    /// animation work. The camera decides which figures are drawn (and the player's own
+    /// place) and gives the viewer attention ([`attend`]), never part of the recorded cues.
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -632,6 +657,8 @@ impl Crews {
         let socket = |f: &CrewFigure| -> Option<Mat4> {
             boat_socket(rest, f, mount_turn(&guns, None, f).0).map(|m| transform * m)
         };
+        let view = (!self.attention_off).then(|| (frame.camera.position, frame.camera.forward()));
+        attend(&mut b.crew, time, view, socket);
         // At a gun station: the mount looked from (the rig standing nearest the camera).
         let at_gun = matches!(frame.mode, ViewMode::DeckGun | ViewMode::Flak);
         let own_mount = at_gun
@@ -679,7 +706,8 @@ impl Crews {
 /// Brings outdoor figures (sockets `rest`, boat space) up to game time `time` from their
 /// recorded cues (`timeline`: walks, graphs, clips; a gun crew's clip at `value`, its gun's
 /// lay) and poses them there (`cues`: this frame's, for the faces). Takes nothing of the
-/// view: the camera never feeds the crew (`instructions/code-conventions.md`).
+/// view: the camera never feeds the recorded crew (`instructions/code-conventions.md`); the
+/// viewer attention comes after, outside the timeline ([`attend`]).
 fn bring_up(
     crew: &mut CrewSet,
     timeline: &mut CrewTimeline,
@@ -695,6 +723,22 @@ fn bring_up(
     };
     timeline.catch_up(crew, time, seat, None, value);
     timeline.pose(crew, time, cues);
+}
+
+/// The viewer attention of the drawn figures at game time `time` (after they were posed):
+/// `view` the drawn view's eye and direction (world space; `None`: the setting "crew look at
+/// you" off), `socket` a figure's socket in the world. Presentation only: the crew's
+/// recorded cues ([`CrewTimeline`]) never see it (`CrewSet::attend`).
+fn attend(
+    crew: &mut CrewSet,
+    time: f64,
+    view: Option<(Vec3, Vec3)>,
+    socket: impl Fn(&CrewFigure) -> Option<Mat4>,
+) {
+    crew.attend(time, |f| {
+        let (eye, forward) = view?;
+        crew::eyes::Viewer::in_socket(socket(f)?, eye, forward)
+    });
 }
 
 /// A boat's gun rigs with their lays and reload clips, at the figures' time (seconds of
@@ -864,7 +908,10 @@ mod tests {
         for i in 0..FRAMES {
             let time = 50.0 + f64::from(i) / 30.0;
             let manned = if i < 30 { [true, false] } else { [true, true] };
-            let mut cues = CrewCues::default();
+            let mut cues = CrewCues {
+                life: true,
+                ..CrewCues::default()
+            };
             if i == 140 {
                 cues.orders.push(crew::CrewOrder {
                     name: "CrashDive".into(),
@@ -906,5 +953,40 @@ mod tests {
         assert!(seen[1].1, "the second man came up");
         assert_eq!(state(&crews[1].0), seen);
         assert_eq!(state(&crews[2].0), seen);
+    }
+
+    /// The viewer attention never reaches the recorded cues: a bridge crew looked at every
+    /// frame and one with the setting off record the same timeline, and the men looked at
+    /// turn their eyes to the view within their limits.
+    #[test]
+    fn attention_is_not_recorded_and_the_setting_turns_it_off() {
+        let rest = [Mat4::from_translation(Vec3::new(0.5, 0.0, 1.0))];
+        let set = || CrewSet {
+            figures: vec![sample::figure(None, false)],
+        };
+        let mut on = (set(), CrewTimeline::default());
+        let mut off = (set(), CrewTimeline::default());
+        let world = Mat4::from_translation(Vec3::new(10.0, 2.0, -5.0));
+        let socket = |f: &CrewFigure| boat_socket(&rest, f, Mat4::IDENTITY).map(|m| world * m);
+        let eye = world.transform_point3(Vec3::new(0.5, -4.5, 1.0));
+        let view = (
+            eye,
+            (world.transform_point3(Vec3::new(0.5, 0.0, 1.0)) - eye).normalize(),
+        );
+        for i in 0..60 {
+            let time = 20.0 + f64::from(i) / 30.0;
+            let cues = CrewCues::default();
+            for (crew, timeline, v) in [
+                (&mut on.0, &mut on.1, Some(view)),
+                (&mut off.0, &mut off.1, None),
+            ] {
+                timeline.record(time, &cues, &[true]);
+                bring_up(crew, timeline, &rest, time, &cues, |_| None);
+                attend(crew, time, v, socket);
+            }
+        }
+        assert!(on.0.figures[0].runner.attention.looked_at, "looked at");
+        assert!(!off.0.figures[0].runner.attention.looked_at);
+        assert_eq!(format!("{:?}", on.1), format!("{:?}", off.1));
     }
 }

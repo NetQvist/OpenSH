@@ -29,6 +29,14 @@
 //!   graph moves on one step a tick, its clips counting as played at once.
 //! - **Faces** ([`face`]) and **lip-sync** ([`lips`]): expression and mouth morphs of the
 //!   head, blinking, the mouth from the voice line's lip-sync keys.
+//! - **Crew life** ([`CrewCues::life`], the OpenSH+ extra `crew_life`): men walking to and
+//!   from their seats ([`walk`]), a tired man's slower pace ([`TIRED_PACE`]) and the faces
+//!   of low morale and fatigue ([`face::mood_expression`], [`face::tired_lids`]). Without it
+//!   men appear and go at their seats, clips play at speed 1 and faces come from the graphs
+//!   alone.
+//! - **Viewer attention** ([`eyes`], [`CrewSet::attend`]): per drawn frame the eyes turn to
+//!   the viewer within the heads' limits and the graphs' `Camera` condition holds while the
+//!   viewer looks at the man; presentation only, never a recorded cue.
 
 pub mod eyes;
 pub mod face;
@@ -70,7 +78,7 @@ pub use parts::*;
 pub use roster::*;
 pub use stations::*;
 pub use timeline::{CREW_CATCH_UP, CREW_TICK, CrewTimeline, CrewWork};
-pub use walk::{Stride, WALK_CLIP, WALK_UPPER_CLIP, WALK_WAIST, Walk};
+pub use walk::{Stride, WALK_CLIP, WALK_SPEED, WALK_UPPER_CLIP, WALK_WAIST, Walk};
 
 use crate::AssetError;
 use crate::anim::{Clip, ClipBinding, Driver, Pose, Wrap, binding_key};
@@ -103,6 +111,7 @@ pub const BINOCULAR_FILES: [&str; 2] = [
 pub const FADE_SECONDS: f64 = 0.25;
 /// Most voice lines a figure keeps until they are taken ([`CrewFigure::take_said`]).
 const MAX_SAID: usize = 4;
-/// How much slower a worn-out man plays his clips (fraction of the pace lost at full
-/// fatigue; *guess*, the observer 2026-12-13: the men show their fatigue).
+/// How much slower a worn-out man plays his clips with crew life ([`CrewCues::life`];
+/// fraction of the pace lost at full fatigue; *guess*, the observer 2026-12-13: the men show
+/// their fatigue).
 pub const TIRED_PACE: f64 = 0.2;

@@ -219,6 +219,8 @@ impl CueRun {
                 }
             }
             Cue::Tired => {
+                // The tired pace and faces are crew life's (the OpenSH+ extra).
+                cues.life = true;
                 cues.moods = (0..12)
                     .map(|compartment| CompartmentMood {
                         compartment,

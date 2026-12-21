@@ -152,7 +152,7 @@ fn talking_holds_a_waiting_state() {
     );
 }
 
-/// Idle (0) → camera (1, `Camera on`: never taken) → back; a cheer on a hit; Prey (2) with a talk state (3)
+/// Idle (0) → camera (1, `Camera on`: only while the viewer looks at him) → back; a cheer on a hit; Prey (2) with a talk state (3)
 /// left by `TrueDebug`.
 fn reaction_graph() -> StateGraph {
     let mut b = b"\x00\x00\x00\x0fA;Bpump_x\x00".to_vec();
@@ -199,8 +199,8 @@ fn no_camera_reaction_outcomes_and_surface_shake() {
     let calm = CrewCues::default();
     let mut r = GraphRunner::new(5);
     assert_eq!(r.update(&g, &calm, st, true).clips, ["X_idle"]);
-    // `Camera on` never holds: the player's eye is no cue (the camera never feeds
-    // the world), so he stays idle however long the eye rests on him.
+    // `Camera on` holds only while the viewer attention says he is looked at (never
+    // here), so he stays idle.
     for _ in 0..5 {
         assert!(r.update(&g, &calm, st, false).clips.is_empty());
         assert_eq!(g.states[r.state].name, "Stalker_Idle");

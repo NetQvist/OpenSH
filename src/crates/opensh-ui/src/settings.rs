@@ -111,11 +111,15 @@ pub struct VideoSettings {
     pub resolution: Option<(u32, u32)>,
     /// OpenSH's own graphics options (the Graphics page, [`crate::screens::graphics`]).
     pub graphics: GraphicsOptions,
+    /// "Crew look at you" (OpenSH's own view setting, `[Video] CrewLook`; on by default):
+    /// the crew's eyes turn to the view and a man looked at turns to it where his graph
+    /// says so. Presentation only; not a game rule.
+    pub crew_look: bool,
 }
 
 impl Default for VideoSettings {
     /// The observed state (event camera, full screen and high textures on, vsync off,
-    /// particle density 100).
+    /// particle density 100); the crew looking at the view on.
     fn default() -> Self {
         VideoSettings {
             event_camera: true,
@@ -125,6 +129,7 @@ impl Default for VideoSettings {
             particle_density: 100,
             resolution: None,
             graphics: GraphicsOptions::default(),
+            crew_look: true,
         }
     }
 }

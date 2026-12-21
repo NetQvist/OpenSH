@@ -16,7 +16,11 @@ DefaultVoice` (German on OAE, German speech only, and GWX, English on stock), wi
 stock options, and the textures are never reduced (no lower mip levels or size caps);
 `Resolution=<w>x<h>` (OpenSH's own key, not the stock options value): the window's
 size, or the exclusive full-screen mode's, written only when set; `--width`/`--height` on
-the command line win at start, headless runs use only them; the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
+the command line win at start, headless runs use only them; `CrewLook` 0/1, OpenSH's own
+view setting "crew look at you", on by default: the crew's eyes turn to the view and a man
+it looks at turns to it where his graph says so, outside and in the rooms, applied at once;
+presentation only, never a game rule, `rendering/animation-crew.md`, "Viewer attention";
+the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Fidelity]` (OpenSH's
 own, the game rules below: `Profile`, `Escorts`, one line per switch set apart from the
 profile), `[Profile]`

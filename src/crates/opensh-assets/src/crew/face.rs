@@ -94,18 +94,19 @@ impl Blink {
     }
 }
 
-/// Morale (fraction of the maximum) below which a calm face looks scared (*guess*; the
-/// observer, 2026-12-13: faces show morale).
+/// Morale (fraction of the maximum) below which a calm face looks scared, with crew life
+/// (`CrewCues::life`; *guess*; the observer, 2026-12-13: faces show morale).
 pub const LOW_MORALE: f32 = 0.35;
-/// Fatigue (fraction of the maximum) from which the eyelids hang (*guess*; the observer,
-/// 2026-12-13: faces show fatigue).
+/// Fatigue (fraction of the maximum) from which the eyelids hang, with crew life
+/// (`CrewCues::life`; *guess*; the observer, 2026-12-13: faces show fatigue).
 pub const TIRED_FROM: f32 = 0.3;
 /// How far the lids hang at full fatigue (0 open .. 1 closed; *guess*).
 pub const TIRED_LIDS: f32 = 0.45;
 
-/// The expression a face shows: the graph's (`expression`, lower case) unless it is the
-/// calm one, which low morale turns scared (*our choice*: no happy face from morale alone,
-/// a fresh crew starts at its maximum; the graphs cheer on a hit).
+/// The expression a face shows with crew life (`CrewCues::life`; without it the graph's
+/// alone): the graph's (`expression`, lower case) unless it is the calm one, which low
+/// morale turns scared (*our choice*: no happy face from morale alone, a fresh crew starts
+/// at its maximum; the graphs cheer on a hit).
 pub fn mood_expression(expression: &str, morale: Option<f32>) -> &str {
     match morale {
         Some(m) if expression == "expressionnormal" && m < LOW_MORALE => "expressionscared",
@@ -113,7 +114,8 @@ pub fn mood_expression(expression: &str, morale: Option<f32>) -> &str {
     }
 }
 
-/// How far a tired man's eyelids hang (0..[`TIRED_LIDS`]).
+/// How far a tired man's eyelids hang with crew life (0..[`TIRED_LIDS`]; without it the
+/// lids follow the blinks alone).
 pub fn tired_lids(fatigue: f32) -> f32 {
     if !fatigue.is_finite() {
         return 0.0;
@@ -454,6 +456,30 @@ impl FaceKit {
     /// Bytes held.
     pub fn bytes(&self) -> usize {
         self.rigs.values().flatten().map(|r| r.bytes()).sum()
+    }
+}
+
+#[cfg(test)]
+impl FaceRig {
+    /// A face with one vertex and no morphs, the stock blink timing and no eyes (tests).
+    pub(crate) fn bare() -> FaceRig {
+        FaceRig {
+            node: "Face".into(),
+            mesh: Mesh {
+                id: opensh_formats::container::ObjectId(0),
+                unknown8: 0,
+                positions: vec![[0.0; 3]],
+                faces: Vec::new(),
+                uvs: Vec::new(),
+                uv_channels: Vec::new(),
+                normals: None,
+            },
+            slots: 1,
+            expressions: HashMap::new(),
+            speech: HashMap::new(),
+            blink: Blink::default(),
+            eyes: Vec::new(),
+        }
     }
 }
 

@@ -207,6 +207,8 @@ switches! {
     DeckWorkEnemyWatch = "deck_work_enemy_watch", Extra;
     /// Ports, foreign ports and supply ships alongside refit the boat in full (torpedoes, fuel, repairs, guns) and the patrol goes on.
     MidPatrolRefit = "mid_patrol_refit", Extra;
+    /// Crew life: men walk to and from their seats, tired men move slower and faces show the crew's morale and fatigue.
+    CrewLife = "crew_life", Extra;
 }
 
 impl Switch {
@@ -413,6 +415,7 @@ mod tests {
             ("hq_sinking_replies", Switch::HqSinkingReplies),
             ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
             ("mid_patrol_refit", Switch::MidPatrolRefit),
+            ("crew_life", Switch::CrewLife),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

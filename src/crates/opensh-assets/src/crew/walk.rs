@@ -1,5 +1,7 @@
-//! Men walking between stations (`documentation/rendering/animation-crew.md`, "Crew figures"):
-//! when the crew page moves men or a station is manned or left, figures walk on a straight
+//! Men walking between stations (`documentation/rendering/animation-crew.md`, "Crew figures"),
+//! part of crew life (`CrewCues::life`, the OpenSH+ extra `crew_life`; without it men appear
+//! and go at their seats, [`settle`]): when the crew page moves men or a station is manned
+//! or left, figures walk on a straight
 //! line between seats (*our choice*: the rooms and conning towers have no walk paths in
 //! the data, only the `DMY_Soclu…` seats). A man leaving one seat of a set while another
 //! seat of it is taken walks over to that seat and becomes its man; otherwise men come
@@ -10,16 +12,28 @@
 //! his station pose into it and back into the station's clip at the end, and turns to face
 //! the way he walks ([`Stride`]). That clip walks with the legs only: its arms stay out at
 //! the rest body's T-pose width. The kit grafts the upper body of a standing pose
-//! ([`WALK_UPPER_CLIP`]) onto its legs ([`graft`]).
+//! ([`WALK_UPPER_CLIP`]) onto its legs ([`graft`]). He walks at the speed the clip's planted
+//! feet slide back at ([`stride_speed`]), so the feet keep their place on the floor; the
+//! data's walking clip has no such stride (its feet never leave the floor), so men walk at
+//! [`WALK_SPEED`].
 
 use glam::{Mat4, Vec3};
 use opensh_core::angle::wrap_pi_shifted_f32;
 
-/// Walking speed (m/s; *guess*: an unhurried walk in a narrow boat).
+/// Walking speed when the walking clip's stride cannot be measured ([`stride_speed`]; m/s;
+/// *guess*: an unhurried walk in a narrow boat).
 pub const WALK_SPEED: f32 = 1.2;
+/// A body vertex within this height of the clip's lowest point stands on the floor
+/// ([`stride_speed`]; m, *ours*).
+pub const FOOT_PLANTED: f32 = 0.03;
+/// Measured walking speeds outside this range are not taken ([`stride_speed`]; m/s,
+/// *ours*: a clip whose feet barely slide marches in place).
+pub const STRIDE_SPEEDS: (f32, f32) = (0.3, 3.0);
 /// The walking clip: the deck-gun crew's first walk (`POS_88.anm`; the only walking clips
 /// in the data are that crew's `POS_88_mers1..3`, in all three sets). It walks in place
-/// over 2 s (the host moves the man). *Our choice* of the three.
+/// over 2 s (the host moves the man); its feet stay on the floor, shuffling in a 0.16 s
+/// cycle (*data*, the same in all three sets), so it gives no stride ([`stride_speed`]).
+/// *Our choice* of the three.
 pub const WALK_CLIP: &str = "POS_88_mers1";
 /// The standing pose whose upper body (arms down at the sides) the walking clip takes
 /// (`Ch_s2_id_c1`, a standing idle of the chief, arms hanging, in all three sets; its first
@@ -51,6 +65,9 @@ pub struct Stride {
     pub turn: f32,
     /// The walking clip played at the last update.
     pub walking: bool,
+    /// The speed he walks at (m/s): his walking clip's stride ([`stride_speed`]), else
+    /// [`WALK_SPEED`]; `None` until measured (`CrewSet::walk`).
+    pub speed: Option<f32>,
 }
 
 impl Stride {
@@ -142,8 +159,16 @@ impl Walk {
 
 /// One step of the figures of a set: `wanted` says who should be at his seat, `seats`
 /// where the seats are (host space; `None`: the figure cannot walk and appears or goes at
-/// once, e.g. a gun crew turning with its gun), `entry` where men come from and go to.
-pub fn step(walks: &mut [Walk], wanted: &[bool], seats: &[Option<Vec3>], entry: Vec3, dt: f32) {
+/// once, e.g. a gun crew turning with its gun), `speeds` how fast each walks (m/s; missing:
+/// [`WALK_SPEED`]), `entry` where men come from and go to.
+pub fn step(
+    walks: &mut [Walk],
+    wanted: &[bool],
+    seats: &[Option<Vec3>],
+    speeds: &[f32],
+    entry: Vec3,
+    dt: f32,
+) {
     let n = walks.len().min(wanted.len()).min(seats.len());
     // First update, and figures that cannot walk: placed at once.
     for i in 0..n {
@@ -215,8 +240,9 @@ pub fn step(walks: &mut [Walk], wanted: &[bool], seats: &[Option<Vec3>], entry: 
         };
     }
     // Walk on.
-    let step = if dt.is_finite() { dt.max(0.0) } else { 0.0 } * WALK_SPEED;
+    let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
     for i in 0..n {
+        let step = dt * speeds.get(i).copied().unwrap_or(WALK_SPEED);
         let Walk::Moving {
             from,
             to,
@@ -245,6 +271,77 @@ pub fn step(walks: &mut [Walk], wanted: &[bool], seats: &[Option<Vec3>], entry: 
             walks[j] = Walk::Here;
         }
     }
+}
+
+/// Ends every walk at once: a man on his way to his seat is there, one leaving is gone, and
+/// a man moved to another seat is at that seat (without crew life, `CrewCues::life`).
+pub fn settle(walks: &mut [Walk]) {
+    for i in 0..walks.len() {
+        let Walk::Moving {
+            arrive, hand_to, ..
+        } = walks[i]
+        else {
+            continue;
+        };
+        walks[i] = if arrive { Walk::Here } else { Walk::Away };
+        if let Some(j) = hand_to
+            && walks.get(j) == Some(&Walk::Waiting)
+        {
+            walks[j] = Walk::Here;
+        }
+    }
+    // A figure waiting for a man nobody brings any more is away.
+    for w in walks.iter_mut() {
+        if *w == Walk::Waiting {
+            *w = Walk::Away;
+        }
+    }
+}
+
+/// The speed (m/s) the walking clip carries a man at: how fast its planted feet slide back
+/// under the body, which walks in place (`frames`: the body's positions per baked frame,
+/// engine frame, up +Y; `times`: their times). Between two frames the vertices within
+/// [`FOOT_PLANTED`] of the clip's lowest point in both stand on the floor; their mean
+/// horizontal move, summed over the clip's frame pairs with a planted foot, over those
+/// pairs' time is the speed (*ours*): a foot that slides back while planted and is lifted
+/// forward gives the walk's speed, feet that only shuffle on the floor give none. `None`
+/// without such pairs or outside [`STRIDE_SPEEDS`] (the host walks at [`WALK_SPEED`] then).
+pub fn stride_speed(frames: &[Vec<Vec3>], times: &[f64]) -> Option<f32> {
+    let n = frames.first()?.len();
+    if frames.len() < 2 || times.len() != frames.len() || frames.iter().any(|f| f.len() != n) {
+        return None;
+    }
+    let ground = frames
+        .iter()
+        .flatten()
+        .map(|p| p.y)
+        .filter(|y| y.is_finite())
+        .fold(f32::INFINITY, f32::min);
+    if !ground.is_finite() {
+        return None;
+    }
+    let floor = ground + FOOT_PLANTED;
+    let (mut slide, mut time) = (glam::Vec2::ZERO, 0.0f32);
+    for (f, t) in frames.windows(2).zip(times.windows(2)) {
+        let dt = (t[1] - t[0]) as f32;
+        if !dt.is_finite() || dt <= 1e-4 {
+            continue;
+        }
+        let moves: Vec<glam::Vec2> = f[0]
+            .iter()
+            .zip(&f[1])
+            .filter(|(a, b)| a.y <= floor && b.y <= floor)
+            .map(|(a, b)| glam::Vec2::new(b.x - a.x, b.z - a.z))
+            .collect();
+        if moves.len() >= 3 {
+            slide += moves.iter().sum::<glam::Vec2>() / moves.len() as f32;
+            time += dt;
+        }
+    }
+    let v = (time > 0.0).then(|| slide.length() / time)?;
+    (STRIDE_SPEEDS.0..=STRIDE_SPEEDS.1)
+        .contains(&v)
+        .then_some(v)
 }
 
 /// The walking frames `walk` with the upper body of the standing pose `upper` (all in
@@ -350,20 +447,21 @@ mod tests {
     fn a_moved_man_walks_from_seat_to_seat() {
         let seats = [Some(Vec3::ZERO), Some(Vec3::new(2.4, 0.0, 0.0))];
         let mut w = [Walk::Unset; 2];
-        step(&mut w, &[true, false], &seats, Vec3::Z, 0.1);
+        step(&mut w, &[true, false], &seats, &[], Vec3::Z, 0.1);
         assert_eq!(w, [Walk::Here, Walk::Away]);
         // The crew page moves him: the first figure walks over, the second waits.
-        step(&mut w, &[false, true], &seats, Vec3::Z, 1.0);
+        step(&mut w, &[false, true], &seats, &[], Vec3::Z, 1.0);
         assert!(w[0].shown() && !w[1].shown());
         let at = w[0].position(Vec3::ZERO);
         assert!((at.x - WALK_SPEED).abs() < 1e-4, "{at}");
-        step(&mut w, &[false, true], &seats, Vec3::Z, 1.5);
+        step(&mut w, &[false, true], &seats, &[], Vec3::Z, 1.5);
         assert_eq!(w, [Walk::Away, Walk::Here]);
         // He leaves the set: walks to the entry and goes.
         step(
             &mut w,
             &[false, false],
             &seats,
+            &[],
             Vec3::new(2.4, 0.0, 1.2),
             0.5,
         );
@@ -372,9 +470,124 @@ mod tests {
             &mut w,
             &[false, false],
             &seats,
+            &[],
             Vec3::new(2.4, 0.0, 1.2),
             0.7,
         );
         assert_eq!(w[1], Walk::Away);
+    }
+    /// A synthetic walk in place: two feet of four sole vertices and a hip vertex, one step
+    /// cycle a second, each foot planted 60 % of it and sliding back at `v` meanwhile, swung
+    /// forward 10 cm up for the rest.
+    fn gait(v: f32) -> (Vec<Vec<Vec3>>, Vec<f64>) {
+        let foot = |phase: f32, side: f32| -> Vec<Vec3> {
+            let p = phase.rem_euclid(1.0);
+            let reach = v * 0.6 / 2.0;
+            let (x, lift) = if p < 0.6 {
+                (reach - v * p, 0.0)
+            } else {
+                let s = (p - 0.6) / 0.4;
+                (
+                    -reach + 2.0 * reach * s,
+                    0.1 * (s * std::f32::consts::PI).sin(),
+                )
+            };
+            [(0.0, 0.0), (0.2, 0.0), (0.0, 0.08), (0.2, 0.08)]
+                .iter()
+                .map(|(dx, dz)| Vec3::new(x + dx, -0.94 + lift, side + dz))
+                .collect()
+        };
+        let times: Vec<f64> = (0..=40).map(|i| f64::from(i) * 0.05).collect();
+        let frames = times
+            .iter()
+            .map(|&t| {
+                let t = t as f32;
+                let mut f = foot(t, -0.15);
+                f.extend(foot(t + 0.5, 0.15));
+                f.push(Vec3::new(0.0, 0.0, 0.0));
+                f
+            })
+            .collect();
+        (frames, times)
+    }
+
+    #[test]
+    fn the_walk_speed_comes_from_the_planted_feet() {
+        for v in [0.8, 1.3] {
+            let (frames, times) = gait(v);
+            let got = stride_speed(&frames, &times).expect("a stride");
+            assert!((got - v).abs() < 1e-3, "{got} vs {v}");
+        }
+        // Marching in place (no slide): not measured, the host keeps the guess.
+        let (frames, times) = gait(0.0);
+        assert_eq!(stride_speed(&frames, &times), None);
+        // Feet that shuffle back and forth on the floor (never lifted): no stride either.
+        let times: Vec<f64> = (0..=20).map(|i| f64::from(i) * 0.04).collect();
+        let shuffle: Vec<Vec<Vec3>> = (0..=20)
+            .map(|i| {
+                let x = if i % 2 == 0 { 0.1 } else { 0.3 };
+                (0..4)
+                    .map(|k| Vec3::new(x, -0.94, k as f32 * 0.05))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(stride_speed(&shuffle, &times), None);
+        assert_eq!(stride_speed(&frames[..1], &times[..1]), None);
+        assert_eq!(stride_speed(&frames, &times[..3]), None);
+    }
+
+    #[test]
+    fn settling_ends_every_walk_at_once() {
+        let mut w = [
+            Walk::Moving {
+                from: Vec3::ZERO,
+                to: Vec3::X,
+                done: 0.2,
+                arrive: true,
+                hand_to: None,
+            },
+            Walk::Moving {
+                from: Vec3::ZERO,
+                to: Vec3::X,
+                done: 0.2,
+                arrive: false,
+                hand_to: Some(2),
+            },
+            Walk::Waiting,
+            Walk::Waiting,
+            Walk::Here,
+        ];
+        settle(&mut w);
+        assert_eq!(
+            w,
+            [Walk::Here, Walk::Away, Walk::Here, Walk::Away, Walk::Here]
+        );
+    }
+
+    #[test]
+    fn each_man_walks_at_his_own_speed() {
+        let seats = [Some(Vec3::ZERO), Some(Vec3::ZERO)];
+        let mut w = [Walk::Unset; 2];
+        step(
+            &mut w,
+            &[false, false],
+            &seats,
+            &[0.5, 2.0],
+            Vec3::X * 10.0,
+            0.1,
+        );
+        step(
+            &mut w,
+            &[true, true],
+            &seats,
+            &[0.5, 2.0],
+            Vec3::X * 10.0,
+            1.0,
+        );
+        let at: Vec<f32> = w.iter().map(|x| x.position(Vec3::ZERO).x).collect();
+        assert!(
+            (at[0] - 9.5).abs() < 1e-4 && (at[1] - 8.0).abs() < 1e-4,
+            "{at:?}"
+        );
     }
 }

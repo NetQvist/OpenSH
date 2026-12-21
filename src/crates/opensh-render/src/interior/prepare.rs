@@ -32,6 +32,10 @@ impl InteriorView {
         self.instances.world = world;
         self.instances
             .update(self.pose.part_transforms(&self.interior.model), instances);
+        let view = input
+            .crew_attention
+            .then(|| (camera.position, camera.forward()));
+        self.attend_crew(input.time, world, view);
         self.place_crew(input.camera, world, instances);
         self.switch_materials(input.state, instances);
         // Glows turn their face to the eye.
@@ -117,6 +121,23 @@ impl InteriorView {
         self.timeline
             .catch_up(&mut self.crew, time, seat, None, |_| None);
         self.timeline.pose(&mut self.crew, time, &self.crew_cues);
+    }
+
+    /// The crew's viewer attention for the frame (after [`Self::catch_up_crew`]): `view` the
+    /// camera's eye and direction in the world (`None`: the setting off), the figures'
+    /// sockets room → `world`.
+    fn attend_crew(&mut self, time: f64, world: Mat4, view: Option<(Vec3, Vec3)>) {
+        if self.crew.figures.is_empty() {
+            return;
+        }
+        let nodes = self.pose.world();
+        self.crew.attend(time, |f| {
+            let (eye, forward) = view?;
+            let at_seat = *nodes.get(f.node)?;
+            let p = at_seat.w_axis.truncate();
+            let socket = world * Mat4::from_translation(f.position(p) - p) * at_seat;
+            opensh_assets::crew::eyes::Viewer::in_socket(socket, eye, forward)
+        });
     }
 
     /// Places the crew figures, posed by [`Self::catch_up_crew`], at their sockets (room →

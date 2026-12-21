@@ -137,6 +137,7 @@ fn render_room(
             share: args.flood,
             leaking: args.leaking,
         },
+        crew_attention: true,
     };
     let t2 = Instant::now();
     let prepared = view.prepare(&input, &mut instances);

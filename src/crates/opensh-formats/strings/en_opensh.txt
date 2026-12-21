@@ -244,6 +244,7 @@
 90557=Headquarters replies to sinkings
 90558=Deck work stops for a near enemy
 90559=Refit during a patrol
+90560=Crew life
 90570=The realistic vulnerability and sinking switches also scale the damage taken and the sinking time
 90571=Every depth-charge burst deafens the sonars and hydrophones near it for a while
 90572=The command room's crew efficiency scales diving and steering
@@ -264,6 +265,7 @@
 90587=Headquarters radios a line on each sinking: a new tonnage category of the patrol, a large single sinking, a wrong ship
 90588=Under the packs' deck-reload rule an enemy held near the boat stops the deck transfer and the crew secures the deck
 90589=Ports, foreign ports and supply ships alongside refit the boat in full (torpedoes, fuel, repairs, guns) and the patrol goes on
+90590=Men walk to and from their seats, tired men move slower and faces show the crew's morale and fatigue
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

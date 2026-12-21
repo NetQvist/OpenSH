@@ -212,7 +212,10 @@ five storage buffers per stage.
   watch officer scanning his outboard beam and turning back to rest the short way
   (`the_watch_officer_scans_outboard`), a man walking from seat to seat and out (`walk`), the walking clip faded in and out with the man facing his path and turning back (`walking_men_play_the_walk_clip_and_face_the_path`), the eye's gaze within its
   limits (`eyes`), masked morph frames, blinks and mouth shapes on a face, lip-sync keys and
-  the loudness envelope, `Camera on` never taken, torpedo outcomes, the surfaced shake standing in
+  the loudness envelope, crew life gating walks, tired pace and mood faces
+  (`crew_life_gates_walks_tired_pace_and_mood_faces`), the `Camera` condition following the
+  view, the eyes turning to it within their limits over `TargetToTarget` and the recorded
+  timeline left alone by the viewer attention, torpedo outcomes, the surfaced shake standing in
   for `Prey`, `TrueDebug`, compartment moods, mood faces and hanging lids, rank cells and patch composition, socket → station mapping,
   roster reading, assignment, morph decoding (with offset), baked-frame lookup.
   `opensh` (`world::crew::cues`): order names, shocks and the boat-state decay (surfaced:

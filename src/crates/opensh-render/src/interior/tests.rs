@@ -238,6 +238,8 @@ fn run_room(
                 time,
                 light_level: 1.0,
                 flood: RoomFlood::default(),
+                // The viewer attention is the camera's by design (tested in the crew).
+                crew_attention: false,
             };
             view.prepare(&input, &mut instances);
         }

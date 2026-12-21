@@ -340,6 +340,10 @@ pub struct InteriorInput<'a> {
     /// lamps flicker as the water reaches them (`documentation/rendering/interiors.md`,
     /// "Flood water").
     pub flood: RoomFlood,
+    /// The viewer attention (the view setting "crew look at you"): the crew's eyes turn to
+    /// the camera and a man it looks at takes his graph's `Camera` branches
+    /// (`opensh_assets::crew::CrewSet::attend`; presentation only, never a recorded cue).
+    pub crew_attention: bool,
 }
 
 /// What a frame of the interior needs besides its instances.

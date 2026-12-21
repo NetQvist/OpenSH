@@ -143,6 +143,9 @@ impl CrewFigure {
         if time.is_finite() {
             self.clock = Some(time);
         }
+        // "Looked at" holds only near the drawn frame that saw it (a catch-up after a
+        // while undrawn runs without it).
+        self.runner.attention.expire(time);
         // Above the data's `CharacterAnim` the clip on show plays out and holds, and the
         // graph moves on without new clips (`CrewCues::quick`); back at or below it the
         // graph's next clips start from the pose he holds.
@@ -201,8 +204,11 @@ impl CrewFigure {
                         Wrap::Loop.apply(time + self.phase, self.clips[p].0.duration());
                 }
             } else {
+                // A tired man's slower pace is crew life's (`CrewCues::life`); without it
+                // every clip plays at speed 1.
                 let fatigue = cues
                     .mood(self.station.compartment())
+                    .filter(|_| cues.life)
                     .map_or(0.0, |m| f64::from(m.fatigue).clamp(0.0, 1.0));
                 let dt = dt * (1.0 - TIRED_PACE * fatigue);
                 if quick {
@@ -255,7 +261,8 @@ impl CrewFigure {
     /// Poses the figure at `time` (at or a little after its last tick) from its state: the
     /// clip at its time plus the time since the tick, the cross-fade from its source clip,
     /// the turn and place between the tick before and the last ([`CrewFigure::turn`],
-    /// [`CrewFigure::position`]), the face from `cues` (who speaks, moods). Presentation
+    /// [`CrewFigure::position`]), the face from `cues` (who speaks; with crew life,
+    /// [`CrewCues::life`], the moods: low morale's scared face, tired lids). Presentation
     /// only: a crew not drawn is never posed.
     pub fn pose(&mut self, time: f64, cues: &CrewCues) {
         let since = match self.clock {
@@ -287,7 +294,7 @@ impl CrewFigure {
         self.pose_at(at);
         if let Some(face) = &self.figure.face {
             let speaking = cues.speaking(self.station);
-            let mood = cues.mood(self.station.compartment());
+            let mood = cues.mood(self.station.compartment()).filter(|_| cues.life);
             let expression = self.runner.expression.to_ascii_lowercase();
             self.face_state = Some(FaceState {
                 expression: face::mood_expression(&expression, mood.map(|m| m.morale)).to_string(),
@@ -595,14 +602,142 @@ impl CrewFigure {
         Vec3::new(d.x, 0.0, d.z).normalize_or_zero()
     }
 
-    /// Part transforms of the current pose in socket space (`model.parts` order).
+    /// Part transforms of the current pose in socket space (`model.parts` order), the
+    /// eyes turned by their gaze ([`eyes::Attention`]).
     pub fn part_transforms(&self) -> impl Iterator<Item = Mat4> + '_ {
-        // Up is −Z in socket space (the figure's root turns it upright).
-        let base = Mat4::from_rotation_z(-self.turn()) * self.figure.base;
+        let base = self.socket_base();
+        let model = &self.figure.model;
+        let turns = self.eye_turns();
         self.pose
-            .part_transforms(&self.figure.model)
-            .map(move |m| base * m)
+            .part_transforms(model)
+            .zip(&model.parts)
+            .map(move |(m, part)| {
+                let m = base * m;
+                match turns.iter().find(|(eye, _)| below(model, part.node, *eye)) {
+                    Some((_, r)) => *r * m,
+                    None => m,
+                }
+            })
     }
+
+    /// Figure model space → socket space with the figure's turn (up is −Z in socket space;
+    /// the figure's root turns it upright).
+    fn socket_base(&self) -> Mat4 {
+        Mat4::from_rotation_z(-self.turn()) * self.figure.base
+    }
+
+    /// An eye node's place and the way it looks (forward, up) now, in socket space: the
+    /// figure's way at rest (−Y, up −Z) carried through the node's own turn from its rest.
+    fn eye_frame(&self, node: usize) -> Option<(Vec3, Vec3, Vec3)> {
+        let model = &self.figure.model;
+        let now = self.socket_base() * *self.pose.world().get(node)?;
+        let rest = (self.figure.base * rest_world(model, node)?).inverse();
+        let forward = (now * rest)
+            .transform_vector3(Vec3::NEG_Y)
+            .try_normalize()?;
+        let up = (now * rest).transform_vector3(Vec3::NEG_Z);
+        let up = (up - forward * up.dot(forward)).try_normalize()?;
+        Some((now.w_axis.truncate(), forward, up))
+    }
+
+    /// The turn of each eye node by its gaze, about the eye's centre (socket space); eyes
+    /// looking straight ahead are left out.
+    fn eye_turns(&self) -> Vec<(usize, Mat4)> {
+        let gaze = self.runner.attention.gaze();
+        self.figure
+            .eyes
+            .iter()
+            .zip(gaze)
+            .filter(|(_, g)| **g != glam::Vec2::ZERO)
+            .filter_map(|((node, _), g)| {
+                let (at, forward, up) = self.eye_frame(*node)?;
+                Some((*node, eyes::turn_about(at, forward, up, *g)))
+            })
+            .collect()
+    }
+
+    /// Where the viewer sees the man's head (socket space): between his eyes, else his
+    /// head part, else the middle of his parts.
+    fn head_point(&self) -> Vec3 {
+        let eyes: Vec<Vec3> = self
+            .figure
+            .eyes
+            .iter()
+            .filter_map(|(n, _)| self.eye_frame(*n).map(|e| e.0))
+            .collect();
+        if !eyes.is_empty() {
+            return eyes.iter().sum::<Vec3>() / eyes.len() as f32;
+        }
+        let base = self.socket_base();
+        let parts: Vec<Mat4> = self
+            .pose
+            .part_transforms(&self.figure.model)
+            .map(|m| base * m)
+            .collect();
+        match self.figure.head.and_then(|h| parts.get(h)) {
+            Some(m) => m.w_axis.truncate(),
+            None => {
+                parts.iter().map(|m| m.w_axis.truncate()).sum::<Vec3>() / parts.len().max(1) as f32
+            }
+        }
+    }
+
+    /// The viewer attention for one drawn frame at game time `time` (after the figure was
+    /// posed there): whether `viewer` (the drawn view in the figure's socket space; `None`:
+    /// no attention, the setting off) looks at him, for his graph's `Camera` condition at
+    /// the next ticks, and his eyes' gaze: at the viewer within each eye's limits while his
+    /// graph's eye target is the viewer, else ahead, easing between the two over the eyes'
+    /// `TargetToTarget` ([`eyes::Attention::ease`]). Presentation only: never part of the
+    /// recorded cues ([`CrewTimeline`]).
+    pub fn attend(&mut self, time: f64, viewer: Option<eyes::Viewer>) {
+        let looked_at = viewer.is_some_and(|v| v.looks_at(self.head_point()));
+        let aiming = viewer.is_some() && self.runner.attention.target == eyes::EyeTarget::Viewer;
+        let aims: Vec<(glam::Vec2, f32)> = self
+            .figure
+            .eyes
+            .iter()
+            .map(|(node, eye)| {
+                let aim = viewer
+                    .filter(|_| aiming)
+                    .zip(self.eye_frame(*node))
+                    .and_then(|(v, (at, forward, up))| eyes::gaze_to(at, forward, up, v.eye))
+                    .map_or(glam::Vec2::ZERO, |g| eye.clamp(g));
+                (aim, eye.shift)
+            })
+            .collect();
+        let a = &mut self.runner.attention;
+        a.see(time, looked_at);
+        a.ease(time, aiming, &aims);
+    }
+}
+
+/// A node's rest transform in model space (its parents' rest transforms composed).
+fn rest_world(model: &Model, node: usize) -> Option<Mat4> {
+    let mut n = model.nodes.get(node)?;
+    let mut m = n.local;
+    for _ in 0..model.nodes.len() {
+        match n.parent {
+            Some(p) => {
+                n = model.nodes.get(p)?;
+                m = n.local * m;
+            }
+            None => return Some(m),
+        }
+    }
+    None
+}
+
+/// Whether node `node` is `of` or below it.
+fn below(model: &Model, node: usize, of: usize) -> bool {
+    let mut n = Some(node);
+    for _ in 0..=model.nodes.len() {
+        match n {
+            Some(k) if k == of => return true,
+            Some(k) => n = model.nodes.get(k).and_then(|x| x.parent),
+            None => return false,
+        }
+    }
+    false
 }
 
 /// Weight of the new pose `elapsed` seconds into a cross-fade (smooth step).
@@ -699,12 +834,22 @@ impl CrewSet {
 
     /// Advances every figure on duty to `time` ([`CrewFigure::tick`]; no posing), after
     /// changing the bridge's set where the game wants the other one ([`Self::set_storm`]).
+    /// Without crew life ([`CrewCues::life`]) nobody walks: a man sent to or from his seat
+    /// is there, or gone, at once ([`walk::settle`]).
     pub fn tick(
         &mut self,
         time: f64,
         cues: &CrewCues,
         values: impl Fn(&CrewFigure) -> Option<f32>,
     ) {
+        if !cues.life {
+            let mut walks: Vec<Walk> = self.figures.iter().map(|f| f.walk).collect();
+            walk::settle(&mut walks);
+            for (f, w) in self.figures.iter_mut().zip(walks) {
+                f.walk = w;
+                f.stride.heading = None;
+            }
+        }
         self.change_bridge_set(time);
         for f in &mut self.figures {
             if f.runner.on_duty() {
@@ -769,6 +914,16 @@ impl CrewSet {
     pub fn pose(&mut self, time: f64, cues: &CrewCues) {
         for f in self.figures.iter_mut().filter(|f| f.runner.on_duty()) {
             f.pose(time, cues);
+        }
+    }
+
+    /// The viewer attention of every figure on duty for one drawn frame at `time`, after
+    /// [`Self::pose`] ([`CrewFigure::attend`]): `viewer` gives the drawn view in a figure's
+    /// socket space (`None`: no attention).
+    pub fn attend(&mut self, time: f64, viewer: impl Fn(&CrewFigure) -> Option<eyes::Viewer>) {
+        for f in self.figures.iter_mut().filter(|f| f.runner.on_duty()) {
+            let v = viewer(f);
+            f.attend(time, v);
         }
     }
 
@@ -839,14 +994,54 @@ impl CrewSet {
             let placed: Vec<Vec3> = seats.iter().flatten().copied().collect();
             placed.iter().sum::<Vec3>() / placed.len().max(1) as f32
         });
+        self.measure_strides();
+        let speeds: Vec<f32> = self
+            .figures
+            .iter()
+            .map(|f| f.stride.speed.unwrap_or(WALK_SPEED))
+            .collect();
         let mut walks: Vec<Walk> = self.figures.iter().map(|f| f.walk).collect();
-        walk::step(&mut walks, wanted, &seats, entry, dt as f32);
+        walk::step(&mut walks, wanted, &seats, &speeds, entry, dt as f32);
         for (f, w) in self.figures.iter_mut().zip(walks) {
             f.walk = w;
             f.stride.heading = match (f.stride.rest, w.direction()) {
                 (Some(rest), Some(dir)) => Stride::heading_for(rest, dir),
                 _ => None,
             };
+        }
+    }
+
+    /// Gives each figure not measured yet the speed its walking clip's stride carries a
+    /// man at ([`walk::stride_speed`]; [`WALK_SPEED`] when it cannot be measured), once per
+    /// clip.
+    fn measure_strides(&mut self) {
+        let mut known: Vec<(Arc<BakedClip>, f32)> = Vec::new();
+        for f in &mut self.figures {
+            if f.stride.speed.is_some() {
+                continue;
+            }
+            let Some(clip) = f
+                .stride
+                .clip
+                .and_then(|k| f.clips.get(k))
+                .map(|c| c.0.clone())
+            else {
+                f.stride.speed = Some(WALK_SPEED);
+                continue;
+            };
+            let speed = match known.iter().find(|(c, _)| Arc::ptr_eq(c, &clip)) {
+                Some(&(_, v)) => v,
+                None => {
+                    let frames: Option<Vec<Vec<Vec3>>> =
+                        (0..clip.bodies.len()).map(|i| clip.positions(i)).collect();
+                    let v = frames
+                        .and_then(|fr| walk::stride_speed(&fr, &clip.times))
+                        .unwrap_or(WALK_SPEED);
+                    known.push((clip.clone(), v));
+                    v
+                }
+            };
+            f.stride.speed = Some(speed);
         }
     }
 

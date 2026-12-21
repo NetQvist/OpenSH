@@ -413,6 +413,8 @@ impl CueTracker {
                 .and_then(|p| p.crew.as_ref())
                 .map_or_else(Vec::new, men),
             quick: false,
+            // Set by `Crews::frame_cues` from the game's fidelity setting.
+            life: false,
         }
     }
 

@@ -7,7 +7,8 @@ impl Shell {
     /// new mission, patrol or career (the launch carries the realism, `Launch::load_with`
     /// the fidelity; a running game and a loaded save keep theirs), and a lobby this
     /// machine hosts takes the game rules at once; particle density applies at once, the
-    /// keyboard language too (the key table is read again).
+    /// keyboard language too (the key table is read again), and "crew look at you" (the
+    /// viewer attention, outside and in the rooms).
     pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -21,6 +22,8 @@ impl Shell {
         }
         if let Some(g) = self.game.as_mut() {
             g.scene.event_cam_option = s.video.event_camera;
+            g.scene.crews.set_attention(s.video.crew_look);
+            g.scene.interiors.set_crew_attention(s.video.crew_look);
             g.scene.underwater_visibility = s.video.graphics.underwater_visibility;
             g.scene
                 .interiors

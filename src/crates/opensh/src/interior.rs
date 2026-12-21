@@ -157,6 +157,8 @@ pub struct Interiors {
     /// The graphics option "Flood water" is off: the rooms stay dry and their lamps steady
     /// ([`Self::set_flood_water`]).
     dry: bool,
+    /// The view setting "crew look at you" is off ([`Self::set_crew_attention`]).
+    crew_attention_off: bool,
     /// The boat's damage over game time for the rooms' reactions ([`Self::on_events`]).
     reaction_log: ReactionLog,
     /// A jolt (collision, hard grounding) was counted since the last [`Self::record`].
@@ -205,6 +207,13 @@ impl Interiors {
     /// compartments' flooding (`opensh_present::room_flood`); off, they stay dry.
     pub fn set_flood_water(&mut self, on: bool) {
         self.dry = !on;
+    }
+
+    /// The view setting "crew look at you" (on by default): the rooms' men turn their eyes
+    /// to the eye's view and take their graphs' `Camera` branches while it looks at them
+    /// (`opensh_render::InteriorInput::crew_attention`; presentation only).
+    pub fn set_crew_attention(&mut self, on: bool) {
+        self.crew_attention_off = !on;
     }
 
     /// The place shown, if any.
@@ -742,6 +751,7 @@ impl Interiors {
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
         self.hull = hull;
         let dry = self.dry;
+        let crew_attention = !self.crew_attention_off;
         let camera = self.drawn_camera(self.rooms.get(self.shown?)?);
         let l = self.shown_mut()?;
         let flood = if dry {
@@ -759,6 +769,7 @@ impl Interiors {
                 // The lamp flicker the room's graphs play (1 without).
                 light_level: l.effects.light_level(time),
                 flood,
+                crew_attention,
             },
             &mut l.instances,
         );
