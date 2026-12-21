@@ -29,11 +29,13 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   same components.
 - **Visual sensors:** what a target shows (silhouette, top, its light) and
   the observer's eye terms are computed once per tick instead of once per pair; a pair
-  beyond its eye's band and horizon (squared distance first) skips the exact rule. Both are exact. A held contact in sight is re-evaluated every 5 ticks
-  (`HELD_RECHECK_TICKS`, staggered by observer and target) and kept in sight in between:
-  its loss is noticed at most 0.2 s late against the 60 s it is kept anyway. Contacts being
-  gained are evaluated every tick (detection times unchanged). In a convoy by day nearly
-  every pair is in sight, so the re-check carries most of the gain.
+  beyond its eye's band and horizon (squared distance first) skips the exact rule. Both are exact. A contact the
+  player's watch holds in sight is re-evaluated every 5 ticks (`HELD_RECHECK_TICKS`,
+  staggered by observer and target) and kept in sight in between: its loss is noticed at
+  most 0.2 s late against the 60 s it is kept anyway. Contacts being gained are evaluated
+  every tick (detection times unchanged). An enemy eye looks at its rounds only (about once
+  a second), at its held contacts too, and keeps them in between. In a convoy by day nearly
+  every pair is in sight, so the two carry most of the gain.
 - **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
   no set is cloned per tick; target velocities and disturbed water once per tick. Exact.
 - **Spatial broad phase** (`broad`): no pairwise query loops over every pair. A

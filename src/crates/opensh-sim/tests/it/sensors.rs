@@ -145,6 +145,29 @@ fn contact_lost_after_decay_and_reacquired_quickly() {
     assert!(again - back < 0.5, "re-acquired after {} s", again - back);
 }
 
+/// An enemy eye looks at the contact it holds again at every one of its rounds: a boat that
+/// goes under is caught by none after it, so the contact is gone by the first round 3 s
+/// after the last catch, whenever the boat vanished.
+#[test]
+fn an_enemy_eye_looks_at_a_held_contact_at_every_round() {
+    for k in 0..12 {
+        let (mut state, boat, merchant) = scenario(2000.0, 0.0);
+        let mut events = Vec::new();
+        run(&mut state, 60.0 + 0.35 * f64::from(k), &mut events);
+        assert!(state.sensors.holds(merchant, boat), "held at the start");
+        events.clear();
+        let gone = state.tick.seconds();
+        for _ in 0..200 {
+            state.bodies[boat.index()].position.y = -60.0;
+            step(&mut state, &[], &mut events);
+        }
+        let lost = first(&events, false, merchant, boat).expect("lost") - gone;
+        // The last catch up to one round (1.3 s) before she vanished, the loss noticed at
+        // the round that ends up to 1.3 s after the 3 s.
+        assert!((1.6..=4.4).contains(&lost), "run {k}: lost after {lost} s");
+    }
+}
+
 #[test]
 fn periscope_rule() {
     // At periscope depth (reference point 6 m down: keel 11.8 m) with the periscope down the

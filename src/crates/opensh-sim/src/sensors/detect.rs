@@ -654,7 +654,7 @@ fn round_draw(seed: u64, tick: Tick, unit: UnitId) -> f64 {
 }
 
 /// The ticks a round of `length` seconds lasts (at least one).
-fn round_ticks(length: f64) -> u64 {
+pub(crate) fn round_ticks(length: f64) -> u64 {
     ((length / DT).round() as u64).max(1)
 }
 

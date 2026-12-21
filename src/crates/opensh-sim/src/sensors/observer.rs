@@ -35,12 +35,15 @@ pub(super) fn observe(
             Some(track) => track,
             None => fresh.insert(Track::default()),
         };
-        // A held contact in sight between its re-evaluations (and an enemy eye's between
-        // its rounds) stays in sight.
-        let kept = track.held
-            && track.in_view
-            && eye_terms.is_some()
-            && (waiting || !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS));
+        // A held contact in sight stays in sight between the looks at it: an enemy eye's
+        // between its rounds (at every round it looks again), the watch's between its
+        // re-evaluations.
+        let between_looks = if ob.ai_observer {
+            waiting
+        } else {
+            !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS)
+        };
+        let kept = track.held && track.in_view && eye_terms.is_some() && between_looks;
         if kept {
             track.last_seen = tick;
             track.last_position = tb.position;
@@ -465,6 +468,12 @@ fn follow(
             });
         }
         return;
+    }
+    // An enemy eye last caught a contact it kept in view at the round before this one: its
+    // grace counts from there, as every enemy sensor's does.
+    if let Some(length) = ob.round.filter(|_| track.held && track.in_view) {
+        let caught = Tick(tick.0.saturating_sub(detect::round_ticks(length)));
+        track.last_seen = track.last_seen.min(caught);
     }
     track.in_view = false;
     match in_sight {

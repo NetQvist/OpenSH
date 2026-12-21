@@ -83,11 +83,12 @@ const SHIP_SILHOUETTE: f64 = 0.4;
 /// value is missing ([`VisualConfig::aircraft_range`]): stock's `AI_Visual` set
 /// (`AI_Sensors.dat`, `MaxRange` 8000).
 pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
-/// A held contact in sight is re-evaluated every this many ticks (staggered by observer and
-/// target), and taken as still in sight in between: a contact leaving sight is noticed up to
-/// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
-/// gained are evaluated every tick, so detection times are unchanged. Performance only
-/// (`documentation/simulation/performance.md`, "Performance").
+/// A contact the player's watch holds in sight is re-evaluated every this many ticks
+/// (staggered by observer and target), and taken as still in sight in between: a contact
+/// leaving sight is noticed up to 0.2 s late, against the 60 s it is kept out of sight
+/// (`Contacts.cfg`). Contacts being gained are evaluated every tick, so detection times are
+/// unchanged. Performance only (`documentation/simulation/performance.md`, "Performance"). An
+/// enemy eye looks at its held contacts again at every one of its rounds.
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
 /// The light a hull above the water is seen by at night, at least, by the shore defences'
@@ -238,8 +239,8 @@ struct Track {
     last_velocity: DVec3,
     /// When the contact was last lost, if ever.
     lost_at: Option<Tick>,
-    /// In sight at the last evaluation (a held contact is re-evaluated every
-    /// [`HELD_RECHECK_TICKS`]).
+    /// In sight at the last evaluation (the watch's held contact is re-evaluated every
+    /// [`HELD_RECHECK_TICKS`], an enemy eye's at its rounds).
     in_view: bool,
     /// The mean seconds to gain the contact at the present rate (one over the rate), while
     /// the target is in reach and not held (`None` otherwise). Saved with the track, so a
