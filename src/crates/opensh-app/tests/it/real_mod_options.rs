@@ -433,8 +433,9 @@ fn real_mod_options_oae_conflicts_follow_the_order() {
         (first + 1, &[first][..])
     );
     assert_eq!(layered.read(music).unwrap(), oae_bytes(&youtube));
-    // Both replace the data's music list.
-    assert_eq!(layered.overrides_of_layer(first).len(), 1);
+    // Both supply the music list; the later wins it, so the lower one has
+    // no visible override left (it stays in the file's shadowed list).
+    assert_eq!(layered.overrides_of_layer(first).len(), 0);
     assert_eq!(layered.overrides_of_layer(first + 1).len(), 1);
     // The player's order: the film music above; it wins now.
     let turned = [youtube, boot];
