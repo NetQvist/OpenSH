@@ -129,6 +129,12 @@ tunables! {
     /// How many times slower ships sink with Realistic ship sinking time on, when the extra realistic_damage_factors is on.
     RealisticSinkingFactor = "damage.realistic_sinking_factor",
         crate::damage::ship::REALISTIC_SINKING_FACTOR, 1.0, 10.0, "x", Guess;
+    /// A lost ship's hull opens to the sea: each compartment takes a hole of this share of its length × the beam at the keel.
+    LostHullOpening = "damage.lost_hull_opening",
+        crate::damage::ship::LOST_OPENING, 0.0, 0.05, "x", OurFit;
+    /// Each half of a ship broken in two takes the sea at its broken end through this share of beam × draught.
+    HalfOpening = "damage.half_opening",
+        crate::damage::keel::halves::HALF_OPENING, 0.0, 0.5, "x", OurFit;
     /// The share of her hit points a short hull's damage must reach for a contact hit amidships to break her in two.
     GirderShare = "damage.girder_share",
         crate::damage::ship::GIRDER_SHARE, 0.05, 1.0, "x", Guess;

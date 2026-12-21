@@ -63,12 +63,43 @@ fn heel_and_trim(s: &ShipVisual<'_>, half: HullHalf) -> (f32, f32) {
     )
 }
 
+/// The break-up's times scale with the hull's length; the observed merchant's are kept.
+#[test]
+fn break_up_times_scale_with_the_hull() {
+    assert_eq!(breakup::time_scale(breakup::REFERENCE_LENGTH), 1.0);
+    assert!((breakup::time_scale(4.0 * breakup::REFERENCE_LENGTH) - 2.0).abs() < 1e-6);
+    assert_eq!(breakup::time_scale(1.0), 0.5);
+    assert_eq!(breakup::time_scale(0.0), 1.0);
+    // A hull a quarter the length has broken up in half the time.
+    let short = |t: f32| ShipVisual {
+        hull: HullBox {
+            length: 0.25 * breakup::REFERENCE_LENGTH,
+            ..hull()
+        },
+        break_z: 0.0,
+        ..ship(Some(ShipLoss::BreakInTwo), t, Mat4::IDENTITY)
+    };
+    let long = |t: f32| ShipVisual {
+        hull: HullBox {
+            length: breakup::REFERENCE_LENGTH,
+            ..hull()
+        },
+        break_z: 0.0,
+        ..ship(Some(ShipLoss::BreakInTwo), t, Mat4::IDENTITY)
+    };
+    let (a, b) = (short(10.0).half_poses(), long(20.0).half_poses());
+    let roll = |m: Mat4| m.transform_vector3(Vec3::Y).x;
+    assert!((roll(a.fore) - roll(b.fore)).abs() < 1e-5);
+}
+
 #[test]
 fn broken_halves_follow_the_observed_break_up() {
+    // The test hull's times scaled back to the observed merchant's.
+    let k = breakup::time_scale(hull().length);
     for seed in [7, 8, 11, 12] {
         let at = |t: f32| ShipVisual {
             seed,
-            ..ship(Some(ShipLoss::BreakInTwo), t, Mat4::IDENTITY)
+            ..ship(Some(ShipLoss::BreakInTwo), k * t, Mat4::IDENTITY)
         };
         let s = at(0.0);
         assert!(s.is_broken());

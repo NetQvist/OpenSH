@@ -337,4 +337,16 @@ pub mod breakup {
     pub const CAPSIZED_SINKS: (f32, f32) = (44.0, 70.0);
     /// By then both halves are under water (seconds after the loss).
     pub const GONE_TIME: f32 = CAPSIZED_SINKS.1;
+    /// The length of the observed merchant the times above are set by (m: the stock C2's).
+    pub const REFERENCE_LENGTH: f32 = 140.5;
+    /// The scale of every break-up time for a hull `length` metres long: √(length /
+    /// [`REFERENCE_LENGTH`]) (a hull's motions go as the root of its size), within 0.5..2
+    /// (*our fit*). The observed merchant keeps her times.
+    pub fn time_scale(length: f32) -> f32 {
+        if length > 0.0 {
+            (length / REFERENCE_LENGTH).sqrt().clamp(0.5, 2.0)
+        } else {
+            1.0
+        }
+    }
 }

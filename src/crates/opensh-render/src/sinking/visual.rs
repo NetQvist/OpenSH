@@ -39,7 +39,7 @@ impl ShipVisual<'_> {
     /// The motion of `half` (see [`breakup`]).
     fn half_motion(&self, half: HullHalf) -> HalfMotion {
         use breakup::*;
-        let t = self.since_loss.max(0.0);
+        let t = self.since_loss.max(0.0) / time_scale(self.hull.length);
         let h = &self.hull;
         let (bow, stern) = h.ends();
         let (len, end) = match half {

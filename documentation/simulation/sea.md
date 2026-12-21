@@ -124,7 +124,10 @@ The result is an **offset on the calm-water pose**: `Body` keeps the pose physic
 integrate (depth, surfaced/submerged, hit boxes, sensors read it), `PhysicsState::waves(id)`
 returns the offset (`WavePose`) and the water at midship, and `Snapshot::capture` adds the
 offset to `UnitView` `position.y`, `pitch` and `roll`. `PlayerView::keel_depth` stays the
-calm depth. No offset while damage owns the pose (a sinking unit, a flooding ship).
+calm depth. A ship rides the sea on her buoyant body's pose while she floats, flooding or
+lost; once her deck amidships is under the calm sea the motion dies out of her with its own
+damping (`damage-ships.md`, Buoyant body). No offset on a lost boat (her founder motion owns
+her pose).
 
 Numbers, stock classes from the data, stopped, head sea, bow-quartering sea (45° off the
 bow) and beam sea, seed 11, 240 s after 60 s, the mission sea, the hull meeting the drawn sea

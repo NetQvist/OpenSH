@@ -174,8 +174,12 @@ fn a_contact_hit_floods_one_side_and_she_settles_listing() {
     let p = plan();
     assert!((held(&p, &z) - 0.36 * z[1].fill).abs() < 1e-12);
     assert_eq!(run(&mut state, id, 300.0), None);
-    let posture = state.damage.posture(id).unwrap();
-    assert!(posture.list > 0.0 && posture.sinkage > 0.0, "{posture:?}");
+    // Her water weighs on her body to starboard (the body lists her, `physics::ship_body`).
+    let loads = state.damage.ship_load(id).unwrap().loads;
+    assert!(
+        loads.moment_across() > 0.0 && loads.mass() > 0.0,
+        "{loads:?}"
+    );
     assert!(state.damage.flooding(id) > 0.0);
 }
 

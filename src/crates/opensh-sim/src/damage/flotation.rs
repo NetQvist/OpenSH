@@ -466,6 +466,10 @@ pub fn land(zones: &mut [ZoneWater], dt: f64) {
     }
 }
 
+/// The window about the seam of a hull without bounds (no length known) within which a
+/// blast can break her in two (m; *reference*).
+pub const SEAM_WINDOW_UNBOUNDED: f64 = 0.3;
+
 /// What a blast left on a hull, for the test whether she breaks in two ([`break_odds`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Strain {
@@ -482,17 +486,20 @@ pub struct Strain {
 }
 
 /// The chance (0..1) that `s` breaks a hull of `length` m whose halves meet at `seam` in
-/// two. Only a load of 10 or more, from a burst below the waterline within a tenth of the
-/// length of the seam, on a hull not yet settled past [`BREAK_DEPTH_LIMIT`], can break her;
-/// the chance is a tenth of the load per unit of effect, raised by the spent share and
-/// falling to nothing a tenth of the length from the seam.
+/// two (*reference*). Only a load of 10 or more, from a burst below the waterline within a
+/// tenth of the length of the seam ([`SEAM_WINDOW_UNBOUNDED`] where the length is unknown),
+/// on a hull not yet settled past [`BREAK_DEPTH_LIMIT`], can break her; the chance is a
+/// tenth of the load per unit of effect, raised by the spent share and falling to nothing
+/// at the window's edge.
 pub fn break_odds(s: &Strain, seam: f64, length: f64) -> f64 {
-    let reachable = s.load >= 10.0
-        && s.at.y <= 0.0
-        && s.settled <= BREAK_DEPTH_LIMIT
-        && s.effect > 0.0
-        && length > 0.0;
-    let off = (s.at.z - seam).abs() / length.max(1e-9);
+    let reachable =
+        s.load >= 10.0 && s.at.y <= 0.0 && s.settled <= BREAK_DEPTH_LIMIT && s.effect > 0.0;
+    let window = if length > 0.0 {
+        0.1 * length
+    } else {
+        SEAM_WINDOW_UNBOUNDED
+    };
+    let off = 0.1 * (s.at.z - seam).abs() / window;
     if !reachable || off > 0.1 {
         return 0.0;
     }
@@ -1145,5 +1152,9 @@ mod tests {
         assert_eq!(break_odds(&settled(1.01), 0.0, 140.0), 0.0);
         // The chance holds at 1 for a great load.
         assert_eq!(break_odds(&strain(low, 1e6), 0.0, 140.0), 1.0);
+        // Without bounds the window is 0.3 m about the seam.
+        let at = |z: f64| break_odds(&strain(DVec3::new(0.0, -3.0, z), 1e6), 0.0, 0.0);
+        assert_eq!(at(0.2), 1.0);
+        assert_eq!(at(0.31), 0.0);
     }
 }

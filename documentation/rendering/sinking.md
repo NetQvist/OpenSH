@@ -39,14 +39,19 @@ What it draws:
 Hull halves: `is_broken()`, `half_poses()` → `HalfPoses { fore, aft }`,
 `half_motion(half)` → `HalfMotion { pitch, roll, offset }`, `capsizing_half()` (seeded),
 `part_pose(model_z)` for a part by where it is. The break-up is closed
-form in `since_loss` and `seed` (constants in `sinking::breakup`, *tuning*): the halves part along the hull (3 % of the length, over 10 s from 6 s), each
+form in `since_loss` and `seed` (constants in `sinking::breakup`, *tuning*), its times set
+by the observed merchant (a C2, 140.5 m, `breakup::REFERENCE_LENGTH`) and scaled for every
+other hull by √(length / 140.5) within 0.5..2 (`breakup::time_scale`, *our fit*: a hull a
+quarter as long breaks up in half the time). For the observed merchant: the halves part along the hull (3 % of the length, over 10 s from 6 s), each
 turning about its own centre; by 30 s they lie over 30° to opposite sides (over 12 s); one
 half (the seeded `capsizing_half`) then rolls over to 175° between 15 and 27 s and shows its
 red underside, trims 40° by its broken end between 22 and 34 s so that its other end stands
 high out of the water, and goes under between 44 and 70 s; the
 other trims 45° broken end down between 13 and 26 s and goes under between 18 and 34 s; by
-70 s both are gone (the sim body, level for 70 s, then goes down, `simulation/damage.md`
-"Damage", keel). A broken ship splits into bow and stern halves only; burning pieces beside
+70 s both are gone. The simulation steps the halves as buoyant bodies of their own and keeps
+the ship's reference point level where she broke until both have gone
+(`simulation/damage-ships.md`, "Sinking motion"); the drawn halves follow the closed form, not
+those bodies. A broken ship splits into bow and stern halves only; burning pieces beside
 them are wreckage thrown out by the blast trailing fire and smoke and, later, fire on the
 water: OpenSH draws burning
 wreckage from big explosions ("Effects", explosion fragments) and the burning oil a keel

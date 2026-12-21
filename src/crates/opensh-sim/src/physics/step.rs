@@ -6,9 +6,18 @@ use handling::HullSteer;
 
 /// A surface ship's step: her engines ([`step_ship_engine`]), the rudder at the ship's rate
 /// set by the course helmsman with her own response or held ([`step_rudder`]), the turn and
-/// the way it costs from her steering forces ([`ship_turn`]), the move and the heel.
+/// the way it costs from her steering forces ([`ship_turn`]), the move, then her buoyant
+/// body ([`ship_body::step_ship`]: heave, trim and list, the turn's heel among them). A lost ship
+/// (`hurt.sinking`) has her engines stopped and her rudder amidships: she carries her way
+/// off by her own resistance while her body takes her down.
 pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     init_row(row, body, &p.telegraph, p.max_speed(), 0.0);
+    if hurt.sinking {
+        row.helm.telegraph = EngineOrder::Stop;
+        row.helm.ordered_speed = None;
+        row.helm.ordered_course = None;
+        row.rudder_order = 0.0;
+    }
     let handling = Handling::for_ship(p);
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
@@ -30,15 +39,21 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
     if let Some(steer) = &handling.forces {
         ship_turn(p, steer, &dynamics, row, body, hurt.steering);
     }
-    // Surface ships have no heave here: height belongs to damage (flooding, sinking).
+    // The body moves her up and down ([`ship_body::step_ship`]).
     advance(body, false);
-    if !(hurt.sinking || hurt.flooding) {
-        body.pitch = model::lag(body.pitch, 0.0, model::PITCH_TAU, DT);
-        let steady = handling.steady_rate(row.helm.rudder, body.speed, p.hull.length, false);
-        match row.waves.response {
-            Some(r) => step_ship_heel(body, &r, p.hull.draught, steady),
-            None => step_heel(body, false),
+    let steady = handling.steady_rate(row.helm.rudder, body.speed, p.hull.length, false);
+    match (hurt.ship, row.waves.response) {
+        (Some(load), response) => {
+            let arm = response.map_or(0.0, |r| {
+                ship_body::heel_arm(body, &r, p.hull.draught, steady)
+            });
+            let forward = handling
+                .forces
+                .map_or_else(|| HullSteer::of_ship(p).forward, |s| s.forward);
+            ship_body::step_ship(p, &load, forward, arm, row, body);
         }
+        (None, Some(r)) => step_ship_heel(body, &r, p.hull.draught, steady),
+        (None, None) => step_heel(body, false),
     }
 }
 

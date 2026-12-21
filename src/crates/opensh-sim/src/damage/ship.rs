@@ -7,12 +7,18 @@
 //! the head of the outside water at the hole (draught + sinkage + trim and list there) over
 //! the hole or the inside water, whichever is higher. Bulkheads leak once the head across
 //! them passes [`BULKHEAD_HEAD`]; a deck under water lets the sea in through its openings.
-//! The pumps empty the fullest intact compartment. The posture follows the water: sinkage
-//! from the added weight, trim from its moment, list from the off-centre water against the
-//! effective metacentric height (less the free surfaces), solved with the wall-sided
-//! formula. The ship is lost when its reserve buoyancy is gone (founder), the trim puts the
-//! low end's deck well under (plunge), the list passes the deck edge or a negative GM lets
-//! her loll over (capsize), or the hull girder broke (break).
+//! The pumps empty the fullest intact compartment. The water is a weight at its place
+//! ([`Flood::compartment_weights`], published as load points by `damage::loads`): the
+//! ship's buoyant body (`physics::ship_body`) settles, trims and lists under it, and the
+//! flooding reads her pose from the body ([`Flood::pose_from`]). The static balance of the
+//! same water ([`Flood::equilibrium`]: sinkage from the added weight, trim from its moment,
+//! list from the off-centre water against the effective metacentric height, less the free
+//! surfaces, by the wall-sided formula) gives the effective metacentric height the body
+//! rights with, and is the reference the body's settling is tested against. The ship is lost
+//! when its reserve buoyancy is gone (founder), the trim puts the low end's deck well under
+//! (plunge), the list passes the deck edge or a negative GM lets her loll over (capsize), or
+//! the hull girder broke (break), each judged on the body's pose; a lost hull opens to the
+//! sea ([`Flood::open_lost`]) and goes down on her body.
 //!
 //! All arithmetic is plain `f64` in compartment order: deterministic.
 
@@ -20,6 +26,8 @@ use std::f64::consts::PI;
 
 use super::HullProfile;
 use crate::time::DT;
+
+mod body;
 
 const DEG: f64 = PI / 180.0;
 /// Gravity (m/s²).
@@ -52,11 +60,13 @@ const FULL: f64 = 0.98;
 /// and cargo narrow it below; the free-surface moment grows with the breadth cubed).
 /// *Guess.*
 pub const SPREAD_FILL: f64 = 0.2;
-/// Time constants of the posture following its equilibrium: sinkage and trim, list (s).
-/// *Guess* (about a roll period).
-pub const POSE_TAU: f64 = 10.0;
-/// See [`POSE_TAU`].
-pub const LIST_TAU: f64 = 8.0;
+/// A lost hull opens to the sea: each compartment takes a hole of this share of its
+/// length × the beam at the keel (her hatches, the wrecked plating and the decks giving
+/// way), and every bulkhead opens as a broken hull's ([`BROKEN_BULKHEAD`]) (the default of
+/// the tunable `damage.lost_hull_opening`). *Our fit*: a small merchant (78 m, 2 325 t)
+/// lost with her hull's hit points spent is ten metres down about 110 s after her loss
+/// (`damage::sinking` tests), about the 60 s + 0.02 s/t a lost boat takes to settle awash.
+pub const LOST_OPENING: f64 = 0.003;
 /// Capsize: list beyond the deck-edge angle by this much. *Guess* (`documentation/simulation/physics-review-ships.md`).
 pub const CAPSIZE_MARGIN: f64 = 10.0 * DEG;
 /// Capsize with a negative effective GM once the loll passes this list. *Guess* (review).
@@ -326,7 +336,13 @@ impl ShipModel {
     /// Height of the deck above the keel at compartment `i` (m): draught, freeboard and
     /// sheer.
     pub fn deck(&self, i: usize) -> f64 {
-        let x = self.centre(i) / (self.length / 2.0);
+        self.deck_at(self.centre(i))
+    }
+
+    /// Height of the deck above the keel `along` metres forward of midships (m): draught,
+    /// freeboard and sheer, the sheer held at the ends' beyond them.
+    pub fn deck_at(&self, along: f64) -> f64 {
+        let x = (along / (self.length / 2.0)).clamp(-1.0, 1.0);
         let bow = SHEER * self.length + SHEER_BASE;
         let sheer = if x > 0.0 { bow } else { 0.5 * bow };
         self.draft + self.freeboard + sheer * x * x
@@ -389,6 +405,11 @@ pub struct Flood {
     pub lean: Vec<f64>,
     /// Water the flooded zones hold (m³): the pumps cannot clear it.
     pub zone_water: f64,
+    /// Zone water poured into each compartment (m³): the zones' weights stand at their own
+    /// boxes (`damage::loads`), the rest of a compartment's water at the compartment.
+    pub zoned: Vec<f64>,
+    /// The hull is lost: open to the sea ([`Flood::open_lost`]), the pumps stopped.
+    pub lost: bool,
 }
 
 impl Flood {
@@ -474,6 +495,10 @@ impl Flood {
             let before = water[c].max(0.0);
             self.lean[c] = (self.lean[c] * before + side * put) / (before + put).max(1e-9);
             water[c] += put;
+            if self.zoned.len() <= c {
+                self.zoned.resize(c + 1, 0.0);
+            }
+            self.zoned[c] += put;
         }
         part - put
     }
@@ -531,15 +556,15 @@ impl Flood {
         self.breach(m, along, half, area / 2.0, 0.5, -1.0);
     }
 
-    /// One tick of flooding: hole, deck and bulkhead flows, pumps, then the posture.
-    /// `water` holds each compartment's water (m³), filled up to [`ShipModel::capacity`].
+    /// One tick of flooding: hole, deck and bulkhead flows, pumps, and the effective
+    /// metacentric height of the water. `water` holds each compartment's water (m³), filled
+    /// up to [`ShipModel::capacity`]. The pose is the body's ([`Self::pose_from`]).
     pub fn step(&mut self, m: &ShipModel, water: &mut [f64]) {
         self.step_at(m, water, 1.0);
     }
 
     /// [`Self::step`] with every flow (holes, decks, bulkheads, pumps) × `pace`: 1 the
-    /// quick pace, 1 / [`REALISTIC_SINKING_FACTOR`] the realistic one. The posture follows
-    /// the water at its own time constants either way.
+    /// quick pace, 1 / [`REALISTIC_SINKING_FACTOR`] the realistic one.
     pub fn step_at(&mut self, m: &ShipModel, water: &mut [f64], pace: f64) {
         let n = m.compartments.min(water.len());
         if n == 0 {
@@ -620,7 +645,7 @@ impl Flood {
         // Pumps work on the fullest compartment without a hole; what the flooded zones hold
         // is beyond them.
         let clearable = water[..n].iter().sum::<f64>() - self.zone_water;
-        if !self.broken && m.pump > 0.0 && clearable > 0.0 {
+        if !self.broken && !self.lost && m.pump > 0.0 && clearable > 0.0 {
             let holed = |i: usize| self.holes.iter().any(|h| h.compartment == i);
             if let Some(i) = (0..n)
                 .filter(|&i| !holed(i) && water[i] > 0.0)
@@ -634,13 +659,7 @@ impl Flood {
                 self.rate[i] = (water[i] - before[i]) / DT;
             }
         }
-        let (sinkage, trim, list, gm) = self.equilibrium(m, &water[..n]);
-        let k = 1.0 - (-DT / POSE_TAU).exp();
-        let kl = 1.0 - (-DT / LIST_TAU).exp();
-        self.sinkage += (sinkage - self.sinkage) * k;
-        self.trim += (trim - self.trim) * k;
-        self.list += (list - self.list) * kl;
-        self.gm = gm;
+        self.gm = self.equilibrium(m, &water[..n]).3;
     }
 
     /// Equilibrium sinkage (m), trim and list (rad) and effective GM (m) for `water`.
@@ -648,25 +667,14 @@ impl Flood {
         let r = m.kind.row();
         let l = m.compartment_length();
         let (mut weight, mut long, mut trans, mut free, mut vertical) = (0.0, 0.0, 0.0, 0.0, 0.0);
-        for (i, &w) in water.iter().enumerate() {
-            let (mu, density) = m.compartment(i);
-            // Zone water weighs as sea water whatever the space held: the zones' shares
-            // already tell how much of her buoyancy each holds.
-            let density = if self.zoned() { 1.0 } else { density };
-            let t = w * SEA_WATER * density;
+        for (i, t, along, across) in self.compartment_weights(m, water, &[]) {
             weight += t;
-            long += t * m.centre(i);
-            vertical += t * 0.5 * w / m.floor(i);
-            let (area, side) = self
-                .holes
-                .iter()
-                .filter(|h| h.compartment == i)
-                .fold((0.0, 0.0), |(a, s), h| (a + h.area, s + h.area * h.side));
-            if area > 0.0 {
-                trans += t * r.asymmetry * (side / area) * m.beam / 4.0;
-            } else if let Some(&lean) = self.lean.get(i) {
-                trans += t * r.asymmetry * lean * m.beam / 4.0;
-            }
+            long += t * along;
+            trans += t * across;
+            vertical += t * 0.5 * water[i] / m.floor(i);
+        }
+        for (i, &w) in water.iter().enumerate() {
+            let mu = m.compartment(i).0;
             let fill = w / m.capacity(i);
             if fill > 0.0 && fill < FULL {
                 let breadth = r.free_surface * m.beam * (fill / SPREAD_FILL).min(1.0);
@@ -675,7 +683,9 @@ impl Flood {
         }
         let displacement = m.displacement + weight;
         let sinkage = weight / (SEA_WATER * m.waterplane);
-        let trim = -(long / (displacement * m.bml)).atan();
+        // The moment to trim her is her waterplane's: BML falls with the added volume as BM
+        // does, so displacement × BML stays the light ship's.
+        let trim = -(long / (m.displacement * m.bml)).atan();
         // Added weight: the water's own centre of gravity lowers G; the added layer of
         // displacement raises B and BM falls with the larger volume (wall sides).
         let volume = displacement / SEA_WATER;
@@ -752,132 +762,4 @@ pub fn wall_sided(gm: f64, bm: f64, lever: f64, fallback: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn c2() -> ShipModel {
-        ShipModel::new(
-            &HullProfile {
-                length: 140.5,
-                beam: 19.5,
-                draft: 7.8,
-                height: 30.0,
-                displacement: 14_225.0,
-            },
-            102,
-            Some(1.47),
-        )
-    }
-
-    #[test]
-    fn wall_sided_small_angles_and_loll() {
-        // Small angle: tan φ ≈ lever / GM.
-        let phi = wall_sided(1.0, 4.0, 0.05, 1.0);
-        assert!((phi - 0.05f64.atan()).abs() < 3e-3, "{phi}");
-        // Negative GM, no lever: loll at tan φ = √(−2GM/BM).
-        let loll = wall_sided(-0.2, 4.0, 0.0, -1.0);
-        assert!((loll + (0.1f64).sqrt().atan()).abs() < 1e-6, "{loll}");
-        assert_eq!(wall_sided(1.0, 4.0, 0.0, 1.0), 0.0);
-    }
-
-    #[test]
-    fn hole_floods_to_the_outside_level() {
-        let m = c2();
-        let mut f = Flood::new(&m);
-        let mut water = vec![0.0; m.compartments];
-        f.breach(&m, 0.0, 1.0, 10.0, 3.0, 1.0);
-        for _ in 0..(20 * 600) {
-            f.step(&m, &mut water);
-        }
-        let i = m.compartments / 2;
-        let level = water[i] / m.floor(i);
-        // About level with the outside water (draught + sinkage), a little list.
-        assert!(
-            (level - (m.draft + f.sinkage)).abs() < 0.5,
-            "level {level}, sinkage {}",
-            f.sinkage
-        );
-        assert!(f.list > 0.0 && f.list < 5.0 * DEG, "list {}", f.list);
-        assert!(f.loss(&m).is_none());
-    }
-
-    /// A C2 flooding by zones (one zone state is enough to mark her so).
-    fn zoned(m: &ShipModel) -> (Flood, Vec<f64>) {
-        let mut f = Flood::new(m);
-        f.zones = vec![super::super::flotation::ZoneWater::default()];
-        (f, vec![0.0; m.compartments])
-    }
-
-    #[test]
-    fn zone_water_goes_where_the_zone_lies() {
-        let m = c2();
-        let (mut f, mut water) = zoned(&m);
-        let seg = m.compartment_length();
-        let k = m.compartments / 2;
-        let start = -m.length / 2.0 + k as f64 * seg;
-        // A zone spanning compartment k and half of the next one forward.
-        f.pour(&m, &mut water, [start, start + 1.5 * seg], 300.0, 1.0);
-        assert!((water[k] - 200.0).abs() < 1e-9, "{water:?}");
-        assert!((water[k + 1] - 100.0).abs() < 1e-9, "{water:?}");
-        assert_eq!(f.lean[k], 1.0);
-        assert!((f.zone_water - 300.0).abs() < 1e-9);
-        // The same amount from port: the compartment's water lies half to each side.
-        f.pour(&m, &mut water, [start, start + seg], 200.0, -1.0);
-        assert!(f.lean[k].abs() < 1e-12, "{}", f.lean[k]);
-        // A zone beyond the hull's ends: the end compartment takes it.
-        let (mut f, mut water) = zoned(&m);
-        f.pour(&m, &mut water, [m.length, m.length + 5.0], 50.0, 0.0);
-        assert_eq!(water[m.compartments - 1], 50.0);
-    }
-
-    #[test]
-    fn a_full_compartment_passes_zone_water_on() {
-        let m = c2();
-        let (mut f, mut water) = zoned(&m);
-        let seg = m.compartment_length();
-        let k = m.compartments / 2;
-        let start = -m.length / 2.0 + k as f64 * seg;
-        let room = m.capacity(k);
-        f.pour(&m, &mut water, [start, start + seg], room + 100.0, 1.0);
-        // Full, and the rest in the next one aft (the nearer on a tie).
-        assert!((water[k] - room).abs() < 1e-9);
-        assert!((water[k - 1] - 100.0).abs() < 1e-9, "{water:?}");
-        assert_eq!(water[k + 1], 0.0);
-        assert!((f.zone_water - (room + 100.0)).abs() < 1e-9);
-        // More than the whole hull holds: what does not fit is not counted.
-        let (mut f, mut water) = zoned(&m);
-        let all: f64 = (0..m.compartments).map(|c| m.capacity(c)).sum();
-        f.pour(&m, &mut water, [start, start + seg], all + 500.0, 0.0);
-        assert!((f.zone_water - all).abs() < 1e-6, "{} {all}", f.zone_water);
-        assert!((water.iter().sum::<f64>() - all).abs() < 1e-6);
-    }
-
-    #[test]
-    fn pumps_leave_zone_water_and_it_lists_her_to_its_side() {
-        let m = c2();
-        let (mut f, mut water) = zoned(&m);
-        let seg = m.compartment_length();
-        let k = m.compartments / 2;
-        let start = -m.length / 2.0 + k as f64 * seg;
-        f.pour(&m, &mut water, [start, start + seg], 400.0, 1.0);
-        for _ in 0..(20 * 300) {
-            f.step(&m, &mut water);
-        }
-        assert!((water.iter().sum::<f64>() - 400.0).abs() < 1e-6);
-        assert!(f.list > 0.0, "list {}", f.list);
-        // Water the pumps may clear goes; the zones' stays.
-        water[k] += 50.0;
-        for _ in 0..(20 * 3600) {
-            f.step(&m, &mut water);
-        }
-        let left = water.iter().sum::<f64>();
-        assert!((400.0 - 1e-6..450.0).contains(&left), "{left}");
-        // To port it lists her the other way.
-        let (mut f, mut water) = zoned(&m);
-        f.pour(&m, &mut water, [start, start + seg], 400.0, -1.0);
-        for _ in 0..(20 * 300) {
-            f.step(&m, &mut water);
-        }
-        assert!(f.list < 0.0, "list {}", f.list);
-    }
-}
+mod tests;

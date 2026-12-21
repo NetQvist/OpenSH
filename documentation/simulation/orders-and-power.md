@@ -31,14 +31,16 @@ off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
 `physics::orders` unit tests.
 
 **Attitude.** Submarine pitch is dynamic (above). Submarine heel = (u·r/g) rad, outward on
-the surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships heel outward by
-`atan(u·r·(KG − T/2)/(g·GM))` (KG and GM of the hull response, "Sea"; standard ship theory,
-`simulation/physics-review-ships.md` item 6) less 0.2 × the heel of the turn rate still to come (the
-brief inward heel while the rudder leads, *guess*), 4 s lag, ±20° *(guess)*. Hard over from
+the surface, inward submerged, ±10°, 4 s lag *(guess)*. Surface ships heel outward under the heeling lever
+`u·r·(KG − T/2)/g` (KG and GM of the hull response, "Sea"; standard ship theory,
+`simulation/physics-review-ships.md` item 6) less 0.2 × that of the turn rate still to come (the
+brief inward heel while the rudder leads, *guess*), at most the lever of a 20° heel at her GM
+*(guess)*; her buoyant body answers it with its righting lever and roll dynamics
+(`damage-ships.md`, Buoyant body), steady at `tan φ ≈ lever/GM`. Hard over from
 flank (test `heel_in_a_hard_over_turn`): 115 m destroyer at 30 kt 4.0° (the review's 6–15°
 assumes GM 0.6–1.2 m; the band caps the data's 3.8 m at 1.4 m), 140 m cargo ship 2.0°
-(target under 3°). Surface ships have no heave: physics
-never writes their height, and leaves pitch/roll to damage while they flood or sink.
+(target under 3°). A ship with a flooding model takes her height, pitch and roll from her
+buoyant body; damage never writes them.
 
 **Battery and top speed.** With limited batteries the submerged (motor) top speed is the
 rated one times a factor of the battery's power share `s = health·(2 − c)·c` (charge `c`,

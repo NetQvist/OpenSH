@@ -1,14 +1,19 @@
 //! The load points a unit's damage puts on its hull (part of [`super`]): for a boat, the
-//! water in each room as a weight at the room's own place. The damage model publishes them
-//! ([`DamageState::loads`]); the boat's vertical step carries them as forces at their points
-//! (`physics`), so a flooded room trims her as well as making her heavy. The two systems
-//! share nothing else: each is testable alone, and the loads of one unit never depend on
-//! another's.
+//! water in each room as a weight at the room's own place; for a ship, the water of each
+//! flotation zone at its box's centre and the rest of her compartments' water at each
+//! compartment (a ship without a zone plan has only her compartments: the box set from her
+//! hull's dimensions, `ship::ShipModel`). The damage model publishes them
+//! ([`DamageState::loads`], [`DamageState::ship_load`]); the boat's vertical step and the
+//! ship's buoyant body (`physics::ship_body`) carry them as forces at their points, so the
+//! water trims and lists the hull as well as making her heavy. The systems share nothing
+//! else: each is testable alone, and the loads of one unit never depend on another's.
 
 use super::*;
 
-/// The most load points a unit carries (a boat's rooms: [`BOAT_COMPARTMENTS`]).
-pub const MAX_LOADS: usize = BOAT_COMPARTMENTS.len();
+/// The most load points a unit carries (a boat's rooms, [`BOAT_COMPARTMENTS`], fit; a
+/// ship's zones and compartments past it are merged into the nearest point,
+/// [`Loads::push_merged`]).
+pub const MAX_LOADS: usize = 2 * BOAT_COMPARTMENTS.len();
 
 /// One weight on a hull.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -22,9 +27,8 @@ pub struct LoadPoint {
     pub across: f64,
 }
 
-/// The load points of one unit this tick (at most [`MAX_LOADS`]; none for ships, whose
-/// flooding poses them by their own model, and for units without a hull). Fixed-size, so it
-/// is copied without allocating.
+/// The load points of one unit this tick (at most [`MAX_LOADS`]; none for units without a
+/// hull). Fixed-size, so it is copied without allocating.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Loads {
     points: [LoadPoint; MAX_LOADS],
@@ -52,6 +56,26 @@ impl Loads {
         true
     }
 
+    /// Adds a load point; once [`MAX_LOADS`] are held it joins the nearest one along the
+    /// hull at their common centre of mass, so the mass and both first moments stay
+    /// exact. A point without mass is dropped.
+    pub fn push_merged(&mut self, point: LoadPoint) {
+        if point.mass <= 0.0 || self.push(point) {
+            return;
+        }
+        let Some(near) = self.points[..self.len].iter_mut().min_by(|a, b| {
+            (a.along - point.along)
+                .abs()
+                .total_cmp(&(b.along - point.along).abs())
+        }) else {
+            return;
+        };
+        let mass = near.mass + point.mass;
+        near.along = (near.along * near.mass + point.along * point.mass) / mass;
+        near.across = (near.across * near.mass + point.across * point.mass) / mass;
+        near.mass = mass;
+    }
+
     /// The load points.
     pub fn as_slice(&self) -> &[LoadPoint] {
         &self.points[..self.len]
@@ -66,6 +90,23 @@ impl Loads {
     pub fn moment(&self) -> f64 {
         self.as_slice().iter().map(|p| p.mass * p.along).sum()
     }
+
+    /// Their first moment across the hull (kg·m, + to starboard).
+    pub fn moment_across(&self) -> f64 {
+        self.as_slice().iter().map(|p| p.mass * p.across).sum()
+    }
+}
+
+/// What a ship's damage puts on her buoyant body this tick (`physics::ship_body`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShipLoad {
+    /// Her flooding model (the hull's figures the body is built from).
+    pub model: ShipModel,
+    /// Her water as load points ([`Row::ship_loads`]).
+    pub loads: Loads,
+    /// Her effective metacentric height (m): the static balance of her water
+    /// ([`ship::Flood::gm`]), her intact one while dry.
+    pub gm: f64,
 }
 
 /// The weight (kg) of a boat room's water: its `Flotability` in hundredths × the boat's
@@ -102,11 +143,72 @@ impl Row {
     }
 }
 
+impl Row {
+    /// A ship's water as load points: each zone box of her plan that holds water, its
+    /// share of her reserve × its fill as sea water ([`flotation::FloatPlan::holds`]) at
+    /// the box's centre (forward of the reference point, to starboard: where the zone
+    /// lies); and the water of each compartment that the zones did not bring
+    /// ([`ship::Flood::zoned`]) at the compartment's middle, off the centre line by the
+    /// static balance's lever ([`ship::Flood::compartment_weights`]). The weights come to
+    /// [`MAX_LOADS`] points at most, merged by place. None for boats and dry ships.
+    pub(super) fn ship_loads(&self, plan: Option<&flotation::FloatPlan>) -> Loads {
+        let mut loads = Loads::NONE;
+        let (Some(m), Some(flood)) = (self.hull.and_then(|h| h.ship), self.flood.as_ref()) else {
+            return loads;
+        };
+        let density = crate::physics::vertical::WATER_DENSITY;
+        let skip: &[f64] = match plan.filter(|_| flood.zoned()) {
+            Some(plan) => {
+                let reserve = m.reserve();
+                for (k, (b, w)) in plan.boxes.iter().zip(&flood.zones).enumerate() {
+                    let volume = w.fill * plan.holds(k) * reserve;
+                    loads.push_merged(LoadPoint {
+                        mass: volume * density,
+                        along: -b.centre.z,
+                        across: b.centre.x,
+                    });
+                }
+                &flood.zoned
+            }
+            None => &[],
+        };
+        for (_, t, along, across) in flood.compartment_weights(&m, &self.flooded, skip) {
+            loads.push_merged(LoadPoint {
+                mass: t * 1000.0,
+                along,
+                across,
+            });
+        }
+        loads
+    }
+}
+
 impl DamageState {
     /// The load points unit `id`'s damage puts on its hull now ([`Loads`]): a boat's room
-    /// water at each room's place; none for ships and units without a hull.
+    /// water at each room's place, a ship's zone and compartment water at theirs
+    /// ([`Row::ship_loads`]); none for units without a hull.
     pub fn loads(&self, id: UnitId) -> Loads {
-        self.rows.get(id.index()).map_or(Loads::NONE, Row::loads)
+        let Some(row) = self.rows.get(id.index()) else {
+            return Loads::NONE;
+        };
+        if row.hull.is_some_and(|h| h.submarine) {
+            row.loads()
+        } else {
+            row.ship_loads(self.keel.plan_ref(id))
+        }
+    }
+
+    /// What ship `id`'s damage puts on her buoyant body now ([`ShipLoad`]); `None` for
+    /// boats and units without a ship's hull.
+    pub fn ship_load(&self, id: UnitId) -> Option<ShipLoad> {
+        let row = self.rows.get(id.index())?;
+        let model = row.hull?.ship?;
+        let gm = row.flood.as_ref().map_or(model.gm, |f| f.gm);
+        Some(ShipLoad {
+            model,
+            loads: row.ship_loads(self.keel.plan_ref(id)),
+            gm,
+        })
     }
 }
 

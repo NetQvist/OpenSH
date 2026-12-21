@@ -28,7 +28,10 @@ use opensh_vfs::Vfs;
 use crate::guns::data::tree;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::Tick;
+pub mod halves;
 mod save;
+
+pub use halves::{Half, Halves};
 
 /// The zones file.
 pub const ZONES_CFG: &str = "data/Zones.cfg";
@@ -231,15 +234,9 @@ impl KeelData {
 /// one torpedo breaks in two, "Enemy Unit Destroyed", within about 2 s of the impact (tuned).
 pub const BREAK_LOSS_DELAY: f64 = 2.0;
 
-/// Seconds after the loss within which the sections of a ship broken in two have gone
-/// under (the wreck's reference point then goes down; tuned: the overturned
-/// part of the C2 still stands high 40 s after the loss, two small burning pieces left at
-/// 42 s; the renderer's last half goes under between 44 and 70 s,
-/// `opensh_render::sinking::breakup::CAPSIZED_SINKS`).
-pub const SECTIONS_GONE: f64 = 70.0;
-/// Time constant (s) in which the sections of a broken hull lose their way (*guess*;
+/// Time constant (s) in which the halves of a broken hull lose their way (*guess*;
 /// the observed C2, under way at 7 kn when she broke, left her overturned part beside the
-/// oil burning where she broke; a whole wreck keeps it for `WRECK_SPEED_DECAY`, 30 s).
+/// oil burning where she broke; a whole hulk loses hers by her own resistance).
 pub const SECTIONS_SPEED_DECAY: f64 = 6.0;
 
 /// Burn zones within this distance of the hit that breaks a keel catch fire at once as big
@@ -272,6 +269,9 @@ pub struct KeelState {
     /// Each unit's flotation plan ([`super::flotation`]; `None`: she floods by her holes).
     #[serde(skip)]
     plans: Vec<Option<Arc<super::flotation::FloatPlan>>>,
+    /// The two halves of each ship broken in two, while either is still in the water
+    /// ([`halves`]).
+    halves: Vec<Option<Halves>>,
 }
 
 impl KeelState {
@@ -281,6 +281,7 @@ impl KeelState {
         self.loss_at.push(None);
         self.taken.push(Vec::new());
         self.plans.push(None);
+        self.halves.push(None);
     }
 
     /// The keel data of a unit.
@@ -291,6 +292,28 @@ impl KeelState {
     /// The flotation plan of a unit (`None`: she floods by her holes).
     pub fn plan(&self, id: UnitId) -> Option<Arc<super::flotation::FloatPlan>> {
         self.plans.get(id.index())?.clone()
+    }
+
+    /// [`Self::plan`] borrowed.
+    pub fn plan_ref(&self, id: UnitId) -> Option<&super::flotation::FloatPlan> {
+        self.plans.get(id.index())?.as_deref()
+    }
+
+    /// The halves of a ship broken in two, while either is in the water.
+    pub fn halves(&self, id: UnitId) -> Option<&Halves> {
+        self.halves.get(id.index())?.as_ref()
+    }
+
+    /// [`Self::halves`], to step them.
+    pub(crate) fn halves_mut(&mut self, id: UnitId) -> Option<&mut Option<Halves>> {
+        self.halves.get_mut(id.index())
+    }
+
+    /// Splits a ship into her two halves ([`Halves::split`]).
+    pub(crate) fn split(&mut self, id: UnitId, halves: Halves) {
+        if let Some(slot) = self.halves.get_mut(id.index()) {
+            *slot = Some(halves);
+        }
     }
 
     /// Sets a unit's keel data (tests and scripts; [`equip`] for the data's).
@@ -316,6 +339,9 @@ impl KeelState {
     pub(crate) fn release(&mut self, id: UnitId) {
         if let Some(t) = self.taken.get_mut(id.index()) {
             *t = Vec::new();
+        }
+        if let Some(h) = self.halves.get_mut(id.index()) {
+            *h = None;
         }
     }
 

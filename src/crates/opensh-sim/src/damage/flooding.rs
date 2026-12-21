@@ -1,5 +1,7 @@
 //! Per-tick upkeep: a boat's leaks, pumps and crush depth, and the flooding of every hull
-//! (part of [`super`]).
+//! (part of [`super`]). A ship's flooding reads her pose from her buoyant body
+//! (`physics::ship_body`) and publishes her water as load points (`damage::loads`); it never
+//! writes her pose.
 
 use super::*;
 
@@ -188,7 +190,7 @@ pub(super) fn ship_crush(
 /// goes into the compartments they span (`water`), on their side. True once the zones hold
 /// all her reserve between them: she can no longer float, whatever room the compartments
 /// have left.
-fn flood_zones(
+pub(super) fn flood_zones(
     plan: &flotation::FloatPlan,
     flood: &mut ship::Flood,
     m: &ship::ShipModel,
@@ -212,21 +214,27 @@ fn flood_zones(
     flotation::swamped(plan, &flood.zones)
 }
 
-/// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
-/// unit lost when the physics says so (ships: [`ship::Flood::loss`], or her death once her
-/// hull's hit points are spent, from any source: every zone of her hull is wrecked and she
-/// is lost by her flood model's mode, else **break** if her hull broke, else **founder**; a
-/// ship whose keel broke is lost [`super::keel::BREAK_LOSS_DELAY`] after the break;
-/// submarines: only once the hull's hit points are spent, by blows or by the pressure below
-/// the crush depth: the water in her rooms is weight the physics carries,
-/// [`DamageState::loads`], never a loss of its own).
+/// Integrates flooding of a live unit and declares the unit lost when the physics says so
+/// (ships: [`ship::Flood::loss`] on her buoyant body's pose, which the flooding reads
+/// ([`ship::Flood::pose_from`]) and never writes; or her death once her hull's hit points are
+/// spent, from any source: every zone of her hull is wrecked and she is lost by her flood
+/// model's mode, else **break** if her hull broke, else **founder**; a ship whose keel broke
+/// is lost [`super::keel::BREAK_LOSS_DELAY`] after the break; submarines: only once the
+/// hull's hit points are spent, by blows or by the pressure below the crush depth: the water
+/// in her rooms is weight the physics carries, [`DamageState::loads`], never a loss of its
+/// own). A lost ship opens to the sea ([`ship::Flood::open_lost`]) and goes down on her own
+/// body ([`Sinking::on_body`]); one broken with hull halves splits into them
+/// ([`super::keel::Halves::split`]).
 pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
     // A broken keel's loss waits for its delay (`keel::BREAK_LOSS_DELAY`).
     let keel_waits = state.damage.keel.is_broken(id) && !keel_loss;
-    let sections = state.damage.keel.has_sections(id);
+    let sections = state.damage.keel.of(id).and_then(|k| k.break_z);
     let pace = sinking_pace(state);
+    let opening = state
+        .tunables
+        .get(crate::tunables::Tunable::LostHullOpening);
     let plan = state.damage.keel.plan(id);
     let body = state.bodies[i];
     let row = &mut state.damage.rows[i];
@@ -242,6 +250,7 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
                     flotation::wreck_hull(p, &mut flood.zones);
                 }
             }
+            flood.pose_from(&body);
             let swamped = plan
                 .as_deref()
                 .filter(|_| flood.zoned())
@@ -250,17 +259,15 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
                 return;
             }
             flood.step_at(&m, &mut row.flooded, pace);
-            let body = &mut state.bodies[i];
-            body.position.y = -flood.sinkage;
-            body.pitch = flood.trim;
-            body.roll = flood.list;
-            match flood.loss(&m) {
+            let mode = match flood.loss(&m) {
                 Some(mode) => mode,
                 None if keel_loss => LossMode::Break,
                 None if (swamped || dead) && flood.broken => LossMode::Break,
                 None if swamped || dead => LossMode::Founder,
                 None => return,
-            }
+            };
+            flood.open_lost(&m, opening);
+            mode
         }
         _ => {
             // Water comes in through a room's hole only while its lowest point lies under
@@ -277,27 +284,46 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
         }
     };
     row.loss = Some(mode);
-    let body = state.bodies[i];
     // The reference point's height with the keel on the sea floor, where one is known.
     let keel = row.depths.map_or(hull.dims.draft, |d| d.datum());
     let on_floor = state
         .seabed
         .depth_at(body.position.x, body.position.z)
         .map(|f| keel - f);
-    row.sinking = Some(Sinking::start(
-        state.seed,
-        state.tick,
-        id,
-        &hull.dims,
-        &body,
-        (mode, sections),
-        on_floor,
-    ));
+    row.sinking = Some(match hull.ship {
+        Some(m) => {
+            if let (LossMode::Break, Some(break_z)) = (mode, sections) {
+                // Model z runs aft: the seam lies −z forward of the reference point.
+                let halves = super::keel::Halves::split(
+                    &m,
+                    -break_z,
+                    hull.hit_points,
+                    body.speed,
+                    body_motion(&body),
+                );
+                state.damage.keel.split(id, halves);
+            }
+            Sinking::on_body(state.tick, &body, on_floor)
+        }
+        None => Sinking::start(state.seed, state.tick, id, &hull.dims, &body, on_floor),
+    });
     state.units[i].alive = false;
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Sunk { unit: id },
     });
+}
+
+/// A body's calm pose as the ship body's motion (rates as the body has them: the vertical
+/// speed; the pitch and roll rates are the physics' own).
+pub(super) fn body_motion(body: &Body) -> crate::physics::ship_body::BodyMotion {
+    crate::physics::ship_body::BodyMotion {
+        heave: body.position.y,
+        heave_rate: body.vertical_speed,
+        pitch: body.pitch,
+        roll: body.roll,
+        ..Default::default()
+    }
 }
 
 /// The pace of every flow of a ship's flooding: 1, or with the realism switch

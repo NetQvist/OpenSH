@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// Integrates one tick of motion for every live ship and submarine. Emits an attention
-/// event when the player's boat reaches an ordered depth.
+/// Integrates one tick of motion for every live ship and submarine, and for every lost ship
+/// still on her way down on her own buoyant body (`DamageState::rides_body`). Emits an
+/// attention event when the player's boat reaches an ordered depth.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     carry_out_orders(state, events);
     heavy_weather::update(state);
@@ -19,15 +20,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let rests = !state.scratch.brute_force;
     for i in state.live_ids().map(|id| id.index()) {
         let info = &state.units[i];
-        if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
+        let id = UnitId(i as u32);
+        let hulk = !info.alive && state.damage.rides_body(id);
+        if (!info.alive && !hulk) || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
             continue;
         }
         let class = &state.classes[info.class.0 as usize];
         let player = info.player;
-        let id = UnitId(i as u32);
         // Out of play (`detail`): a convoy's group places its members; a ship or boat alone
-        // runs kinematically, without the sea's motion (a boat at the depth she is at).
-        match state.detail.level(id) {
+        // runs kinematically, without the sea's motion (a boat at the depth she is at). A
+        // hulk is always in play.
+        let level = if hulk {
+            crate::detail::Detail::Full
+        } else {
+            state.detail.level(id)
+        };
+        match level {
             crate::detail::Detail::Full => {}
             crate::detail::Detail::Group => continue,
             crate::detail::Detail::Kinematic => {
@@ -61,7 +69,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         let hurt = Hurt {
             sinking: state.damage.is_sinking(id),
-            flooding: state.damage.flooding(id) > 0.0,
             ..Hurt::of(state, id)
         };
         let body = &mut state.bodies[i];
@@ -74,10 +81,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 } else {
                     step_ship(p, row, body, hurt);
                 }
-                let mode = if hurt.sinking || hurt.flooding {
-                    waves::Mode::Off
-                } else {
-                    sea.mode(body, player, scale)
+                // She rides the sea while she floats, flooding or lost; with her deck under
+                // the sea's motion dies out of her.
+                let mode = match sea.mode(body, player, scale) {
+                    waves::Mode::Ride(r) if ship_under(&hurt, body) => waves::Mode::Ride(r.idle()),
+                    mode => mode,
                 };
                 ride_waves(row, i, tick, mode, &mut scratch.due);
             }
@@ -141,6 +149,12 @@ pub(super) fn step_ship_unless_at_rest(
     step_ship(p, row, body, hurt);
     let row1 = key(row);
     rest[i] = (same_bits(&body0, body) && same_row(&row0, &row1)).then_some((row1, *body, hurt));
+}
+
+/// A ship's deck amidships is under the calm sea (her waves die out of her).
+fn ship_under(hurt: &Hurt, body: &Body) -> bool {
+    hurt.ship
+        .is_some_and(|s| body.position.y + s.model.freeboard < 0.0)
 }
 
 /// The bodies are the same to the bit (`-0.0` is not `0.0`).
@@ -291,7 +305,11 @@ impl Hurt {
         Self {
             speed_factor: speed_factor(state, id).clamp(0.0, 1.0),
             sinking: false,
-            flooding: false,
+            ship: if submarine {
+                None
+            } else {
+                state.damage.ship_load(id)
+            },
             // GUESS: a crew above Normal does not push the plant past its rating. The
             // engines' own damage is in the revolution share (`speed_factor`).
             plant: eff(System::Propulsion).min(1.0) * health(BoatSystem::Propellers),

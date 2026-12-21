@@ -8,9 +8,10 @@
 //! (`step::ship_turn`, `step::surge`; no turn-rate law);
 //! submarines: depth helmsman → vertical speed (ballast + dive planes, crash dive),
 //! diesel on the surface and electric below, battery; cosmetic pitch and heel; speed loss
-//! in waves; then the wave motion of the hull ([`waves`]: heave, pitch and roll from the
-//! sea, an offset on the calm-water pose). Plain `f64` arithmetic in unit order:
-//! deterministic.
+//! in waves; ships: the buoyant body ([`ship_body`]: heave, trim and list from the hull's
+//! sections against the water the damage puts in her, to the end of a lost ship's way
+//! down); then the wave motion of the hull ([`waves`]: heave, pitch and roll from the sea,
+//! an offset on the calm-water pose). Plain `f64` arithmetic in unit order: deterministic.
 
 pub mod dive;
 mod engine;
@@ -21,6 +22,7 @@ pub mod model;
 pub mod orders;
 pub mod params;
 mod save;
+pub mod ship_body;
 mod state_access;
 mod step;
 mod tick;
@@ -143,9 +145,11 @@ struct Row {
     battery: f64,
     /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim).
     flood: f64,
-    /// The hull's pitch rate (rad/s, + = bow up; submarines): the moments of the planes, the
-    /// hull's righting and its up-and-down resistance turn her (`vertical_step`).
+    /// The hull's pitch rate (rad/s, + = bow up): a boat's planes, righting and resistance
+    /// turn her (`vertical_step`), a ship's buoyant body ([`ship_body`]).
     pitch_rate: f64,
+    /// The hull's roll rate (rad/s, + = starboard going down; ships' buoyant body).
+    roll_rate: f64,
     /// A charge runs with both diesels whole: one screw is declutched and its diesel runs at
     /// full revolutions charging only (twoteam/behaviour_spec_two_team.md 1.3 (A); its
     /// exhaust counts as full, diving_spec 5.1 (A)).
@@ -273,6 +277,7 @@ impl Default for Row {
             battery: 1.0,
             flood: 0.0,
             pitch_rate: 0.0,
+            roll_rate: 0.0,
             declutched: false,
             planes_target: 0.0,
             planes_wait: 0.0,
@@ -429,10 +434,12 @@ struct Hurt {
     /// (`DamageState::speed_factor`), a boat's revolution share of the engaged plant, its
     /// engines' damage or its engine room's water (`DamageState::revolution_share`).
     speed_factor: f64,
-    /// Sinking: damage owns the whole pose except the horizontal track.
+    /// Lost: a boat's whole pose but the track is the damage's; a ship goes down on her
+    /// buoyant body with her engines and rudder dead.
     sinking: bool,
-    /// Flooding: damage owns height, pitch and roll of surface ships.
-    flooding: bool,
+    /// What a ship's damage puts on her buoyant body (`damage::ShipLoad`: her model, her
+    /// water as load points, her effective metacentric height); `None` for boats.
+    ship: Option<crate::damage::ShipLoad>,
     /// Share of the plant's maximum speed the crew and the machinery deliver, 0..1.
     plant: f64,
     /// Crew factor on the depth rate (diving), 0..1.25.
