@@ -169,6 +169,7 @@ fn real_hazards_explosive_objects_per_set() {
             DVec3::ZERO,
         )
         .expect("the mine model is an explosive");
+        eprintln!("{label}: the mine's body {:.2} m", mine.radius);
         assert!(
             (1.0..3.0).contains(&mine.radius),
             "{label}: {}",
@@ -179,7 +180,9 @@ fn real_hazards_explosive_objects_per_set() {
             let e = hazards::Explosive::from_model(vfs, &model, 2, "air", DVec3::ZERO)
                 .unwrap_or_else(|| panic!("{label}: {model} gives no explosive"));
             eprintln!("{label}: the air-folder class's body {:.1} m", e.radius);
-            assert!(e.radius > 1.0, "{label}");
+            // Measured about the model's origin, the cable's anchor: the body hangs some
+            // 35 m off it; the whole model reaches over 100 m (up the cable).
+            assert!((35.0..45.0).contains(&e.radius), "{label}: {}", e.radius);
         }
     });
 }

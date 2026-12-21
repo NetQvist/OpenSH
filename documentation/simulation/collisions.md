@@ -49,8 +49,9 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   along the heading changes the speed; a submarine keeps the part across her heading as her
   sideways speed (the physics' sway,: the sideways part is kept; `PhysicsState::
   add_sway`) and the vertical part as heave, so a boat struck beam-on is pushed aside and the
-  water's resistance stops her; a ship has no sway or heave state, so hers is lost (not built
-  for ships). The closing speed is the hulls' velocities at the contact point (way, turn,
+  water's resistance stops her; a ship's sway and heave are not pushed by a collision, so hers
+  is lost (not built for ships; a torpedo hit's shove does push them,
+  `weapons/firing-and-runs.md`, Hits). The closing speed is the hulls' velocities at the contact point (way, turn,
   and a submarine's sway and heave; `point_velocity`), and the push is sized by how each hull
   can answer there (`response`: a ship along her heading and by turning, a submarine also
   sideways and up), so after the bounce the contact point parts at `e` × its closing speed

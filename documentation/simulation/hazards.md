@@ -221,8 +221,11 @@ record goes off once when it is struck, damages the ships and boats in its radiu
 - *Which*: any object placed with `HazardState::add_explosive(Explosive)` under a stable key
   (`Explosive::from_model(vfs, model, key, name, position)`: the record from the model's damage
   file beside it, `explosive_record`, *data*: `AmmoDamageInfo` `MinEF`, `MaxEF`, `AP`,
-  `MinRadius`, `MaxRadius`, `Explosion_Effect`, `Water_Effect`; the body radius from the model's
-  geometry, its farthest extent from its origin). The data's records (test
+  `MinRadius`, `MaxRadius`, `Explosion_Effect`, `Water_Effect`; the body radius from the
+  geometry of the model's root node and the nodes below it, measured as the mine is for the
+  minefields: the farthest horizontal (x or z) extent about the node's origin, the height left
+  out and a node named for a cable (the library bomb's `GroundCable`) left out with its
+  subtree, one helper for both). The data's records (test
   `real_hazards_explosive_objects_per_set`): stock has one, the mine (`NavalMine.zon`); OAE and
   GWX the mine, the aerial bomb's library model (`AerialBomb.zon`: the air stores, which go off
   by their own rule) and one air-folder class, the barrage balloon (a land-layer unit,
@@ -273,4 +276,7 @@ set it off; a boat's bow touching an object sets it off and damages the boat, on
 stern stands; a save keeps the object gone through the rebuild (refused if placed again) and a
 save without the keys keeps both standing. Real data (`tests/it/real_hazards.rs`,
 `real_hazards_explosive_objects_per_set`): the records per set as above, both effects in the
-particle library, the mine's body 1-3 m and the balloon's from its model.
+particle library, the mine's body 1.91 m in every set (its mesh, mooring cable included,
+reaches 118 m down) and the balloon's 39.7 m (OAE) / 41.6 m (GWX): its model is one mesh,
+cable and all, anchored at the origin with the balloon some 35 m off it and 100 m up, so the
+measure about the origin is not yet the balloon's own body (open).

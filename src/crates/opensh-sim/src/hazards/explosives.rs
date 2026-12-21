@@ -106,9 +106,10 @@ pub struct Explosive {
 
 impl Explosive {
     /// The explosive of model `model` (`.dat`) at `position`: its record from the model's
-    /// damage file (the `.zon` beside it) and its body radius from the model's geometry (the
-    /// farthest extent from its origin). `None` when the model carries no explosive record
-    /// or has no geometry.
+    /// damage file (the `.zon` beside it) and its body radius from the geometry of the
+    /// model's root node, measured as the minefields measure the mine (the farthest
+    /// horizontal extent about the node's origin, cables left out). `None` when the model
+    /// carries no explosive record or has no geometry.
     pub fn from_model(
         vfs: &Vfs,
         model: &str,
@@ -120,7 +121,7 @@ impl Explosive {
             .companion(model, "zon")
             .unwrap_or_else(|| opensh_vfs::sibling(model, "zon"));
         let record = explosive_record(vfs, &zon)?;
-        let radius = super::config::model_radius(vfs, model)?;
+        let radius = super::config::body_radius(vfs, model, None)?;
         Some(Self {
             key,
             name: name.to_string(),

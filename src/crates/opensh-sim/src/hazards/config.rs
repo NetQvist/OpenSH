@@ -2,23 +2,17 @@
 
 use super::*;
 
-/// Bounds of model `path` and the model-space origin of its node `node` (geometry only);
-/// `None` if the file or node is missing or has no geometry.
-pub(super) fn model_bounds(
-    vfs: &Vfs,
-    path: &str,
-    node: &str,
-) -> Option<(glam::Vec3, glam::Vec3, glam::Vec3)> {
+/// Model `path` built for its geometry only; `None` if it does not load.
+fn geometry(vfs: &Vfs, path: &str) -> Option<opensh_assets::Model> {
     let mut cache = opensh_assets::AssetCache::default();
     let mut b = opensh_assets::ModelBuilder::new(vfs, &mut cache);
     b.set_geometry_only(true);
     b.add_file(path, glam::Mat4::IDENTITY).ok()?;
-    let model = b.finish();
-    let i = model
-        .nodes
-        .iter()
-        .position(|n| n.name.eq_ignore_ascii_case(node))?;
-    let bounds = model.subtree_bounds(i)?;
+    Some(b.finish())
+}
+
+/// The model-space origin of node `i` of `model`.
+fn node_origin(model: &opensh_assets::Model, i: usize) -> glam::Vec3 {
     // A root's local transform is its model-space one; a child's needs its parents'.
     let mut m = model.nodes[i].local;
     let mut at = model.nodes[i].parent;
@@ -26,7 +20,70 @@ pub(super) fn model_bounds(
         m = model.nodes[p].local * m;
         at = model.nodes[p].parent.filter(|&q| q < p);
     }
-    Some((bounds.min, bounds.max, m.w_axis.truncate()))
+    m.w_axis.truncate()
+}
+
+/// Bounds of model `path` and the model-space origin of its node `node` (geometry only);
+/// `None` if the file or node is missing or has no geometry.
+pub(super) fn model_bounds(
+    vfs: &Vfs,
+    path: &str,
+    node: &str,
+) -> Option<(glam::Vec3, glam::Vec3, glam::Vec3)> {
+    let model = geometry(vfs, path)?;
+    let i = model
+        .nodes
+        .iter()
+        .position(|n| n.name.eq_ignore_ascii_case(node))?;
+    let bounds = model.subtree_bounds(i)?;
+    Some((bounds.min, bounds.max, node_origin(&model, i)))
+}
+
+/// The body radius (m) of model `path`: the farthest horizontal (x or z) extent about the
+/// origin of node `node` (`None`: the model's first root) of the geometry of that node and
+/// the nodes below it. A cable is no part of the body: a node below it whose name holds
+/// `cable` (the library bomb's `GroundCable`) is left out with its subtree, and the height
+/// is not measured (the mine's mesh carries its mooring cable down to the sea floor).
+/// `None` if the model does not load, lacks the node or the body has no geometry.
+pub(super) fn body_radius(vfs: &Vfs, path: &str, node: Option<&str>) -> Option<f64> {
+    let model = geometry(vfs, path)?;
+    let i = match node {
+        Some(name) => model
+            .nodes
+            .iter()
+            .position(|n| n.name.eq_ignore_ascii_case(name))?,
+        None => model.nodes.iter().position(|n| n.parent.is_none())?,
+    };
+    let o = node_origin(&model, i);
+    // True if node `j` (at or below `i`) is a cable or hangs on one below `i`.
+    let on_cable = |j: usize| {
+        let mut at = Some(j);
+        while let Some(k) = at.filter(|&k| k != i) {
+            if model.nodes[k].name.to_ascii_lowercase().contains("cable") {
+                return true;
+            }
+            at = model.nodes[k].parent.filter(|&p| p < k);
+        }
+        false
+    };
+    let r = model
+        .parts
+        .iter()
+        .filter(|p| model.is_descendant(p.node, i) && !on_cable(p.node))
+        .flat_map(|p| {
+            let (lo, hi) = (p.mesh.bounds.min, p.mesh.bounds.max);
+            (0..8).map(move |c| {
+                let v = glam::Vec3::new(
+                    if c & 1 == 0 { lo.x } else { hi.x },
+                    if c & 2 == 0 { lo.y } else { hi.y },
+                    if c & 4 == 0 { lo.z } else { hi.z },
+                );
+                let w = p.transform.transform_point3(v) - o;
+                w.x.abs().max(w.z.abs())
+            })
+        })
+        .fold(None, |m: Option<f32>, d| Some(m.map_or(d, |m| m.max(d))))?;
+    r.is_finite().then_some(f64::from(r))
 }
 
 impl HazardConfig {
@@ -42,16 +99,9 @@ impl HazardConfig {
     /// not load keeps its default (logged).
     pub fn load(vfs: &Vfs) -> Self {
         let mut c = Self::default();
-        match model_bounds(vfs, MINE_MODEL.0, MINE_MODEL.1) {
-            Some((lo, hi, o)) => {
-                let r = [lo.x - o.x, hi.x - o.x, lo.z - o.z, hi.z - o.z]
-                    .into_iter()
-                    .map(f32::abs)
-                    .fold(0.0, f32::max);
-                if r > 0.1 {
-                    c.mine_radius = f64::from(r);
-                }
-            }
+        match body_radius(vfs, MINE_MODEL.0, Some(MINE_MODEL.1)) {
+            Some(r) if r > 0.1 => c.mine_radius = r,
+            Some(_) => {}
             None => tracing::warn!("hazards: no mine model; default mine size"),
         }
         match model_bounds(vfs, NET_MODEL.0, NET_MODEL.1) {
@@ -128,18 +178,6 @@ pub(super) fn controller_value(vfs: &Vfs, path: &str, class: &str, key: &str) ->
 /// explosive record of [`super::explosives::explosive_record`]).
 pub fn mine_damage(vfs: &Vfs) -> Option<AmmoDamage> {
     super::explosives::explosive_record(vfs, MINE_DAMAGE_FILE).map(|r| r.damage)
-}
-
-/// The farthest extent (m) of model `path`'s geometry from its origin, along any axis;
-/// `None` if it does not load or has no geometry.
-pub(super) fn model_radius(vfs: &Vfs, path: &str) -> Option<f64> {
-    let mut cache = opensh_assets::AssetCache::default();
-    let mut b = opensh_assets::ModelBuilder::new(vfs, &mut cache);
-    b.set_geometry_only(true);
-    b.add_file(path, glam::Mat4::IDENTITY).ok()?;
-    let bounds = b.finish().bounds()?;
-    let r = bounds.min.abs().max(bounds.max.abs()).max_element();
-    (r.is_finite() && r > 0.0).then_some(f64::from(r))
 }
 
 /// The `VisibleUnderWater` flag (`Under`) of node `node` in `path` or the nearest of its

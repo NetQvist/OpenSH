@@ -8,14 +8,17 @@ impl PhysicsState {
         self.rows.len()
     }
 
-    /// A submarine's sideways speed through the water (m/s, + starboard; 0 for other units).
+    /// A hull's sideways speed through the water (m/s, + starboard): a submarine's, or a
+    /// ship's drift in her turns (`step::ship_turn`), both also from a torpedo hit's shove
+    /// ([`super::impulse`]); 0 for other units.
     pub fn sway(&self, id: UnitId) -> f64 {
         self.rows.get(id.index()).map_or(0.0, |r| r.sway)
     }
 
     /// Adds `dv` (m/s, + starboard) to a submarine's sideways speed through the water: a
     /// collision's push across her heading (twoteam/behaviour_spec_two_team.md 6.18 (A): the
-    /// sideways part is kept). Only submarines keep a sway; false for any other unit.
+    /// sideways part is kept). Only a submarine keeps a collision's sway (a ship's is not
+    /// built); false for any other unit.
     pub(crate) fn add_sway(&mut self, id: UnitId, dv: f64, submarine: bool) -> bool {
         match self.rows.get_mut(id.index()) {
             Some(r) if submarine && dv.is_finite() => {

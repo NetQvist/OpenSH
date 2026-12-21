@@ -619,8 +619,8 @@ fn inertia(s: &Shape) -> f64 {
 }
 
 /// The velocity of hull `s` at the mission-frame point `p`: her way, her turn and, for a
-/// submarine, her sway and heave (a ship keeps neither: she moves only along her heading and
-/// turns).
+/// submarine, her sway and heave (a ship's are left out: a collision meets her only along
+/// her heading and in her turn).
 fn point_velocity(state: &SimState, s: &Shape, p: DVec3) -> DVec3 {
     let b = &state.bodies[s.id.index()];
     let r = p - b.position;
@@ -652,8 +652,8 @@ fn response(state: &SimState, s: &Shape, p: DVec3, d: DVec3) -> f64 {
 
 /// Gives hull `s` the impulse `j` (N·s, mission frame) at `p`: the part along her heading
 /// changes her speed; a submarine keeps the part across it as her sway and the vertical part
-/// as heave (6.18 (A): the sideways part is kept); a ship has no sway or heave state, so
-/// those parts are lost; the moment turns her by her own inertia.
+/// as heave (6.18 (A): the sideways part is kept); a ship's sway and heave are not pushed
+/// by a collision (not built), so those parts are lost; the moment turns her by her own inertia.
 fn apply_impulse(state: &mut SimState, s: &Shape, p: DVec3, j: DVec3) {
     let dv = j / s.mass;
     let heading = state.bodies[s.id.index()].heading;

@@ -317,10 +317,16 @@ fn real_multiplayer_runs_at_the_asked_compression() {
         choices.range = 2;
         choices.escort_size = 0;
         choices.air_cover = 0;
+        // The preset's long range puts the seats 25 km from the convoy, out of sight for the
+        // run (the search's long range is 4.7-6 km, where a contact asks for attention).
         let settings = SessionSettings {
             name: "pace".into(),
             max_players: 2,
             mode: GameMode::Generated(choices),
+            rules: opensh_net::GameRules {
+                switches: vec![("generated_mission_preset".into(), true)],
+                ..opensh_net::GameRules::default()
+            },
             ..SessionSettings::default()
         };
         let (mut host, mut client) = pair(&prep, settings, compression);

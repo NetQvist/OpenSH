@@ -265,9 +265,10 @@ impl GameAudio {
     }
 
     /// The gulls' calls: one starts when due, at the flock, at the playlist's gain for
-    /// where the listener is (nothing where it is 0: inside the hull, under the water).
+    /// where the listener is (nothing where it is 0: inside the hull, under the water); a
+    /// one-shot, so none starts above the data's `SoundEffects` compression.
     fn update_gulls(&mut self, listening: Listening, dt: f32) {
-        if !self.ambience.gulls.due(f64::from(dt)) {
+        if !self.ambience.gulls.due(f64::from(dt)) || !self.one_shots_allowed() {
             return;
         }
         let (Some(at), Some(Some(playlist))) = (

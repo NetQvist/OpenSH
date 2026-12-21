@@ -850,7 +850,7 @@ pub(super) fn is_back_button(ui: &Ui, id: ItemId) -> bool {
 /// Where the message box's group stands: (320, 300) of the 1024 × 768 layout counted from
 /// the bottom, whatever the layout's `Pos` (twoteam/behaviour_spec_two_team.md 4.4 "The
 /// question box" (A)). On a larger canvas the 1024 × 768 area is its middle (*ours*; the
-/// original runs its interface at 1024 × 768).
+/// data's layouts are drawn for 1024 × 768).
 pub const DIALOG_POINT: (f32, f32) = (320.0, 300.0);
 /// The buttons' top above the group's point (4.4 (A); each 64 × 32, as every set's layout
 /// has them).
@@ -864,7 +864,7 @@ pub const DIALOG_BUTTON_X: [&[f32]; 4] = [
 ];
 
 /// Places the message box on its page's canvas in `state` before it is drawn, by the
-/// original's fixed rule (twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A)):
+/// fixed rule (twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A)):
 /// the group at [`DIALOG_POINT`], every part keeping its layout offset from it (stock's box
 /// x 300-596, lines 326-468 from the top; GWX's layout puts the group at the canvas origin
 /// and is moved there too); the shown answers placed afresh by their number

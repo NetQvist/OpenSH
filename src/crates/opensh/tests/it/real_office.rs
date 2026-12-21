@@ -7,7 +7,7 @@
 
 use opensh::menu::{FrontEnd, MenuStep, MenuTarget, realism_model};
 use opensh_formats::menu::ItemId;
-use opensh_ui::draw::DrawCmd;
+use opensh_ui::draw::{DrawCmd, DrawList};
 use opensh_ui::screens::Input;
 use opensh_vfs::Vfs;
 
@@ -33,14 +33,14 @@ fn click(front: &mut FrontEnd, t: MenuTarget, size: (u32, u32)) {
         .unwrap_or_else(|e| panic!("{t:?}: {e:#}"));
 }
 
-fn shot(front: &mut FrontEnd, size: (u32, u32), name: &str) -> Vec<DrawCmd> {
+fn shot(front: &mut FrontEnd, size: (u32, u32), name: &str) -> DrawList {
     let list = front.draw(size.0, size.1);
     let img =
         opensh_ui::raster::rasterize(&list, &front.ui.textures, size.0, size.1, [0, 0, 0, 255]);
     let dir = opensh_testkit::repo_root().join("tools/local/office");
     std::fs::create_dir_all(&dir).expect("output folder");
     opensh_app::image_io::save_image(&dir.join(format!("{name}.png")), &img).expect("still");
-    list.cmds
+    list
 }
 
 /// The visible chart circles' centres (screen pixels).
@@ -79,10 +79,56 @@ fn rest(front: &mut FrontEnd, size: (u32, u32)) {
     front.handle(Input::Tick(1.0));
 }
 
-fn fills(cmds: &[DrawCmd]) -> usize {
-    cmds.iter()
-        .filter(|c| matches!(c, DrawCmd::Fill { .. }))
-        .count()
+/// Checks that `tip` carries the pointer tooltip `plain` lacks: the layout's `Tool tip`
+/// group, drawn as its `Tip box` picture's pieces (one box, from the box's texture,
+/// nine-sliced) followed by its `Tip text` glyphs (pictures from the font inside the box).
+fn assert_tooltip(front: &mut FrontEnd, plain: &DrawList, tip: &DrawList, label: &str) {
+    assert!(
+        front.ui.tooltip_boxes(plain).is_empty(),
+        "{label}: no tooltip before the rest"
+    );
+    let boxes = front.ui.tooltip_boxes(tip);
+    assert_eq!(boxes.len(), 1, "{label}: one tooltip box");
+    let corner = boxes[0].0;
+    let (start, texture) = tip
+        .cmds
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| match c {
+            DrawCmd::Image { texture, dst, .. } if *dst == corner => Some((i, *texture)),
+            _ => None,
+        })
+        .expect("the box's corner piece");
+    // The box's pieces, then the text's glyphs within the box.
+    let mut frame = corner;
+    let mut pieces = 0;
+    let mut glyphs = 0;
+    for c in &tip.cmds[start..] {
+        let DrawCmd::Image {
+            texture: t, dst, ..
+        } = c
+        else {
+            break;
+        };
+        if *t == texture && glyphs == 0 {
+            pieces += 1;
+            let (x1, y1) = (
+                (frame.x + frame.w).max(dst.x + dst.w),
+                (frame.y + frame.h).max(dst.y + dst.h),
+            );
+            frame.x = frame.x.min(dst.x);
+            frame.y = frame.y.min(dst.y);
+            frame.w = x1 - frame.x;
+            frame.h = y1 - frame.y;
+        } else if *t != texture && frame.contains(dst.x + dst.w / 2.0, dst.y + dst.h / 2.0) {
+            glyphs += 1;
+        } else {
+            break;
+        }
+    }
+    println!("{label}: tooltip {pieces} box pieces, {glyphs} text glyphs, box {frame:?}");
+    assert_eq!(pieces, 9, "{label}: the tip box's nine pieces");
+    assert!(glyphs > 0, "{label}: the tip text");
 }
 
 #[test]
@@ -143,21 +189,18 @@ fn real_office_chart_markers_and_tooltips() {
         // Start: the office; the wall map's tooltip.
         click(&mut front, MenuTarget::Text(4010), size);
         assert_eq!(front.stack.current(), "career office", "{label}");
-        let plain = fills(&front.draw(size.0, size.1).cmds);
+        let plain = front.draw(size.0, size.1);
         hover(&mut front, size, "Mission");
         rest(&mut front, size);
-        let cmds = shot(&mut front, size, &format!("{label}-office-mission-tooltip"));
-        assert_eq!(
-            fills(&cmds),
-            plain + 2,
-            "{label}: the tooltip's frame and box"
-        );
+        let tip = shot(&mut front, size, &format!("{label}-office-mission-tooltip"));
+        assert_tooltip(&mut front, &plain, &tip, label);
         // The desk: TRANSFER on the telephone.
         click(&mut front, MenuTarget::Name("Logs".into()), size);
         assert_eq!(front.stack.current(), "logs", "{label}");
+        let plain = front.draw(size.0, size.1);
         hover(&mut front, size, "Transfer");
         rest(&mut front, size);
-        let cmds = shot(&mut front, size, &format!("{label}-logs-transfer-tooltip"));
-        assert!(fills(&cmds) >= 2, "{label}: the TRANSFER tooltip");
+        let tip = shot(&mut front, size, &format!("{label}-logs-transfer-tooltip"));
+        assert_tooltip(&mut front, &plain, &tip, &format!("{label} TRANSFER"));
     }
 }
