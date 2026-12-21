@@ -158,6 +158,8 @@ impl CareerData {
 
     /// The flotillas the captain may ask to join: every other flotilla active four weeks
     /// ahead ([`TRANSFER_LIST_AHEAD_DAYS`]; twoteam/behaviour_spec_two_team.md 4.11 (A)).
+    /// Empty when none is (a flotilla file whose last period ends before the date): the
+    /// transfer page then lists the current flotilla alone and the career stays in it.
     pub fn transfer_targets(&self, career: &Career) -> Vec<usize> {
         let ym = year_month_of(
             career
@@ -479,6 +481,32 @@ mod tests {
         assert_eq!(d.check_transfer(&c, 0), too_soon);
         // The further awards (badge, clasp, cross) are no Swords.
         assert!(!c.decorations.is_empty() && !c.may_always_transfer());
+    }
+
+    #[test]
+    fn a_flotilla_file_ending_before_the_date_keeps_the_career_where_it_is() {
+        // Both flotillas' last base period ends in September 1944 (the fixture's).
+        let mut d = two_flotillas();
+        d.rules.patrols_in_flotilla = 1;
+        let mut c = with_a_patrol(&d);
+        c.date = CampaignTime::from_ymd_hm(1945, 2, 1, 6, 0).unwrap();
+        // No flotilla is active: nothing to transfer to (the page lists the current one
+        // alone), a request is refused, and the career is not moved.
+        assert!(d.transfer_targets(&c).is_empty());
+        assert_eq!(d.check_transfer(&c, 1), Err(TransferRefusal::NotPossible));
+        assert_eq!(d.disbanded_to(&c), None);
+        // A patrol ending after the last period: the flotilla, its nearest base and a grid
+        // still give the next orders.
+        let o = d
+            .orders_for(&c, 2, c.date)
+            .expect("orders after the last period");
+        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
+        assert_eq!((c.flotilla, c.ended.is_none()), (0, true));
+        let next = c.orders.as_ref().expect("next orders");
+        assert_eq!(next.base_name, "Away");
+        assert!(!next.grid.is_empty());
+        assert!(d.transfer_targets(&c).is_empty());
     }
 
     #[test]

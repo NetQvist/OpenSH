@@ -956,3 +956,65 @@ fn real_career_request_lines_resolve() {
         );
     }
 }
+
+/// A new career takes the boat of its flotilla's dated entry, whatever careers were made
+/// before it: every starting entry of 1939, 1940 and 1945, made latest first, gives its
+/// entry's type and version (`Flotilla.cfg` `TypeSub`/`VersionSub`), a boat `Basic.cfg`
+/// names, the entry's year and orders. GWX by the flotillas' name strings (*data*): 1945
+/// 905 a IXD2, 906 and 909 a VIIC/41; 1939 902 a IIA; 1940 903 a IXB.
+#[test]
+#[ignore]
+fn real_career_new_career_boat_by_entry() {
+    for (label, vfs) in data_sets() {
+        let data = CareerData::load(&vfs);
+        let mut starts: Vec<(usize, usize, i32)> = data
+            .flotillas
+            .flotillas
+            .iter()
+            .flat_map(|f| {
+                f.entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.starting)
+                    .map(move |(i, e)| (f.index, i, e.from.div_euclid(12)))
+            })
+            .filter(|&(.., y)| matches!(y, 1939 | 1940 | 1945))
+            .collect();
+        starts.sort_by_key(|&(f, i, y)| (std::cmp::Reverse(y), f, i));
+        let mut names: BTreeMap<(u32, i32), Vec<String>> = BTreeMap::new();
+        for &(f, i, year) in &starts {
+            let fl = &data.flotillas.flotillas[f];
+            let e = &fl.entries[i];
+            let c = data
+                .new_career("Test", f, i, Vec::new(), 7)
+                .unwrap_or_else(|| panic!("{label}: F{f} entry {i}: no career"));
+            assert_eq!(c.boat, e.boat, "{label}: F{f} {year}");
+            let ty = &data.rules.boats[e.boat.0];
+            assert!(
+                ty.versions.get(e.boat.1).is_some(),
+                "{label}: F{f} {year}: boat {:?} not in Basic.cfg",
+                e.boat
+            );
+            assert_eq!(c.boat_name, data.rules.boat_name(e.boat), "{label}");
+            assert_eq!(c.date.ymd_hm().0, year, "{label}: F{f}");
+            assert!(c.orders.is_some(), "{label}: F{f} {year}: no orders");
+            names
+                .entry((fl.string, year))
+                .or_default()
+                .push(c.boat_name.clone());
+        }
+        println!("{label}: new-career boats {names:?}");
+        if label == "gwx" {
+            let has = |flotilla: u32, year: i32, boat: &str| {
+                names
+                    .get(&(flotilla, year))
+                    .is_some_and(|b| b.iter().any(|n| n == boat))
+            };
+            assert!(has(905, 1945, "IXD2"), "{label}: {names:?}");
+            assert!(has(906, 1945, "VIIC/41"), "{label}: {names:?}");
+            assert!(has(909, 1945, "VIIC/41"), "{label}: {names:?}");
+            assert!(has(902, 1939, "IIA"), "{label}: {names:?}");
+            assert!(has(903, 1940, "IXB"), "{label}: {names:?}");
+        }
+    }
+}

@@ -88,7 +88,8 @@ fn a_career_with_an_open_patrol_sails_it_again() {
     assert!(!c.fit.guns.contains_key(&GunPos::A02));
     assert_eq!(c.fit.get(Slot::Batteries), Some(1265));
     assert!(!c.fit.has(Slot::Sonar));
-    assert_eq!(c.torpedoes, vec![(0, 2), (2, 2)]);
+    // The stale aft tube place is dropped (the file's bow reserve has no third place).
+    assert_eq!(c.torpedoes, vec![(0, 2), (2, 1)]);
     // The supply of the flotilla's entry on the date (the 1941 entry has none).
     assert!(c.supply.is_empty());
     assert_eq!(c.decorations.len(), 1);
@@ -106,6 +107,7 @@ fn a_career_with_an_open_patrol_sails_it_again() {
         "patrol 2",
         "PlayerRank=10",
         "ForeResExtern",
+        "AftTubes: 1 places",
         "PlanesDownNb=1",
         "Compressor=0.25",
         "pending",
@@ -159,6 +161,231 @@ fn a_career_in_base_leaves_on_its_date() {
     assert_eq!((o.number, o.start), (2, c.date));
     assert_eq!(c.boat, (1, 1));
     assert!(report.lines().iter().any(|l| l.contains("no crew file")));
+}
+
+/// The test data with default loads for a VIIC (`Type=1 Version=1`) and a IXB (`Type=2
+/// Version=0`) after the fixture's IIA: the bow reserve's third and fourth places of the
+/// later year hold type 3.
+fn data_with_loads() -> CareerData {
+    use crate::career::CareerRules;
+    use crate::career::tests::BASIC;
+    use opensh_formats::ini::Comments;
+    let text = format!(
+        "{BASIC}[SUBMARINE2]\r\nName0=IXB\r\nNrMaxOff=5\r\nNrMaxPO=16\r\nNrMaxSeamen=30\r\n\
+         [SUBMARINE_AMMO1]; VIIC\r\nType=1\r\nVersion=1\r\nYear0=1940\r\nForeTube00=0\r\n\
+         ForeResIntern00=0\r\nForeResIntern01=0\r\nForeResIntern02=1\r\nForeResIntern03=0\r\n\
+         Year1=1941\r\nForeTube10=2\r\nForeResIntern10=0\r\nForeResIntern11=0\r\n\
+         ForeResIntern12=3\r\nForeResIntern13=0\r\n\
+         [SUBMARINE_AMMO2]; IXB\r\nType=2\r\nVersion=0\r\nYear0=1940\r\nForeTube00=2\r\n\
+         ForeResIntern00=0\r\nForeResIntern01=0\r\nForeResIntern02=3\r\nForeResIntern03=3\r\n"
+    );
+    let ini = Ini::parse(text.as_bytes(), Comments::Inline);
+    CareerData {
+        rules: CareerRules::parse(&ini),
+        basic: ini,
+        ..data()
+    }
+}
+
+/// The fixture's career with `load` as its torpedo keys and `boat` as `SubType`/`SubVersion`.
+fn with_load(boat: &str, load: &str) -> OriginalCareer {
+    let career = CAREER
+        .replace(
+            "ForeTubes=2\r\nForeTube0=0\r\nForeTube1=2\r\nAftTubes0=2\r\nForeResIntern0=0\r\n",
+            load,
+        )
+        .replace("SubType=-1\r\nSubVersion=-1", boat);
+    OriginalCareer::from_bytes("x", career.as_bytes(), Some(PATROLS.as_bytes()), None).unwrap()
+}
+
+#[test]
+fn stale_aft_tube_places_are_dropped_and_the_bow_reserve_refilled() {
+    let d = data_with_loads();
+    // A VIIC in 1941: four bow tubes of type 2, the stale aft tube of type 1, the aft tube's
+    // torpedo (type 2) in the bow reserve's third place.
+    let vii = with_load(
+        "SubType=1\r\nSubVersion=1",
+        "ForeTube0=2\r\nForeTube1=2\r\nForeTube2=2\r\nForeTube3=2\r\nAftTubes=1\r\n\
+         AftTubes0=1\r\nForeResIntern0=0\r\nForeResIntern1=0\r\nForeResIntern2=2\r\n\
+         ForeResIntern3=0\r\nAftResIntern0=0\r\n",
+    );
+    let (c, report) = import(&d, &vii, Vec::new(), 1).unwrap();
+    assert_eq!(c.boat, (1, 1));
+    // Type 1 (the stale key) is gone; the third bow reserve place's own torpedo is the 1941
+    // default's type 3.
+    assert_eq!(c.torpedoes, vec![(0, 4), (2, 5), (3, 1)]);
+    let text = report.lines().join("\n");
+    assert!(text.contains("AftTubes: 1 places"), "{text}");
+    assert!(
+        text.contains("ForeResIntern2 as an aft tube's torpedo"),
+        "{text}"
+    );
+    // A IXB (1940 row): two stale aft tubes, the aft torpedoes in the third and fourth places.
+    let ix = with_load(
+        "SubType=2\r\nSubVersion=0",
+        "ForeTube0=2\r\nForeTube1=2\r\nForeTube2=2\r\nForeTube3=2\r\nAftTubes0=1\r\n\
+         AftTubes1=1\r\nForeResIntern0=0\r\nForeResIntern1=0\r\nForeResIntern2=2\r\n\
+         ForeResIntern3=2\r\nAftResIntern0=0\r\nAftResIntern1=0\r\n",
+    );
+    let (c, report) = import(&d, &ix, Vec::new(), 1).unwrap();
+    assert_eq!(c.boat, (2, 0));
+    assert_eq!(c.torpedoes, vec![(0, 4), (2, 6), (3, 2)]);
+    assert!(
+        report
+            .lines()
+            .iter()
+            .any(|l| l.contains("AftTubes: 2 places"))
+    );
+    // A file without the bow reserve's third place loses nothing: no refill.
+    let short = with_load(
+        "SubType=1\r\nSubVersion=1",
+        "ForeTube0=2\r\nAftTubes0=1\r\nForeResIntern0=0\r\n",
+    );
+    let (c, _) = import(&d, &short, Vec::new(), 1).unwrap();
+    assert_eq!(c.torpedoes, vec![(0, 1), (2, 1)]);
+}
+
+#[test]
+fn kill_counts_near_two_billion_are_clamped_and_reported() {
+    let patrols = PATROLS
+        .replace("\nShipsSunkNb=2\r\n", "\nShipsSunkNb=2147483647\r\n")
+        .replace("WarShipsSunkNb=0", "WarShipsSunkNb=100000000")
+        .replace(
+            "MerchantShipsSunkNb=2\r\n",
+            "MerchantShipsSunkNb=1999999999\r\n",
+        )
+        .replace("WarshipTonnageSunk=0.0", "WarshipTonnageSunk=5000.0")
+        .replace("\nTonnageSunk=9000.0", "\nTonnageSunk=15000.0");
+    let old =
+        OriginalCareer::from_bytes("x", CAREER.as_bytes(), Some(patrols.as_bytes()), None).unwrap();
+    let (c, report) = import(&data(), &old, Vec::new(), 1).unwrap();
+    let p = &c.patrols[0];
+    let count = |k: KillKind| p.kills.iter().filter(|x| x.kind == k).count();
+    assert_eq!(count(KillKind::Merchant), KILL_COUNT_CAP);
+    assert_eq!(count(KillKind::Warship), KILL_COUNT_CAP);
+    // The other ships (the total less merchants and warships as written: 47,483,648).
+    assert_eq!(count(KillKind::Other), KILL_COUNT_CAP);
+    // The kinds' tonnage is kept, shared by the ships kept (other ships stay out of the
+    // counted totals).
+    assert_eq!(c.totals(), (1, 2 * KILL_COUNT_CAP, 14000.0));
+    let other: f64 = p
+        .kills
+        .iter()
+        .filter(|x| x.kind == KillKind::Other)
+        .map(|x| x.tonnage)
+        .sum();
+    assert!((other - 1000.0).abs() < 1e-6, "{other}");
+    let text = report.lines().join("\n");
+    for key in [
+        "MerchantShipsSunkNb=1999999999 (clamped to 500)",
+        "WarShipsSunkNb=100000000 (clamped to 500)",
+        "ShipsSunkNb=2147483647 (clamped to 500)",
+    ] {
+        assert!(
+            text.contains(&format!("patrol 1: {key}")),
+            "{key} in:\n{text}"
+        );
+    }
+    // A total below merchants and warships as written gives no other ship and no clamp.
+    let patrols = PATROLS
+        .replace("\nShipsSunkNb=2\r\n", "\nShipsSunkNb=600\r\n")
+        .replace("MerchantShipsSunkNb=2\r\n", "MerchantShipsSunkNb=600\r\n");
+    let old =
+        OriginalCareer::from_bytes("x", CAREER.as_bytes(), Some(patrols.as_bytes()), None).unwrap();
+    let (c, report) = import(&data(), &old, Vec::new(), 1).unwrap();
+    assert_eq!(c.totals().1, KILL_COUNT_CAP);
+    let clamps: Vec<_> = report
+        .lines()
+        .iter()
+        .filter(|l| l.contains("clamped"))
+        .cloned()
+        .collect();
+    assert_eq!(clamps.len(), 1, "{clamps:?}");
+    assert!(clamps[0].contains("MerchantShipsSunkNb=600"), "{clamps:?}");
+}
+
+/// A crew file whose record 1 holds a pack's career state: a grid as its name, tonnage and
+/// counters in the man's fields.
+const PACK_CREW: &str = "[CREW_MEMBER_0]\r\nName=Otto Erster \r\nIndex=5\r\nNrComp=0\r\nType=2\r\n\
+    Grad=7\r\nExperience=400.000000\r\n\r\n[CREW_MEMBER_1]\r\nName=AM55\r\nIndex=0\r\n\
+    NrComp=0\r\nType=2\r\nGrad=7\r\nRenown=125000.000000\r\nPatrols=3\r\nMorale=0.000000\r\n\
+    HitPoints=17.000000\r\nExperience=0\r\nMedalsInx0=-1\r\n";
+
+#[test]
+fn a_pack_careers_crew_record_1_is_no_man() {
+    let old = OriginalCareer::from_bytes(
+        "x",
+        CAREER.as_bytes(),
+        Some(PATROLS.as_bytes()),
+        Some(PACK_CREW.as_bytes()),
+    )
+    .unwrap();
+    let names =
+        |c: &Career| -> Vec<String> { c.barracks.men.iter().map(|m| m.name.clone()).collect() };
+    // Read as a roster, the record is a man.
+    let (c, _) = import(&data(), &old, Vec::new(), 1).unwrap();
+    assert_eq!(names(&c), vec!["Otto Erster", "AM55"]);
+    // In a pack's data set it is the pack's state: skipped, reported, nothing seeded.
+    let pack = CareerData {
+        pack_careers: true,
+        ..data()
+    };
+    let (c, report) = import(&pack, &old, Vec::new(), 1).unwrap();
+    assert_eq!(names(&c), vec!["Otto Erster"]);
+    assert_eq!(c.crew.officers, 1);
+    assert!(c.last_tanker.is_none());
+    let text = report.lines().join("\n");
+    let line = text
+        .lines()
+        .find(|l| l.contains("CREW_MEMBER_1"))
+        .unwrap_or_else(|| panic!("no record line in:\n{text}"));
+    for held in [
+        "Name=AM55",
+        "Renown=125000.000000",
+        "Patrols=3",
+        "HitPoints=17",
+    ] {
+        assert!(line.contains(held), "{held} in {line}");
+    }
+    assert!(
+        !line.contains("MedalsInx0") && !line.contains("Morale"),
+        "{line}"
+    );
+    assert!(!text.contains("not aboard"), "{text}");
+}
+
+/// A career in base with its next departure on `day` of 1945 (`(month, day)`), one patrol
+/// done.
+fn in_port_1945(month: u32, day: u32) -> OriginalCareer {
+    let career = CAREER
+        .replace("CrtYear=0", "CrtYear=1945")
+        .replace("CrtMonth=0", &format!("CrtMonth={month}"))
+        .replace("CrtDay=0", &format!("CrtDay={day}"))
+        .replace("SubType=-1\r\nSubVersion=-1", "SubType=1\r\nSubVersion=1");
+    let patrols = PATROLS.split("[PATROL 001]").next().unwrap();
+    OriginalCareer::from_bytes("x", career.as_bytes(), Some(patrols.as_bytes()), None).unwrap()
+}
+
+#[test]
+fn a_career_in_port_after_the_war_ends_as_war_over() {
+    let (c, report) = import(&data(), &in_port_1945(6, 10), Vec::new(), 1).unwrap();
+    assert_eq!(c.ended, Some(CareerEnd::WarOver));
+    assert!(c.orders.is_none());
+    assert_eq!(c.patrols.len(), 1);
+    assert!(
+        report
+            .lines()
+            .iter()
+            .any(|l| l.contains("1945-06-10") && l.contains("war over")),
+        "{:?}",
+        report.lines()
+    );
+    // The war's last day ends it too; the day before still sails.
+    let (c, _) = import(&data(), &in_port_1945(5, 8), Vec::new(), 1).unwrap();
+    assert_eq!(c.ended, Some(CareerEnd::WarOver));
+    let (c, report) = import(&data(), &in_port_1945(5, 7), Vec::new(), 1).unwrap();
+    assert!(c.ended.is_none() && c.orders.is_some());
+    assert!(!report.lines().iter().any(|l| l.contains("war over")));
 }
 
 #[test]

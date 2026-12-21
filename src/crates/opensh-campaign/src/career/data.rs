@@ -33,6 +33,11 @@ pub struct CareerData {
     pub medal_scores: Vec<f64>,
     /// The aces (`UboatAces.cfg`).
     pub aces: Aces,
+    /// The set's careers are pack careers: its menu strings carry the packs' graded
+    /// headquarters lines (`super::requests::CareerSwitches::hq_replies`; *data*: OAE and
+    /// GWX, not stock). Older career files of such sets keep career state in the crew file's
+    /// record 1, which an import skips (`crate::import`).
+    pub pack_careers: bool,
 }
 
 impl CareerData {
@@ -64,6 +69,10 @@ impl CareerData {
             medal_scores: medal_scores(&basic),
             aces: Aces::load(vfs),
             basic,
+            pack_careers: super::requests::CareerSwitches::from_texts(
+                &crate::world::WorldTexts::load(vfs, "en"),
+            )
+            .hq_replies,
         }
     }
 

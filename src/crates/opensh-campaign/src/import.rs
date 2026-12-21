@@ -20,7 +20,7 @@ use opensh_sim::crew::data::parse_roster;
 use crate::awards::{Decoration, MEDAL_COUNT};
 use crate::barracks::{Barracks, Medal, start_tier};
 use crate::career::{
-    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, LogEvent, PatrolRecord,
+    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, LogEvent, PatrolRecord, WAR_END,
     departure_minute,
 };
 use crate::flotilla::year_month_of;
@@ -265,31 +265,103 @@ fn base_name(data: &CareerData, string: i64) -> Option<String> {
 /// The keys of the tube and reserve places the career's torpedo load holds (as
 /// `[SUBMARINE_AMMO<n>]`'s default load, without the year digit); the external and extra
 /// places are reported.
-const LOAD_KEYS: [&str; 4] = ["ForeTube", "AftTubes", "ForeResIntern", "AftResIntern"];
+const LOAD_KEYS: [&str; 3] = ["ForeTube", "ForeResIntern", "AftResIntern"];
 const OTHER_LOAD_KEYS: [&str; 3] = ["ForeResExtern", "ForeResExtra", "AftResExtern"];
+/// The aft tubes' places (`AftTubes<i>`): older career files leave them stale and keep the
+/// aft tubes' torpedoes in bow reserve places ([`aft_tube_places`]), so they are dropped.
+const AFT_TUBE_KEY: &str = "AftTubes";
+/// The bow reserve key whose places hold the aft tubes' torpedoes.
+const BOW_RESERVE_KEY: &str = "ForeResIntern";
 
-fn torpedo_load(s: &Section, report: &mut ImportReport) -> Vec<(usize, u32)> {
+/// The bow reserve places (`ForeResIntern<i>`, from 0) where older career files keep the aft
+/// tubes' torpedoes, by the boat's type family (the `[SUBMARINE<n>]` index): a VII (1) its
+/// third place, a IX (2) its third and fourth (*reference*); other types none.
+fn aft_tube_places(family: usize) -> &'static [usize] {
+    match family {
+        1 => &[2],
+        2 => &[2, 3],
+        _ => &[],
+    }
+}
+
+/// The torpedo type of place `i` of `key` (`ForeResIntern`, ...) in the default load of
+/// `boat` in `year` (*data*: `Basic.cfg` `[SUBMARINE_AMMO<n>]` with that `Type` and
+/// `Version`, the latest `Year<y>` row at or before `year`, else the first); `None` when the
+/// data has no such place or it is empty.
+fn default_place(
+    data: &CareerData,
+    boat: (usize, usize),
+    year: i32,
+    key: &str,
+    i: usize,
+) -> Option<usize> {
+    let s = data.basic.sections.iter().find(|s| {
+        s.name.to_ascii_uppercase().starts_with("SUBMARINE_AMMO")
+            && s.num("Type").map(|v| v as usize) == Some(boat.0)
+            && s.num("Version").map(|v| v as usize) == Some(boat.1)
+    })?;
+    let rows: Vec<(usize, i32)> = (0..16)
+        .filter_map(|y| Some((y, s.num(&format!("Year{y}"))? as i32)))
+        .collect();
+    let (y, _) = rows
+        .iter()
+        .filter(|(_, ry)| *ry <= year)
+        .max_by_key(|(_, ry)| *ry)
+        .or_else(|| rows.first())?;
+    let t = s.num(&format!("{key}{y}{i}"))?;
+    (t >= 0.0).then_some(t as usize)
+}
+
+/// The career's torpedo load by type (type index, count): the tube and internal reserve
+/// places of [`LOAD_KEYS`]. Older career files keep the aft tubes' torpedoes in the bow
+/// reserve places of [`aft_tube_places`] and leave the `AftTubes<i>` places stale: those are
+/// dropped (reported), the bow reserve places' own torpedoes, lost in the file, come from the
+/// year's default load ([`default_place`]).
+fn torpedo_load(
+    data: &CareerData,
+    s: &Section,
+    boat: (usize, usize),
+    year: i32,
+    report: &mut ImportReport,
+) -> Vec<(usize, u32)> {
     let mut counts: Vec<(usize, u32)> = Vec::new();
+    let mut add = |t: usize| match counts.iter_mut().find(|(k, _)| *k == t) {
+        Some((_, n)) => *n += 1,
+        None => counts.push((t, 1)),
+    };
+    // Every place written, an empty one (negative) as `None`.
     let places = |key: &str| {
         (0..32)
             .map_while(|i| s.get_i64(&format!("{key}{i}")))
-            .filter_map(|t| usize::try_from(t).ok())
+            .map(|t| usize::try_from(t).ok())
             .collect::<Vec<_>>()
     };
     for key in LOAD_KEYS {
-        for t in places(key) {
-            match counts.iter_mut().find(|(k, _)| *k == t) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((t, 1)),
-            }
+        places(key).into_iter().flatten().for_each(&mut add);
+    }
+    let stale = places(AFT_TUBE_KEY);
+    if !stale.is_empty() {
+        report.skip(format!(
+            "{AFT_TUBE_KEY}: {} places (older career files leave them stale; the aft tubes' \
+             torpedoes are in the bow reserve places)",
+            stale.len()
+        ));
+    }
+    let written = places(BOW_RESERVE_KEY).len();
+    for &i in aft_tube_places(boat.0).iter().filter(|&&i| i < written) {
+        if let Some(t) = default_place(data, boat, year, BOW_RESERVE_KEY, i) {
+            add(t);
+            report.guess(format!(
+                "{BOW_RESERVE_KEY}{i} as an aft tube's torpedo; the bow reserve place's own \
+                 from the year's default load (type {t})"
+            ));
         }
     }
     for key in OTHER_LOAD_KEYS {
-        let p = places(key);
-        if !p.is_empty() {
+        let p = places(key).into_iter().flatten().count();
+        if p > 0 {
             report.skip(format!(
-                "{key}: {} torpedoes (no such places in the career)",
-                p.len()
+                "{key}: {p} torpedoes (no such places in the career)"
             ));
         }
     }
@@ -313,14 +385,38 @@ fn fit_of(s: &Section) -> BoatFit {
     }
 }
 
+/// The most ships of one kind a patrol gives (merchants `MerchantShipsSunkNb`, warships
+/// `WarShipsSunkNb`, the other ships `ShipsSunkNb` less those two; *ours*): a larger count,
+/// as a damaged or edited file may hold, is clamped and reported, the kind's tonnage still
+/// shared by the ships kept.
+pub const KILL_COUNT_CAP: usize = 500;
+
 /// The ships of a finished patrol, by count and tonnage (the files keep no names): one
-/// entry per ship, the tonnage of its kind shared equally (*ours*).
-fn kills_of(s: &Section, at: CampaignTime) -> Vec<Kill> {
-    let n = |k: &str| s.int_or(k, 0).max(0) as usize;
+/// entry per ship, the tonnage of its kind shared equally (*ours*); each count at most
+/// [`KILL_COUNT_CAP`].
+fn kills_of(s: &Section, at: CampaignTime, patrol: u32, report: &mut ImportReport) -> Vec<Kill> {
+    let raw = |k: &str| s.int_or(k, 0).max(0);
+    let mut clamp = |k: &str, v: i64, shown: i64| {
+        let cap = KILL_COUNT_CAP as i64;
+        if v > cap {
+            report.skip(format!("patrol {patrol}: {k}={shown} (clamped to {cap})"));
+        }
+        v.min(cap) as usize
+    };
     let t = |k: &str| s.float_or(k, 0.0).max(0.0);
-    let merchants = n("MerchantShipsSunkNb");
-    let warships = n("WarShipsSunkNb");
-    let other = n("ShipsSunkNb").saturating_sub(merchants + warships);
+    let (m, w, all) = (
+        raw("MerchantShipsSunkNb"),
+        raw("WarShipsSunkNb"),
+        raw("ShipsSunkNb"),
+    );
+    let merchants = clamp("MerchantShipsSunkNb", m, m);
+    let warships = clamp("WarShipsSunkNb", w, w);
+    // The other ships: the total less merchants and warships as written, then clamped.
+    let other = clamp(
+        "ShipsSunkNb",
+        all.saturating_sub(m.saturating_add(w)).max(0),
+        all,
+    );
     let other_tons =
         (t("TonnageSunk") - t("MerchantTonnageSunk") - t("WarshipTonnageSunk")).max(0.0);
     let mut out = Vec::new();
@@ -410,14 +506,27 @@ pub fn import(
         .get(flotilla)
         .ok_or(ImportError::NoFlotilla)?;
 
-    let mut orders = data
-        .orders(flotilla, number, date, boat, seed)
-        .ok_or(ImportError::NoOrders)?;
-    if let Some(grid) = open
-        .map(|p| p.section.text("PatrolArea"))
-        .filter(|g| !g.trim().is_empty())
-    {
-        orders.grid = grid.trim().to_string();
+    // The war is over for a career whose next departure falls on the war's last day or
+    // later (as at a patrol's end): it ends as war over, with no orders.
+    let (dy, dm, dd, ..) = date.ymd_hm();
+    let after_war = (dy, dm, dd) >= WAR_END;
+    let ended = (yes(cs, "WarOver") || after_war).then_some(CareerEnd::WarOver);
+    if after_war && !yes(cs, "WarOver") {
+        report.skip(format!(
+            "the next departure {dy}-{dm:02}-{dd:02} (after the war's end: the career ends as \
+             war over)"
+        ));
+    }
+    let mut orders = data.orders(flotilla, number, date, boat, seed);
+    if orders.is_none() && ended.is_none() {
+        return Err(ImportError::NoOrders);
+    }
+    if let (Some(o), Some(grid)) = (
+        orders.as_mut(),
+        open.map(|p| p.section.text("PatrolArea"))
+            .filter(|g| !g.trim().is_empty()),
+    ) {
+        o.grid = grid.trim().to_string();
     }
     if let Some(p) = open {
         report.skip(format!(
@@ -444,7 +553,6 @@ pub fn import(
     let decorations = decorations_of(cs, date, &mut report);
     let flotilla_since = flotilla_since_of(cs, nb_flot, started);
 
-    let ended = yes(cs, "WarOver").then_some(CareerEnd::WarOver);
     if yes(cs, "Finished") && ended.is_none() {
         report.skip("Finished=true (the career is imported as going on)");
     }
@@ -471,7 +579,7 @@ pub fn import(
             .map(|b| b.crew_max)
             .unwrap_or_default(),
         patrols: records,
-        orders: ended.is_none().then_some(orders),
+        orders: orders.filter(|_| ended.is_none()),
         torpedoes,
         supply: fl
             .entry_at(year_month_of(date))
@@ -488,6 +596,7 @@ pub fn import(
         barracks: Barracks::default(),
         decorations,
         log: Vec::new(),
+        // No career-wide state is seeded from the files (a pack's crew record 1 included).
         last_tanker: None,
         patrol_deaths: 0,
     };
@@ -568,7 +677,7 @@ fn fit_and_load(
     if fit == BoatFit::default() {
         fit = data.year_fit(boat, year);
     }
-    let mut torpedoes = torpedo_load(cs, report);
+    let mut torpedoes = torpedo_load(data, cs, boat, year, report);
     if torpedoes.is_empty() {
         torpedoes = data.rules.default_load(boat, year);
     }
@@ -662,7 +771,7 @@ fn patrol_records(
                     yes(s, "ReachGridObjCompleted"),
                     yes(s, "PatrolGridObjCompleted"),
                 ),
-                kills: kills_of(s, end),
+                kills: kills_of(s, end, p.number, report),
                 renown: s.float_or("DeltaRenown", 0.0),
                 hull: (s.float_or("HullIntegrity", 100.0) / 100.0).clamp(0.0, 1.0),
                 // The imported file does not say how many men died on a patrol.
@@ -742,7 +851,10 @@ fn crew_of(
     patrols: usize,
     report: &mut ImportReport,
 ) -> Barracks {
-    let entries = parse_roster(ini, &data.crew.crew);
+    let mut entries = parse_roster(ini, &data.crew.crew);
+    if data.pack_careers {
+        skip_pack_record(ini, &mut entries, report);
+    }
     let mut pending = 0u32;
     let b = Barracks::from_entries(&entries, &data.crew, boat_type, tier, |e, man| {
         let Some(s) = ini.section(&format!("CREW_MEMBER_{}", e.member.roster_slot)) else {
@@ -784,6 +896,44 @@ fn crew_of(
         ));
     }
     b
+}
+
+/// The crew file's record that pack careers use for career state ([`CareerData::pack_careers`]).
+const PACK_STATE_RECORD: u32 = 1;
+
+/// A pack career's crew file: record [`PACK_STATE_RECORD`] holds the pack's career state
+/// (headquarters' tonnage, the pack episode, the oxygen deficit, the tanker's day; a grid in
+/// its name), not a man. It is dropped from `entries` and its values are reported; nothing
+/// of it is carried over (the imported career starts with no such state).
+fn skip_pack_record(
+    ini: &Ini,
+    entries: &mut Vec<opensh_sim::crew::data::RosterEntry>,
+    report: &mut ImportReport,
+) {
+    entries.retain(|e| e.member.roster_slot != PACK_STATE_RECORD);
+    let Some(s) = ini.section(&format!("CREW_MEMBER_{PACK_STATE_RECORD}")) else {
+        return;
+    };
+    // The values a blank record does not hold: text, and numbers other than 0 and -1.
+    let held: Vec<String> = s
+        .pairs()
+        .into_iter()
+        .filter(|(_, v)| {
+            let v = v.trim();
+            !v.is_empty()
+                && !v.eq_ignore_ascii_case("no")
+                && v.parse::<f64>().map_or(true, |x| {
+                    x.abs() > f64::EPSILON && (x + 1.0).abs() > f64::EPSILON
+                })
+        })
+        .map(|(k, v)| format!("{k}={}", v.trim()))
+        .collect();
+    if !held.is_empty() {
+        report.skip(format!(
+            "CREW_MEMBER_{PACK_STATE_RECORD}: {} (the pack's career state, not a man)",
+            held.join(", ")
+        ));
+    }
 }
 
 /// The career folders under `roots`: each root itself, `<root>/<name>`,

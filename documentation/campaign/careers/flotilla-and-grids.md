@@ -4,6 +4,16 @@
 
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
   dated entries (start boat, renown, monthly grid pools, torpedo supply).
+- **A new career's boat** is its dated entry's (`TypeSub<f><d>`, `VersionSub<f><d>`;
+  `CareerData::new_career`), named by `Basic.cfg` `[SUBMARINE<n>] Name<v>`; nothing carries
+  over from careers made before (GWX, *data*: 1945 entries give a VIIC, VIIC/41 or IXD2, 1939
+  and 1940 ones a IIA, IID, VIIB or IXB; test `real_career_new_career_boat_by_entry`).
+- **Flotilla periods ending early:** a flotilla is active in a month one of its bases
+  covers (`office::active`). When a flotilla file's last period ends before the campaign
+  date no flotilla is: the transfer page lists the current flotilla alone
+  (`CareerData::transfer_targets` is empty), a request is refused (92), a disbanded
+  flotilla has nowhere to send the captain and the career stays where it is; its orders take
+  the nearest base (`Flotilla::base_at`) and the last entry's pools.
 - **Naval Academy bonus** (*guess*; the
   profile must graduate): a new career of a profile with a stored result of at least one
   exam, whatever its grade (Not satisfactory included; training runs store nothing;
