@@ -33,6 +33,7 @@ impl GameAudio {
             ordered_depth: p.ordered_depth,
             surface_depth: p.depths.surface,
             crash: p.crash_diving,
+            crash_allowed: opensh_sim::physics::vertical::crash_allowed(&p.depths, p.keel_depth),
         };
         if let Some(before) = self.boat.dive.replace(now) {
             let settled = self

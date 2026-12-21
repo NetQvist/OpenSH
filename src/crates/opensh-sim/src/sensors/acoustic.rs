@@ -143,8 +143,13 @@ pub const PING_LOUDNESS: f64 = 100.0;
 pub const PING_LOUDNESS_FALL: f64 = 21.0;
 /// ... and without a catch this share of it, drawn per ping (2.2 (A)).
 pub const PING_UNCAUGHT_LOUDNESS: (f64, f64) = (0.88, 0.94);
-/// At most this many ships ping the boat at a time (2.2 (A)).
-pub const PINGING_SHIPS: usize = 2;
+/// The player hears the pings of at most this many ships at a time per boat: the one whose
+/// sonar has her first, then the higher strength, then the nearer (`ping::ping_sounds`).
+/// *Reference.*
+pub const PINGING_SHIPS: usize = 1;
+/// ... and with the extra `two_pingers_heard` (`crate::fidelity::Switch::TwoPingersHeard`)
+/// this many. *Ours.*
+pub const PINGING_SHIPS_EXTRA: usize = 2;
 
 /// Seconds from one heard ping to the next at `range` (m): 1 s plus 1.35 s per km, 2 s more
 /// while the sonar has not `caught` her (2.2, "The ping the player hears" (A)).

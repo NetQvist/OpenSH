@@ -371,7 +371,9 @@ fn echoes_orders_and_reports_depth() {
 fn acknowledged_orders_replace_snapshot_echoes() {
     let mut log = test_log();
     log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
-    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let mut p = player(EngineOrder::Stop, None, 0.0);
+    p.depths = opensh_sim::physics::Depths::default();
+    let s = snap(1, p, 0.0, vec![]);
     let ack = |command| {
         event(
             1,
@@ -404,6 +406,32 @@ fn acknowledged_orders_replace_snapshot_echoes() {
     log.observe(&snap(2, p, 0.0, vec![]));
     assert_eq!(log.len(), 4);
     assert_eq!(log.take_spoken().len(), 4);
+}
+
+#[test]
+fn an_ignored_crash_dive_has_no_echo() {
+    // Crash depth 80 m: from 30 m the crew echoes the order; from 90 m the boat does not
+    // take it and nobody says a word.
+    let ack = event(
+        1,
+        SimEventKind::OrderAcknowledged {
+            unit: UnitId(0),
+            command: Command::CrashDive,
+        },
+    );
+    for (depth, echoed) in [(30.0, true), (90.0, false)] {
+        let mut log = test_log();
+        let mut p = player(EngineOrder::Stop, None, depth);
+        p.depths = opensh_sim::physics::Depths {
+            crash: 80.0,
+            ..Default::default()
+        };
+        log.observe(&snap(0, p.clone(), depth, vec![]));
+        log.extend(std::slice::from_ref(&ack), Some(&snap(1, p, depth, vec![])));
+        let said = texts(&log, 9);
+        assert_eq!(said == ["CE: dive dive"], echoed, "{depth} m: {said:?}");
+        assert_eq!(said.is_empty(), !echoed, "{depth} m: {said:?}");
+    }
 }
 
 #[test]

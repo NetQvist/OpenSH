@@ -484,6 +484,7 @@ fn diving_and_surfacing() {
         ordered_depth: 4.5,
         surface_depth: 4.5,
         crash: false,
+        crash_allowed: true,
     };
     let ordered = DiveState {
         ordered_depth: 30.0,
@@ -536,6 +537,7 @@ fn a_crash_dive_rings_the_bell_with_the_dive_sequence() {
         ordered_depth: 4.5,
         surface_depth: 4.5,
         crash: false,
+        crash_allowed: true,
     };
     let under = DiveState {
         surfaced: false,
@@ -571,6 +573,34 @@ fn a_crash_dive_rings_the_bell_with_the_dive_sequence() {
     assert!(order_cues(&Command::Depth(5.0), &surfaced, at, true).is_empty());
     assert!(order_cues(&Command::Depth(60.0), &under, at, true).is_empty());
     assert!(order_cues(&Command::Telegraph(EngineOrder::Flank), &surfaced, at, true).is_empty());
+}
+
+#[test]
+fn an_ignored_crash_dive_rings_no_bell() {
+    // Crash depth 80 m (the depths a boat's view carries): the test the helm uses decides.
+    let depths = opensh_sim::physics::Depths {
+        crash: 80.0,
+        ..Default::default()
+    };
+    let at = DVec3::ZERO;
+    let dived = |keel: f64| DiveState {
+        surfaced: false,
+        ordered_depth: keel,
+        surface_depth: depths.surface,
+        crash: false,
+        crash_allowed: opensh_sim::physics::vertical::crash_allowed(&depths, keel),
+    };
+    // From 30 m: the bell and the dive sequence.
+    assert_eq!(
+        names(&order_cues(&Command::CrashDive, &dived(30.0), at, true)),
+        ["Submarine.DiveSequence", "Submarine.DiveSiren"]
+    );
+    // From 90 m, or at the crash depth itself: the order is ignored, nothing sounds.
+    for keel in [90.0, 80.0] {
+        assert!(!dived(keel).crash_allowed, "{keel} m");
+        assert!(order_cues(&Command::CrashDive, &dived(keel), at, true).is_empty());
+        assert!(order_cues(&Command::CrashDive, &dived(keel), at, false).is_empty());
+    }
 }
 
 /// A boat whose shafts turn at `rpm` on the diesels or the motors, `depth` m down.

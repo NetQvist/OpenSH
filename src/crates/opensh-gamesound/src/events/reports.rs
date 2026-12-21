@@ -331,7 +331,9 @@ impl EventLog {
         })
     }
 
-    /// The crew's echo of an acknowledged order.
+    /// The crew's echo of an acknowledged order. A crash dive the boat does not take (at or
+    /// below the class's `CrashDepth`, [`opensh_sim::physics::vertical::crash_allowed`]) is
+    /// ignored without an echo.
     fn order_report(&self, command: &Command, snapshot: &Snapshot) -> Option<Report> {
         Some(match *command {
             Command::Telegraph(t) => Report::Telegraph(t),
@@ -339,7 +341,13 @@ impl EventLog {
             Command::Course(c) => Report::NewCourse(whole_degrees(c)),
             Command::Rudder(r) => Report::Rudder(r.to_degrees().round() as i32),
             Command::Depth(d) => depth_order(d, snapshot.player.as_ref()?),
-            Command::CrashDive => Report::CrashDive,
+            Command::CrashDive => {
+                let p = snapshot.player.as_ref()?;
+                if !opensh_sim::physics::vertical::crash_allowed(&p.depths, p.keel_depth) {
+                    return None;
+                }
+                Report::CrashDive
+            }
             Command::BlowBallast => Report::BlowBallast,
             Command::Snorkel(up) => Report::Snorkel(up),
             _ => return None,

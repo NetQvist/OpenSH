@@ -241,6 +241,7 @@
 90558=Deckarbeit endet bei nahem Feind
 90559=Überholung während der Feindfahrt
 90560=Leben an Bord
+90561=Zwei ortende Schiffe hörbar
 90570=Die Realismus-Schalter für Verwundbarkeit und Sinken vergrößern auch den Schaden und die Sinkzeit
 90571=Jede Wasserbombe macht die Sonar- und Horchgeräte in ihrer Nähe eine Weile taub
 90572=Die Leistung der Besatzung in der Zentrale bestimmt Tauchen und Steuern
@@ -262,6 +263,7 @@
 90588=Unter der Deckumlade-Regel der Pakete beendet ein nahe gehaltener Feind die Deckumladung, und die Besatzung sichert das Deck
 90589=Häfen, fremde Häfen und Versorgungsschiffe längsseits überholen das Boot vollständig (Torpedos, Treibstoff, Reparaturen, Geschütze), und die Feindfahrt geht weiter
 90590=Männer gehen zu ihren Plätzen und wieder weg, müde Männer bewegen sich langsamer, und die Gesichter zeigen Moral und Erschöpfung der Besatzung
+90591=Der Spieler hört die Ortungsimpulse zweier feindlicher Schiffe zugleich, nicht nur eines
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)

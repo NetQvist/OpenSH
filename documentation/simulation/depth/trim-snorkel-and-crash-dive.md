@@ -104,5 +104,5 @@
   shallower than 10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank, rung at the order on
   whichever plant drives (silent running does not hold it down). She slows as she
   nears it on the bow planes' law and settles there, and the crash dive ends within 1 m of
-  it. Ordered at `CrashDepth` or deeper it does nothing. While damage says a boat is sinking, physics leaves its depth and
+  it. Ordered at `CrashDepth` or deeper it does nothing (`vertical::crash_allowed`): no bell, no dive sequence and no echo either (`game/sound.md`, Diving). While damage says a boat is sinking, physics leaves its depth and
   attitude alone.

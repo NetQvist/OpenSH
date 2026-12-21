@@ -13,6 +13,9 @@ pub struct DiveState {
     pub surface_depth: f64,
     /// Crash dive in progress.
     pub crash: bool,
+    /// A crash dive ordered now is taken: the keel above the class's `CrashDepth`
+    /// ([`opensh_sim::physics::vertical::crash_allowed`], the test the boat's helm uses).
+    pub crash_allowed: bool,
 }
 
 impl DiveState {
@@ -32,7 +35,9 @@ impl DiveState {
 /// `Submarine.DiveSiren` is the bell (`Submarine Bell.wav`); there is no klaxon. A crash
 /// dive (the alarm), surfaced or not: the dive sequence (`Submarine.DiveSequence`) once
 /// from the top and the bell together, the bell rung on for [`BELL_RING`] and then cut, the
-/// sequence ending by itself. A dive ordered on the surface: the sequence alone (the
+/// sequence ending by itself. A crash dive the boat does not take (ordered at or below the
+/// class's `CrashDepth`, [`DiveState::crash_allowed`] false) is ignored and plays nothing:
+/// no bell, no sequence. A dive ordered on the surface: the sequence alone (the
 /// observer, 2026-12-14, estimated; the normal dive less sure). Each starts after the
 /// table's `Delay` (bell 2 s, sequence 3.2 s). `before`: the player's diving state (its
 /// surface depth and whether she is surfaced); `at` and `aboard` as for [`dive_cues`].
@@ -45,6 +50,7 @@ pub fn order_cues(command: &Command, before: &DiveState, at: DVec3, aboard: bool
         }
     };
     match *command {
+        Command::CrashDive if !before.crash_allowed => Vec::new(),
         Command::CrashDive => vec![
             sound("Submarine.DiveSequence"),
             sound("Submarine.DiveSiren").ringing(BELL_RING),

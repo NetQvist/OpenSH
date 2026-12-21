@@ -209,6 +209,8 @@ switches! {
     MidPatrolRefit = "mid_patrol_refit", Extra;
     /// Crew life: men walk to and from their seats, tired men move slower and faces show the crew's morale and fatigue.
     CrewLife = "crew_life", Extra;
+    /// The player hears the pings of two enemy ships at a time, not one.
+    TwoPingersHeard = "two_pingers_heard", Extra;
 }
 
 impl Switch {
@@ -416,6 +418,7 @@ mod tests {
             ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
             ("mid_patrol_refit", Switch::MidPatrolRefit),
             ("crew_life", Switch::CrewLife),
+            ("two_pingers_heard", Switch::TwoPingersHeard),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

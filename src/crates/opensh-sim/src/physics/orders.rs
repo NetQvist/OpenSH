@@ -763,7 +763,9 @@ pub(super) enum CrashTarget {
     TooShallow(f64),
 }
 
-/// The crash dive of `unit` now: `None` if not a boat or deeper than its `CrashDepth`.
+/// The crash dive of `unit` now: `None` if not a boat or at or deeper than its `CrashDepth`
+/// ([`vertical::crash_allowed`] of her keel depth: the one test, which the game's sounds
+/// and the crew's echo also use, so an ignored crash dive rings no bell).
 /// With a data set's least water under the keel (`Tuning::crash_dive_keel`, OAE's tuning
 /// file) and a known floor, the dive levels off at the sea depth less that minimum (never
 /// below nothing) when that is shallower than the class's own level: 50 m of sea and a 4 m
@@ -808,5 +810,68 @@ mod tests {
         assert_eq!(delay(&t, 0.0), ACK_ENGINES / EFFICIENCY_FLOOR);
         assert!(delay(&t, 2.0) < ACK_ENGINES);
         assert_eq!(Station::of(&Command::SilentRunning(true)), None);
+    }
+
+    /// A boat of crash depth 80 m, her keel `keel` m down, at rest.
+    fn boat_at(keel: f64) -> (SimState, UnitId) {
+        use crate::state::{Body, Side, UnitClass, UnitKind};
+        let mut p = SubmarineParams::default();
+        p.depths.crash = 80.0;
+        let reference = p.depths.reference_depth(keel);
+        let mut s = SimState::new(1);
+        let class = s.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(p),
+        });
+        let mut body = Body::default();
+        body.position.y = -reference;
+        let id = s.spawn("boat", UnitKind::Submarine, Side::Axis, class, true, body);
+        (s, id)
+    }
+
+    #[test]
+    fn a_crash_dive_at_or_below_crash_depth_is_ignored() {
+        // From 30 m she dives to her crash depth; from 80 or 90 m the order does nothing.
+        for (keel, taken) in [(30.0, true), (80.0, false), (90.0, false)] {
+            let (mut s, id) = boat_at(keel);
+            let depths = match &s.class_of(id).params {
+                ClassParams::Submarine(p) => p.depths,
+                _ => unreachable!(),
+            };
+            assert_eq!(vertical::crash_allowed(&depths, keel), taken, "{keel} m");
+            let target = crash_target(&s, id);
+            assert_eq!(target.is_some(), taken, "{keel} m: {target:?}");
+            let mut events = Vec::new();
+            // A tick first: the helm takes her depth as its order.
+            crate::step(&mut s, &[], &mut events);
+            let before = s.physics.helm(id).ordered_depth;
+            let order = Order {
+                unit: id,
+                command: Command::CrashDive,
+            };
+            crate::step(&mut s, &[order], &mut events);
+            for _ in 0..((ACK_CRASH + 1.0) / DT) as usize {
+                crate::step(&mut s, &[], &mut events);
+            }
+            // The crew answers either way; only a dive taken changes the helm.
+            assert!(
+                events.iter().any(|e| matches!(
+                    e.kind,
+                    SimEventKind::OrderAcknowledged {
+                        command: Command::CrashDive,
+                        ..
+                    }
+                )),
+                "{keel} m"
+            );
+            assert_eq!(s.physics.crash_diving(id), taken, "{keel} m");
+            let ordered = s.physics.helm(id).ordered_depth;
+            if taken {
+                assert_eq!(ordered, 80.0);
+            } else {
+                assert_eq!(ordered, before, "{keel} m");
+            }
+        }
     }
 }

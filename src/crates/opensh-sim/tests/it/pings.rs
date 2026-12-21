@@ -4,7 +4,8 @@
 //! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`); the sonar detects
 //! whether or not it pings. Decoys as sonar targets of their own. The boat's own manual
 //! ping and echo sounding: their range error and that no enemy hears them (the extra
-//! `ping_betrayal` aside); an escort's hydrophone beside a pattern of charges.
+//! `ping_betrayal` aside); an escort's hydrophone beside a pattern of charges. The boat
+//! hears one pinging ship at a time (two with the extra `two_pingers_heard`).
 
 use glam::DVec3;
 
@@ -213,6 +214,109 @@ fn pinging_started_again_waits_one_interval() {
     assert!(!times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).is_empty());
 }
 
+/// [`world`] with a second pinging ship 600 m from the boat; with the extra
+/// `two_pingers_heard` set `two`. Runs until both sonars hold her.
+fn two_ship_world(two: bool) -> (SimState, UnitId, [UnitId; 2]) {
+    let (mut state, boat, first) = world(Side::Allies, true);
+    if two {
+        let mut f = state.fidelity.clone();
+        f.set(Switch::TwoPingersHeard, true);
+        state.set_fidelity(f);
+    }
+    let class = state.units[first.index()].class;
+    let second = state.spawn(
+        "ship 2",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body {
+            position: DVec3::new(600.0, 0.0, -1000.0),
+            ..Body::default()
+        },
+    );
+    state
+        .sensors
+        .acoustic
+        .set_sets(second, None, Some(AcousticSet::ai_sonar()));
+    for _ in 0..180 {
+        let a = &state.sensors.acoustic;
+        if a.sonar_fix(first, boat).is_some() && a.sonar_fix(second, boat).is_some() {
+            break;
+        }
+        run(&mut state, 1.0);
+    }
+    let a = &state.sensors.acoustic;
+    assert!(a.sonar_fix(first, boat).is_some() && a.sonar_fix(second, boat).is_some());
+    (state, boat, [first, second])
+}
+
+/// The ships whose pings the boat heard in `events`.
+fn pingers(events: &[SimEvent], boat: UnitId) -> Vec<UnitId> {
+    let mut by: Vec<UnitId> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::PingHeard { by, target, .. } if target == boat => Some(by),
+            _ => None,
+        })
+        .collect();
+    by.sort();
+    by.dedup();
+    by
+}
+
+#[test]
+fn one_pinging_ship_is_heard_and_two_with_the_extra() {
+    // Two ships whose sonars hold the boat: one ping stream, two with `two_pingers_heard`.
+    // Their sonars find her either way.
+    for (two, heard) in [(false, 1), (true, 2)] {
+        let (mut state, boat, ships) = two_ship_world(two);
+        let events = run(&mut state, 60.0);
+        let by = pingers(&events, boat);
+        assert_eq!(by.len(), heard, "two {two}: {by:?}");
+        let acoustic = &state.sensors.acoustic;
+        let active: Vec<UnitId> = ships
+            .into_iter()
+            .filter(|&s| acoustic.sonar_active(s))
+            .collect();
+        assert_eq!(
+            active, by,
+            "two {two}: the pinging state follows the pings heard"
+        );
+        assert!(ships.iter().all(|&s| acoustic.sonar_fix(s, boat).is_some()));
+    }
+}
+
+#[test]
+fn a_ship_left_out_starts_her_pings_one_interval_after_she_is_heard() {
+    // The ship left out keeps no countdown: when the heard ship falls silent (her sonar
+    // gone), the other's first ping comes one interval later, not at once.
+    let (mut state, boat, ships) = two_ship_world(false);
+    let events = run(&mut state, 30.0);
+    let heard = pingers(&events, boat);
+    assert_eq!(heard.len(), 1);
+    let other = *ships.iter().find(|&&s| s != heard[0]).unwrap();
+    state.sensors.acoustic.set_sets(heard[0], None, None);
+    let start = state.tick.seconds();
+    let events = run(&mut state, 20.0);
+    let first = times(
+        &events,
+        |k| matches!(k, SimEventKind::PingHeard { by, .. } if *by == other),
+    );
+    assert!(!first.is_empty(), "the other ship is heard");
+    let range = (state.bodies[other.index()].position - state.bodies[boat.index()].position)
+        .with_y(0.0)
+        .length();
+    let after = first[0] - start;
+    assert!(
+        after + 0.1 >= ping_interval(range, true),
+        "first ping {after:.2} s after the switch, interval {:.2} s",
+        ping_interval(range, true)
+    );
+    assert!(after <= ping_interval(range, false) + 0.2, "{after:.2} s");
+    assert_eq!(pingers(&events, boat), [other]);
+}
+
 #[test]
 fn a_ship_with_no_contact_of_the_boat_never_pings() {
     // 2.2, "The chosen target" (A), answers_round9_sensors sonarsurface AI 2.2: the chosen
@@ -304,8 +408,8 @@ fn one_decoy_draws_one_pinging_escort_of_two_and_never_a_hydrophone() {
             "{seed}: both sonars hold her"
         );
         assert!(
-            acoustic.sonar_active(a) && acoustic.sonar_active(b) && !acoustic.sonar_active(c),
-            "{seed}: the two sonars ping her"
+            (acoustic.sonar_active(a) != acoustic.sonar_active(b)) && !acoustic.sonar_active(c),
+            "{seed}: one of the two sonars is heard pinging her"
         );
         step(
             &mut state,

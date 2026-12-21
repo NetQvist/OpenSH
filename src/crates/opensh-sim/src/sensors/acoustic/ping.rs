@@ -33,9 +33,11 @@ struct Candidate {
 ///   so a boat that rises out of the set's height band stops the pinging at once when the
 ///   ship sees her, else after the grace at most, and it stays stopped while the ship keeps
 ///   her by eye or radar;
-/// - at most [`PINGING_SHIPS`] ships ping a boat: those whose sonar has her first, then
-///   the higher strength, then the nearer (a ship that stopped keeps no standing: the A? of
-///   2.2 on a stopped ship's place is not built);
+/// - the player hears the pings of one ship per boat ([`PINGING_SHIPS`]; two,
+///   [`PINGING_SHIPS_EXTRA`], with the extra `two_pingers_heard`): the one whose sonar has
+///   her first, then the higher strength, then the nearer (a ship that stopped keeps no
+///   standing: the A? of 2.2 on a stopped ship's place is not built). A ship left out holds
+///   no countdown: when she becomes the one heard, her first ping comes one interval later;
 /// - a ship starting to ping, the first time or after any stop, is heard one
 ///   [`ping_interval`] later (at that moment's range and catch), then every interval; a ship
 ///   that stopped for want of any contact of the boat holds her countdown where it stood
@@ -57,7 +59,8 @@ pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
     }
-    // The ships heard: per boat the best two, each ship once.
+    // The ships heard: per boat the best one (two with the extra), each ship once.
+    let per_boat_cap = heard_per_boat(state);
     candidates.sort_by(|x, y| {
         y.caught
             .cmp(&x.caught)
@@ -67,7 +70,7 @@ pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut heard: Vec<Candidate> = Vec::new();
     for c in candidates {
         let per_boat = heard.iter().filter(|h| h.boat == c.boat).count();
-        if per_boat < PINGING_SHIPS && !heard.iter().any(|h| h.ship == c.ship) {
+        if per_boat < per_boat_cap && !heard.iter().any(|h| h.ship == c.ship) {
             heard.push(c);
         }
     }
@@ -150,6 +153,16 @@ pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 },
             });
         }
+    }
+}
+
+/// How many ships' pings a boat hears at a time: [`PINGING_SHIPS`], or
+/// [`PINGING_SHIPS_EXTRA`] with the extra `two_pingers_heard`.
+fn heard_per_boat(state: &SimState) -> usize {
+    if state.fidelity.on(Switch::TwoPingersHeard) {
+        PINGING_SHIPS_EXTRA
+    } else {
+        PINGING_SHIPS
     }
 }
 
