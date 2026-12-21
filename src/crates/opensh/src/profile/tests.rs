@@ -150,6 +150,85 @@ fn tuning_from_the_built_in_profiles() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The pack options of the built-in profiles (no data): each data profile offers the
+/// options it carries with the state it ships them in, and the fidelity's defaults give
+/// back exactly the shipped tuning in both profiles; set apart, an option turns its
+/// feature on or to stock's neutral values.
+#[test]
+fn pack_options_default_to_each_profiles_shipped_state() {
+    use opensh_app::profile::ProfileId;
+    use opensh_sim::fidelity::{Fidelity, Profile, Switch, SwitchKind};
+    let dir = std::env::temp_dir().join(format!("opensh-packs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let vfs = Vfs::new([&dir]).unwrap();
+    let limits = CompressionLimits::default();
+    let load = |id| load_tuning(&vfs, &ProfileSettings::built_in(id), &limits);
+    let (stock, oae, gwx) = (
+        load(ProfileId::Stock),
+        load(ProfileId::Oae),
+        load(ProfileId::Gwx),
+    );
+    for (t, set) in [(&stock, "stock"), (&oae, "oae"), (&gwx, "gwx")] {
+        for profile in Profile::ALL {
+            let f = Fidelity::new(profile).with_pack_defaults(t.pack_defaults());
+            assert_eq!(t.with_pack_options(&f), *t, "{set} {profile}: as shipped");
+            for &s in Switch::ALL {
+                if s.kind() == SwitchKind::PackOption {
+                    assert_eq!(f.on(s), t.pack_defaults().get(&s) == Some(&true), "{s}");
+                }
+            }
+        }
+    }
+    assert!(stock.pack_defaults().is_empty(), "stock carries no option");
+    let shipped = |t: &Tuning, s| t.pack_defaults().get(&s).copied();
+    for (s, on) in [
+        (Switch::PackCollisionDamage, true),
+        (Switch::PackHydrophoneBlock, true),
+        (Switch::PackPeriscopeSpeed, true),
+        (Switch::PackTorpedoLaunchFailure, true),
+        (Switch::PackOxygen, true),
+        (Switch::PackWeatherRules, true),
+        (Switch::PackRangeRounding, true),
+        (Switch::PackNightVisionCut, false),
+        (Switch::PackAirHomingTorpedoes, false),
+    ] {
+        assert_eq!(shipped(&oae, s), Some(on), "oae {s}");
+    }
+    for (s, on) in [
+        (Switch::PackPeriscopeSpeed, Some(false)),
+        (Switch::PackChargePush, Some(true)),
+        (Switch::PackWindCutsOrders, Some(true)),
+        (Switch::PackNightVisionCut, Some(false)),
+        (Switch::PackHydrophoneBlock, None),
+        (Switch::PackAirHomingTorpedoes, None),
+    ] {
+        assert_eq!(shipped(&gwx, s), on, "gwx {s}");
+    }
+    // Every OAE option set off: none of the features applied to the tuning is left.
+    let mut off = Fidelity::default();
+    for &s in oae.pack_defaults().keys() {
+        off.set(s, false);
+    }
+    let neutral = oae.with_pack_options(&off);
+    for &s in oae.pack_defaults().keys() {
+        let at_run_time = matches!(
+            s,
+            Switch::PackNightVisionCut | Switch::PackAirHomingTorpedoes
+        );
+        assert_eq!(neutral.carries(s), at_run_time, "oae {s} off");
+    }
+    assert_eq!(neutral.boat_collision_factor, 1.0);
+    assert_eq!(neutral.air, AirModel::default());
+    assert!(neutral.crash_tank_fix, "a fix is no option");
+    // GWX's periscope rule set on: the speeds its profile carries.
+    let mut on = Fidelity::default();
+    on.set(Switch::PackPeriscopeSpeed, true);
+    let t = gwx.with_pack_options(&on);
+    assert!((t.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-12);
+    assert!((t.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-12);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn failure_periods_parse() {
     let e = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

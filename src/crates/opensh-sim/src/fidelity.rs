@@ -2,11 +2,14 @@
 //! simulation runs where more than one is offered.
 //!
 //! A [`Fidelity`] is a [`Profile`] (Faithful, OpenSH+), an [`EscortDoctrine`]
-//! and per-switch overrides. Each [`Switch`] has a [`SwitchKind`] that sets its default in
-//! each profile; an override wins over the profile. Systems ask [`Fidelity::on`] (through
-//! [`crate::SimState::fidelity`]); the setting is saved with the simulation and so carried
-//! by saves and replays. Units never damage or sink themselves, stall or loop in any
-//! setting: such behaviour is never behind a switch.
+//! and per-switch overrides. Each [`Switch`] has a [`SwitchKind`] that sets its default: an
+//! extra's by the profile, a pack option's by the data profile's shipped state
+//! ([`Fidelity::pack_defaults`], filled from the data set's tuning,
+//! `crate::tuning::Tuning::pack_defaults`); an override wins over either. Systems ask
+//! [`Fidelity::on`] (through [`crate::SimState::fidelity`]); the setting is saved with the
+//! simulation (the overrides, never the pack defaults) and so carried by saves and replays.
+//! Units never damage or sink themselves, stall or loop in any setting: such behaviour is
+//! never behind a switch.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -113,12 +116,15 @@ impl FromStr for EscortDoctrine {
 pub enum SwitchKind {
     /// An OpenSH enhancement: on only in OpenSH+.
     Extra,
-    /// A data set's optional rule: off in every profile unless set.
+    /// A data set's optional rule: the data profile's shipped state in every profile unless
+    /// set ([`Fidelity::pack_defaults`]).
     PackOption,
 }
 
 impl SwitchKind {
-    /// The switch's default in `profile`.
+    /// The switch's default in `profile` without a data profile's shipped state: an extra
+    /// on only in OpenSH+, a pack option off (a data profile that carries the option gives
+    /// its own default, [`Fidelity::default_of`]).
     pub fn default_in(self, profile: Profile) -> bool {
         match self {
             SwitchKind::Extra => profile == Profile::OpenShPlus,
@@ -217,6 +223,44 @@ switches! {
     MissionWeatherAsWritten = "mission_weather_as_written", Extra;
     /// Time compression may go above the data's maximum on the navigation map while nothing calls for attention.
     TransitCompression = "transit_compression", Extra;
+    /// Equipment repairs take the data set's longer times.
+    PackRepairTime = "pack_repair_time", PackOption;
+    /// The weapons officer's range for the TDC is rounded to steps that grow with the distance.
+    PackRangeRounding = "pack_range_rounding", PackOption;
+    /// On the snorkel the telegraph is capped, lower in a wind and closed in a gale.
+    PackSnorkelRule = "pack_snorkel_rule", PackOption;
+    /// Above the data set's speeds the periscope view blurs and the periscopes are lowered.
+    PackPeriscopeSpeed = "pack_periscope_speed", PackOption;
+    /// The player's hydrophone hears nothing near the surface or while the diesels drive the boat.
+    PackHydrophoneBlock = "pack_hydrophone_block", PackOption;
+    /// Tube reloads stop near the surface in a wind above the boat's storm limit.
+    PackStormReload = "pack_storm_reload", PackOption;
+    /// The watch warns of the heaviest fog setting in or lifting near the surface, and time compression drops.
+    PackFogWarning = "pack_fog_warning", PackOption;
+    /// Diesels run hard may be damaged.
+    PackDieselOverload = "pack_diesel_overload", PackOption;
+    /// A collision with a ship does the data set's larger hull damage to the boat.
+    PackCollisionDamage = "pack_collision_damage", PackOption;
+    /// The crew breathes renewable air and then bottled oxygen instead of the CO2 model.
+    PackOxygen = "pack_oxygen", PackOption;
+    /// The weather changes by the data set's own rules: its interval, first change, winds past the most, storm end and least winds.
+    PackWeatherRules = "pack_weather_rules", PackOption;
+    /// A torpedo set shallow in a seaway fails at firing, with the data set's failure rates.
+    PackTorpedoLaunchFailure = "pack_torpedo_launch_failure", PackOption;
+    /// Deck-container reloads hold the speed down, keep the boat from diving and take time to secure after a crash dive.
+    PackDeckReload = "pack_deck_reload", PackOption;
+    /// Rigged for silent running deep, the ordered depth slowly creeps down.
+    PackSilentDepthCreep = "pack_silent_depth_creep", PackOption;
+    /// The electric motors draw a least power from the battery while the screws turn.
+    PackElectricFloor = "pack_electric_floor", PackOption;
+    /// A campaign patrol starts in a random weather of its region.
+    PackRandomStartWeather = "pack_random_start_weather", PackOption;
+    /// The enemy's sonar and hydrophone ranges and the thermal layer's depth vary per patrol.
+    PackRandomSensors = "pack_random_sensors", PackOption;
+    /// A near depth charge pushes the boat off her depth.
+    PackChargePush = "pack_charge_push", PackOption;
+    /// The wind cuts the ordered speed of computer-controlled ships and boats.
+    PackWindCutsOrders = "pack_wind_cuts_orders", PackOption;
 }
 
 impl Switch {
@@ -293,17 +337,33 @@ impl FromStr for SwitchSetting {
 }
 
 /// The fidelity setting: a profile, the escort doctrine and the switches set apart from
-/// the profile.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// their defaults.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Fidelity {
-    /// The profile whose defaults the switches take.
+    /// The profile whose defaults the extras take.
     pub profile: Profile,
     /// How escorts hunt.
     pub escorts: EscortDoctrine,
-    /// Switches set apart from the profile, by name.
+    /// Switches set apart from their defaults, by name.
     pub overrides: BTreeMap<Switch, bool>,
+    /// The pack options the data profile carries, with the state it ships them in: their
+    /// defaults (`crate::tuning::Tuning::pack_defaults`; a pack option not listed is off).
+    /// Filled from the data set's tuning when a game starts or loads; never saved (the same
+    /// data gives the same defaults) and not part of the setting's equality.
+    #[serde(skip)]
+    pub pack_defaults: BTreeMap<Switch, bool>,
 }
+
+impl PartialEq for Fidelity {
+    fn eq(&self, other: &Self) -> bool {
+        self.profile == other.profile
+            && self.escorts == other.escorts
+            && self.overrides == other.overrides
+    }
+}
+
+impl Eq for Fidelity {}
 
 impl Fidelity {
     /// The profile's defaults, the faithful escort doctrine and no overrides.
@@ -314,15 +374,24 @@ impl Fidelity {
         }
     }
 
-    /// Whether `switch` is on: its override, else the profile's default for its kind.
+    /// The default of `switch`: an extra's by the profile, a pack option's by the data
+    /// profile's shipped state ([`Fidelity::pack_defaults`]; off where it is not carried).
+    pub fn default_of(&self, switch: Switch) -> bool {
+        match switch.kind() {
+            SwitchKind::Extra => SwitchKind::Extra.default_in(self.profile),
+            SwitchKind::PackOption => self.pack_defaults.get(&switch).copied().unwrap_or(false),
+        }
+    }
+
+    /// Whether `switch` is on: its override, else its default ([`Fidelity::default_of`]).
     pub fn on(&self, switch: Switch) -> bool {
         if self.overrides.is_empty() {
-            return switch.kind().default_in(self.profile);
+            return self.default_of(switch);
         }
         self.overrides
             .get(&switch)
             .copied()
-            .unwrap_or_else(|| switch.kind().default_in(self.profile))
+            .unwrap_or_else(|| self.default_of(switch))
     }
 
     /// Sets `switch` on or off whatever the profile says.
@@ -335,9 +404,16 @@ impl Fidelity {
         self.set(setting.switch, setting.on);
     }
 
-    /// Drops the override of `switch`: it follows the profile again.
+    /// Drops the override of `switch`: it follows its default again.
     pub fn clear(&mut self, switch: Switch) {
         self.overrides.remove(&switch);
+    }
+
+    /// The setting with the data profile's pack defaults `defaults`
+    /// ([`Fidelity::pack_defaults`]).
+    pub fn with_pack_defaults(mut self, defaults: BTreeMap<Switch, bool>) -> Self {
+        self.pack_defaults = defaults;
+        self
     }
 
     /// Every switch with whether it is on, in declaration order.
@@ -437,6 +513,45 @@ mod tests {
             assert_eq!(switch.kind(), SwitchKind::Extra);
             let s: SwitchSetting = format!("{name}=on").parse().unwrap();
             assert_eq!((s.switch, s.on), (switch, true));
+        }
+    }
+
+    #[test]
+    fn pack_options_follow_the_data_profiles_shipped_state() {
+        let shipped = BTreeMap::from([
+            (Switch::PackRepairTime, true),
+            (Switch::PackSnorkelRule, false),
+        ]);
+        for profile in Profile::ALL {
+            let mut f = Fidelity::new(profile).with_pack_defaults(shipped.clone());
+            assert!(f.on(Switch::PackRepairTime), "{profile}: shipped on");
+            assert!(!f.on(Switch::PackSnorkelRule), "{profile}: shipped off");
+            assert!(!f.on(Switch::PackOxygen), "{profile}: not carried");
+            f.set(Switch::PackRepairTime, false);
+            f.set(Switch::PackSnorkelRule, true);
+            assert!(!f.on(Switch::PackRepairTime) && f.on(Switch::PackSnorkelRule));
+            f.clear(Switch::PackRepairTime);
+            assert!(
+                f.on(Switch::PackRepairTime),
+                "{profile}: back to the shipped state"
+            );
+        }
+        // The defaults are no part of the setting: equal, and never saved.
+        let plain = Fidelity::default();
+        let filled = Fidelity::default().with_pack_defaults(shipped);
+        assert_eq!(plain, filled);
+        let value = opensh_save::to_value(&filled);
+        assert_eq!(
+            opensh_save::from_value::<Fidelity>(&value)
+                .unwrap()
+                .pack_defaults,
+            BTreeMap::new()
+        );
+        for &s in Switch::ALL {
+            assert_eq!(
+                s.name().starts_with("pack_"),
+                s.kind() == SwitchKind::PackOption
+            );
         }
     }
 

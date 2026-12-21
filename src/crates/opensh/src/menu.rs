@@ -972,6 +972,69 @@ mod tests {
         assert!(!saved.is_new());
     }
 
+    /// A new game's pack options (the settings' overrides for the data profile) reach the
+    /// tuning at the start (`crate::profile::install_tuning`); a save keeps only the
+    /// overrides, and the load derives the same defaults from the same data.
+    #[test]
+    fn a_new_games_pack_options_apply_at_the_start_and_after_a_load() {
+        use opensh_app::profile::{ProfileId, ProfileSettings};
+        use opensh_sim::fidelity::Switch;
+        use opensh_ui::settings::FidelityOptions;
+        let vfs = Vfs::default();
+        let rules = SetRules::detect(&vfs);
+        let tuning = crate::profile::load_tuning(
+            &vfs,
+            &ProfileSettings::built_in(ProfileId::Oae),
+            &crate::profile::CompressionLimits::default(),
+        );
+        assert_eq!(tuning.boat_collision_factor, 16.0, "the profile's stand-in");
+        let mut chosen = FidelityOptions {
+            data_profile: "oae".into(),
+            ..Default::default()
+        };
+        chosen
+            .overrides
+            .insert("pack_collision_damage".into(), false);
+        chosen
+            .overrides
+            .insert("pack_night_vision_cut".into(), true);
+        let fidelity = crate::config::fidelity(&chosen);
+        let mut scenario = crate::session::load_scenario(&vfs, None, "slice", 5).unwrap();
+        start_fidelity(&mut scenario.state, &fidelity);
+        crate::profile::install_tuning(&mut scenario.state, &tuning);
+        let check = |state: &opensh_sim::SimState| {
+            assert_eq!(state.tuning.boat_collision_factor, 1.0, "set off: stock's");
+            assert_eq!(
+                state.tuning.hydrophone_block_depth, tuning.hydrophone_block_depth,
+                "the others as shipped"
+            );
+            assert_eq!(state.fidelity.pack_defaults, tuning.pack_defaults());
+            assert!(state.fidelity.on(Switch::PackNightVisionCut), "set on");
+            assert!(state.fidelity.on(Switch::PackHydrophoneBlock), "shipped on");
+            assert!(
+                !state.fidelity.on(Switch::PackAirHomingTorpedoes),
+                "shipped off"
+            );
+        };
+        check(&scenario.state);
+        let body = crate::saves::capture(&scenario.state, None).unwrap();
+        let profile = crate::campaign::career::save_profile(&vfs, rules.profile);
+        let source = crate::saves::Source::Builtin("slice".into());
+        let text = crate::saves::compose(&source, "", &body, &profile);
+        let file = crate::saves::parse(&text, &profile).unwrap();
+        let mut loaded = crate::saves::rebuild(&vfs, &rules, None, &file).unwrap();
+        assert!(
+            loaded.scenario.state.fidelity.pack_defaults.is_empty(),
+            "never saved"
+        );
+        assert_eq!(
+            loaded.scenario.state.fidelity, fidelity,
+            "the overrides saved"
+        );
+        crate::profile::install_tuning(&mut loaded.scenario.state, &tuning);
+        check(&loaded.scenario.state);
+    }
+
     #[test]
     fn debriefing_to_page_model() {
         use opensh_sim::mission::debrief::{DebriefObjective, SideTotals};

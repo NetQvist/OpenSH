@@ -219,7 +219,8 @@ pub fn prepare(
     state.weapons.config.date = Some(info.date_yyyymmdd());
     crate::seabed::install(state, floor);
     let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
-    state.set_tuning(crate::profile::load_tuning(vfs, &profile.settings, &limits));
+    let tuning = crate::profile::load_tuning(vfs, &profile.settings, &limits);
+    crate::profile::install_tuning(state, &tuning);
     Ok(())
 }
 

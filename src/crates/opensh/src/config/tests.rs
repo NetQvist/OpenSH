@@ -375,44 +375,133 @@ fn the_choice_becomes_the_simulations_setting() {
 #[test]
 fn the_rules_page_offers_pack_options_only_with_their_values() {
     use opensh_sim::fidelity::Switch;
-    use opensh_ui::screens::own::{SWITCH_LABELS, SWITCH_NOTES};
+    use std::collections::BTreeSet;
     let names =
         |d: &FidelityData| -> Vec<String> { d.switches.iter().map(|s| s.name.clone()).collect() };
+    let options = Switch::ALL
+        .iter()
+        .filter(|s| s.kind() == SwitchKind::PackOption)
+        .count();
     let plain = opensh_sim::tuning::Tuning::default();
     let page = fidelity_page(&plain);
     assert!(page.switches.iter().all(|s| !s.pack_option));
     assert_eq!(
         page.switches.len(),
-        Switch::ALL.len() - 2,
+        Switch::ALL.len() - options,
         "{:?}",
         names(&page)
     );
-    let mut pack = plain;
-    pack.night_visibility = 0.5;
-    pack.air_homing = Some(opensh_sim::tuning::AirHoming {
+    let mut carried = plain;
+    carried.night_visibility = 0.5;
+    carried.air_homing = Some(opensh_sim::tuning::AirHoming {
         from: 19430601,
         search: 600.0,
         hull_share: 0.75,
     });
+    carried.boat_collision_factor = 16.0;
+    let off = BTreeSet::from([Switch::PackNightVisionCut, Switch::PackAirHomingTorpedoes]);
+    let pack = opensh_sim::tuning::Tuning::ship(carried, &off);
     let page = fidelity_page(&pack);
-    assert_eq!(page.switches.len(), Switch::ALL.len());
-    // Lines by the place in the registry, within their blocks; defaults by profile.
-    assert!(Switch::ALL.len() <= 30, "the label block holds 30");
-    for (s, row) in Switch::ALL.iter().zip(&page.switches) {
-        let i = Switch::ALL.iter().position(|x| x == s).unwrap() as u32;
-        assert_eq!(row.name, s.name());
-        assert_eq!((row.label, row.note), (SWITCH_LABELS + i, SWITCH_NOTES + i));
-        assert_eq!(row.defaults, [false, !row.pack_option]);
-        // Every switch has its own label and note, in English and German.
+    assert_eq!(page.switches.len(), Switch::ALL.len() - options + 3);
+    // Lines in their blocks, each switch its own; defaults by profile for an extra, the
+    // shipped state in both for a pack option.
+    let mut lines = BTreeSet::new();
+    for &s in Switch::ALL {
+        let (label, note) = switch_lines(s);
+        assert!(
+            lines.insert(label) && lines.insert(note),
+            "{s}: lines taken twice"
+        );
         for lang in ["en", "de"] {
             let own = opensh_formats::lines::built_in_for(lang).expect("built in");
             assert!(
-                own.get(row.label).is_some() && own.get(row.note).is_some(),
-                "{lang}: {}",
-                row.name
+                own.get(label).is_some() && own.get(note).is_some(),
+                "{lang}: {s}"
             );
         }
     }
+    for row in &page.switches {
+        let s = Switch::parse(&row.name).unwrap();
+        assert_eq!((row.label, row.note), switch_lines(s));
+        let shipped_on = s == Switch::PackCollisionDamage;
+        let expected = if row.pack_option {
+            [shipped_on, shipped_on]
+        } else {
+            [false, true]
+        };
+        assert_eq!(row.defaults, expected, "{}", row.name);
+    }
+    // The switches that had their lines by their place keep them.
+    use opensh_ui::screens::own::{SWITCH_LABELS, SWITCH_NOTES};
+    assert_eq!(
+        switch_lines(Switch::RealisticDamageFactors),
+        (SWITCH_LABELS, SWITCH_NOTES)
+    );
+    assert_eq!(
+        switch_lines(Switch::TransitCompression),
+        (SWITCH_LABELS + 24, SWITCH_NOTES + 24)
+    );
+}
+
+#[test]
+fn pack_options_are_kept_per_data_profile() {
+    let mut s = Settings::default();
+    s.fidelity.data_profile = "oae".into();
+    s.fidelity.overrides.insert("air_costs".into(), true);
+    s.fidelity
+        .overrides
+        .insert("pack_collision_damage".into(), false);
+    s.fidelity
+        .other_packs
+        .entry("gwx".into())
+        .or_default()
+        .insert("pack_periscope_speed".into(), true);
+    let text = to_text(&s);
+    assert!(text.contains("[Fidelity]\nProfile=faithful\nEscorts=faithful\nair_costs=1\n"));
+    assert!(text.contains("\n[Fidelity.oae]\npack_collision_damage=0\n"));
+    assert!(text.contains("\n[Fidelity.gwx]\npack_periscope_speed=1\n"));
+    // Read back with OAE active: its options join the overrides.
+    let mut oae = Settings::default();
+    oae.fidelity.data_profile = "oae".into();
+    let back = from_text(text.as_bytes(), oae);
+    assert_eq!(back.fidelity, s.fidelity);
+    // With GWX active: GWX's options are the overrides, OAE's kept for the file.
+    let mut gwx = Settings::default();
+    gwx.fidelity.data_profile = "gwx".into();
+    let g = from_text(text.as_bytes(), gwx).fidelity;
+    assert_eq!(g.overrides.get("pack_periscope_speed"), Some(&true));
+    assert_eq!(g.overrides.get("pack_collision_damage"), None);
+    assert_eq!(
+        g.other_packs
+            .get("oae")
+            .and_then(|m| m.get("pack_collision_damage")),
+        Some(&false)
+    );
+    assert_eq!(
+        g.overrides.get("air_costs"),
+        Some(&true),
+        "extras are shared"
+    );
+    // An older file's pack option in [Fidelity] applies to the active data profile and is
+    // written to its own section; an extra in a data profile's section is left out.
+    let mut oae = Settings::default();
+    oae.fidelity.data_profile = "oae".into();
+    let old = from_text(
+        b"[Fidelity]\npack_night_vision_cut=1\n[Fidelity.oae]\ncrew_life=1\n",
+        oae,
+    );
+    assert_eq!(
+        old.fidelity.overrides.get("pack_night_vision_cut"),
+        Some(&true)
+    );
+    assert!(!old.fidelity.overrides.contains_key("crew_life"));
+    assert!(to_text(&old).contains("[Fidelity.oae]\npack_night_vision_cut=1\n"));
+    // Without a known data profile the options stay in [Fidelity].
+    let plain = from_text(
+        b"[Fidelity]\npack_night_vision_cut=1\n",
+        Settings::default(),
+    );
+    assert!(to_text(&plain).contains("Escorts=faithful\npack_night_vision_cut=1\n"));
 }
 
 #[test]

@@ -150,8 +150,16 @@ selected row (turning one on turns the others of its exclusive group off,
 Mod sets (views of the same list, "Mod list" back; the sets view adds Load set, Delete set,
 Save set and a copy of the save page's name box); the status line shows the row's
 description. Behaviour: `game/front-end.md`, "Mod options".
-`screens::fidelity` (OpenSH's own page, *ours*): "Game rules" right of "Mod options"'s
-place, always shown; built the same way, one row per rule (`fidelity::Row`): the profile
+`screens::advanced_realism` (OpenSH's own page, *ours*): "Advanced realism" right of "Mod
+options"'s place (the game rules page's button, relabelled), always shown; built the same
+way: the profile, the escort doctrine, the "Data set options" heading and the pack options,
+the "OpenSH extras" heading and the extras (`advanced_realism::Row`); a switch reads
+"on/off (pack default: on/off)" ("(default: …)" for an extra); Previous / Next, Pack
+defaults (every override cleared), Apply changes; the status line shows the row's note.
+Labels and notes: OpenSH's own lines 91500–91589 and 90520–90599. Behaviour:
+`game/front-end.md`, "Advanced realism". It reuses the model of `screens::fidelity` (the
+game rules page, no longer opened from the options page): one row per rule
+(`fidelity::Row`): the profile
 (Faithful, OpenSH+), the escort doctrine (Faithful, Hard), then the switches of
 `FrontEndData::fidelity` (`FidelityData`, filled by the game: every extra, the pack options
 the data profile carries values for). A switch reads On or Off, "(set)" when the player's

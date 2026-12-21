@@ -104,14 +104,25 @@ game, all on one renderer and one sound output.
   data, one per group, and the two music options show one conflict on the music list whose
   winner follows the layer order; mod folders made in the temporary folder, named as the
   catalogue spells them).
-- **Game rules** (page `screens/fidelity.rs`, *ours*): options → "Game rules" (a copy of
-  "Video settings" right of "Mod options") opens a list page like the graphics page: the
-  fidelity profile (Faithful, OpenSH+), the escort doctrine (Faithful, Hard) and one row per
-  switch the game offers (`config::fidelity_page` from the data set's tuning: every extra,
-  the pack options only where the data profile carries their values), Previous / Next to
-  step the selected row, Defaults, Apply. The labels and notes are OpenSH's own lines
-  (90520–90599; a switch's by its place in the switch registry). Apply saves `[Fidelity]`
-  (`game/settings.md`, "Game rules"); new missions, patrols and careers start with it.
+- **Advanced realism** (page `screens/advanced_realism.rs`, *ours*): options → "Advanced
+  realism" (a copy of "Video settings" right of "Mod options") opens a list page like the
+  graphics page. On top the fidelity profile (Faithful, OpenSH+) and the escort doctrine
+  (Faithful, Hard); then the switches the game offers (`config::fidelity_page` from the data
+  set's tuning) in two groups: "Data set options", the pack options the active data profile
+  carries (stock carries none and its heading says so), and "OpenSH extras". A switch row
+  reads `label:  on/off (pack default: on/off)`, an extra's `(default: on/off)` by the
+  profile; selecting a row shows its one-line note (the switch's description, in OpenSH's
+  own words). Previous / Next step the selected row (a switch stepped back to its default
+  drops the choice, a heading does nothing), "Pack defaults" clears every override (each
+  pack option back to the data set's shipped state, each extra to the profile's; the profile
+  and the escorts stay), Apply saves (`game/settings.md`, "Game rules"): `[Fidelity]`, the
+  pack options in the data profile's `[Fidelity.<profile>]`. New missions, patrols and
+  careers start with it. Bug fixes never appear: they have no switch
+  (`simulation/fidelity.md`). The texts are OpenSH's own lines: the page's 91500–91512, the
+  pack options' labels and notes 91530–91589, the profile and escort rows and the other
+  switches' 90520–90599 (`config::switch_lines`). Tests: `advanced_realism.rs` unit tests
+  (rows and groups, a row's value and default, steps, the reset restoring the defaults,
+  notes).
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
   single mission) in `data/Menu/Loading/`, placed like a stock

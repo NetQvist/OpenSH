@@ -1,6 +1,6 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499, 90520–90599 and 91600–91619): the text of the pages only OpenSH has (graphics, controls,
-//! mod options, career import, game rules) and of what no set's string table words. [`crate::Ui::menu_string`]
+//! 90300–90499, 90520–90599, 91500–91599 and 91600–91619): the text of the pages only OpenSH has (graphics, controls,
+//! mod options, career import, advanced realism) and of what no set's string table words. [`crate::Ui::menu_string`]
 //! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
 //! line's text comes from").
 
@@ -264,6 +264,37 @@ pub const RULES_TUNABLES: u32 = 90535;
 pub const SWITCH_LABELS: u32 = 90540;
 /// The fidelity switches' notes, same order (+0 … +29).
 pub const SWITCH_NOTES: u32 = 90570;
+/// The Advanced realism page's title.
+pub const ADVANCED_TITLE: u32 = 91500;
+/// The options page's button to the Advanced realism page.
+pub const ADVANCED_BUTTON: u32 = 91501;
+/// The Advanced realism page's group row of the data set's pack options.
+pub const PACK_GROUP: u32 = 91502;
+/// The Advanced realism page's group row of OpenSH's own extras.
+pub const EXTRA_GROUP: u32 = 91503;
+/// The Advanced realism page's reset button: every override cleared.
+pub const PACK_DEFAULTS: u32 = 91504;
+/// A pack option's value with its shipped state (the value, the default).
+pub const PACK_DEFAULT_VALUE: u32 = 91505;
+/// An extra's value with the profile's default (the value, the default).
+pub const EXTRA_DEFAULT_VALUE: u32 = 91506;
+/// Status: how to change a row.
+pub const ADVANCED_SELECT: u32 = 91507;
+/// Status: every override cleared.
+pub const ADVANCED_DEFAULTS: u32 = 91508;
+/// Status: the choice saved for new games with this data set.
+pub const ADVANCED_APPLIED: u32 = 91509;
+/// The pack group's row when the data set carries no option.
+pub const NO_PACK_OPTIONS: u32 = 91510;
+/// The pack group row's note.
+pub const PACK_GROUP_NOTE: u32 = 91511;
+/// The extras group row's note.
+pub const EXTRA_GROUP_NOTE: u32 = 91512;
+/// The labels of the pack options with lines in this block, in their order there
+/// (`opensh::config::switch_lines`; +0 … +29).
+pub const PACK_OPTION_LABELS: u32 = 91530;
+/// Their notes, same order (+0 … +29).
+pub const PACK_OPTION_NOTES: u32 = 91560;
 /// The credits page's scroll: OpenSH's own credits (`|` breaks lines; [`super::frontend::Credits`]).
 pub const CREDITS: u32 = 90480;
 /// The academy course page's check box: OpenSH's teaching overlays (the overlays' own

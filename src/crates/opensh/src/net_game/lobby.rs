@@ -285,8 +285,7 @@ pub fn rules_lines(rules: &GameRules, line: &dyn Fn(u32) -> String) -> Vec<Strin
     for (name, on) in &rules.switches {
         let value = line(if *on { own::ON } else { own::OFF });
         let label = Switch::parse(name)
-            .and_then(|s| Switch::ALL.iter().position(|x| *x == s))
-            .map_or_else(|| name.clone(), |i| line(own::SWITCH_LABELS + i as u32));
+            .map_or_else(|| name.clone(), |s| line(crate::config::switch_lines(s).0));
         out.push(format!("{label}: {value}"));
     }
     if !rules.tunables.is_empty() {

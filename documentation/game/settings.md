@@ -23,8 +23,9 @@ presentation only, never a game rule, `rendering/crew-life.md`, "Viewer attentio
 Graphics page's "Crew look at you" row sets it;
 the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Fidelity]` (OpenSH's
-own, the game rules below: `Profile`, `Escorts`, one line per switch set apart from the
-profile), `[Profile]`
+own, the game rules below: `Profile`, `Escorts`, one line per extra set apart from the
+profile) and `[Fidelity.<data profile>]` (the pack options set apart, per data profile),
+`[Profile]`
 (`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player";
 an empty `Name` keeps it), `[Spotting]` (the contact dialog's default answers set
 with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `GroundUnit` =
@@ -60,22 +61,28 @@ Controls page.
 ## Game rules
 
 The fidelity setting new games start with (`simulation/fidelity.md`), in `[Fidelity]`, always
-written; the options' Game rules page edits it (`ui/screens/front-end.md`;
-`opensh_ui::screens::fidelity`).
+written, and the pack options per data profile in `[Fidelity.<profile>]` (`oae`, `gwx`; only
+when one is set); the options' Advanced realism page edits it (`game/front-end.md`,
+`ui/screens/front-end.md`; `opensh_ui::screens::advanced_realism`).
 
 | Key | Values (default) | Meaning |
 |-----|------------------|---------|
 | `Profile` | `faithful`, `opensh+` (`faithful`) | the profile: the intended behaviour and numbers, or with OpenSH's own extras on; `corrected` reads as `faithful` |
 | `Escorts` | `faithful`, `hard` (`faithful`) | the escort doctrine |
-| `<switch>` | 0/1 | a switch set apart from the profile, by its name (`charge_deafening=0`); an unknown name or value is left out |
+| `<switch>` | 0/1 | an extra set apart from the profile, by its name (`charge_deafening=0`); an unknown name or value is left out |
+| `[Fidelity.<profile>]` `<switch>` | 0/1 | a pack option set apart from the data profile's shipped state (`pack_repair_time=0`); an extra or unknown name there is left out |
 
-The page lists the profile, the escort doctrine and the switches: every extra, and a pack
-option only where the active data profile carries its values (`config::offered`: the night
-cut with a night-vision factor below 1, the aircraft homing torpedoes with the profile's
-`[AIRCRAFT]` rule; stock offers neither, OAE and GWX the night cut, OAE the torpedoes).
-A switch row reads On or Off as the profile sets it, or the player's own choice marked
-"(set)"; stepping a switch back to the profile's value drops the choice. Defaults restores
-Faithful, faithful escorts and no switch set.
+The data profile is the one the data roots show (`FidelityOptions::data_profile`, set when
+the settings are read for the data, `config::load_for`): its section's options join the
+overrides, the other profiles' sections are kept as read and written back. A pack option an
+older file kept in `[Fidelity]` applies to the active data profile and is written to its
+section; without a known data profile (headless) the options stay in `[Fidelity]`.
+
+The page lists the profile, the escort doctrine and the switches: the pack options the
+active data profile carries (`config::offered`, `Tuning::offers`; stock none) and every
+extra. A switch row reads its value and its default (a pack option's the data profile's
+shipped state, an extra's the profile's); stepping a switch back to its default drops the
+choice. "Pack defaults" clears every override.
 
 A new single mission, academy course or career patrol takes the setting at its load
 (`menu::Launch::load_with`, `menu::start_fidelity`); a running game keeps the setting it
@@ -88,8 +95,11 @@ lobby the window hosts takes the setting as its game rules, with no tunable over
 (`game/multiplayer.md`, "Game rules"). Tests: `config/tests.rs`
 `fidelity_round_trips_and_corrected_reads_as_faithful`,
 `the_choice_becomes_the_simulations_setting`,
-`the_rules_page_offers_pack_options_only_with_their_values`; `menu.rs`
-`a_save_of_a_new_game_restores_its_fidelity_and_realism`; `screens/fidelity.rs` unit tests.
+`the_rules_page_offers_pack_options_only_with_their_values`,
+`pack_options_are_kept_per_data_profile`; `menu.rs`
+`a_save_of_a_new_game_restores_its_fidelity_and_realism`,
+`a_new_games_pack_options_apply_at_the_start_and_after_a_load`; `screens/fidelity.rs` and
+`screens/advanced_realism.rs` unit tests.
 
 ## Graphics
 

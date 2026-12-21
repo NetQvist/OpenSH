@@ -620,19 +620,25 @@ impl EscortChoice {
     }
 }
 
-/// The fidelity setting the player chooses (`[Fidelity]` of the settings file; the game
-/// rules page, [`crate::screens::fidelity`]): the profile, the escort doctrine and the
-/// switches set apart from the profile. New missions, patrols and careers start with it; a
-/// loaded save or replay keeps its own.
+/// The fidelity setting the player chooses (`[Fidelity]` of the settings file, the pack
+/// options per data profile in `[Fidelity.<profile>]`; the Advanced realism page,
+/// [`crate::screens::advanced_realism`]): the profile, the escort doctrine and the
+/// switches set apart from their defaults. New missions, patrols and careers start with it;
+/// a loaded save or replay keeps its own.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FidelityOptions {
-    /// The profile whose defaults the switches take.
+    /// The profile whose defaults the extras take.
     pub profile: FidelityProfile,
     /// How escorts hunt.
     pub escorts: EscortChoice,
-    /// Switches set apart from the profile (OpenSH's extras and the data set's pack
-    /// options), by the switch's name (`charge_deafening`).
+    /// Switches set apart from their defaults (OpenSH's extras and the active data
+    /// profile's pack options), by the switch's name (`charge_deafening`).
     pub overrides: std::collections::BTreeMap<String, bool>,
+    /// The active data profile's id (`oae`; empty: none known), whose section
+    /// `[Fidelity.<id>]` keeps the pack options of [`Self::overrides`]. Not written itself.
+    pub data_profile: String,
+    /// The pack options set for the other data profiles, by profile id, kept as read.
+    pub other_packs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, bool>>,
 }
 
 /// The chosen optional mods (`[ModOptions]` of the settings file; the mod options page,

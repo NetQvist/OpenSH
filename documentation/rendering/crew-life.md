@@ -7,7 +7,7 @@ view. Neither reaches the simulation.
 ## Crew life
 
 Crew life is the OpenSH+ extra `crew_life` (`simulation/fidelity.md`; off in Faithful, on
-in OpenSH+, the Game rules page sets it apart). The game reads it from the running game's
+in OpenSH+, the Advanced realism page sets it apart). The game reads it from the running game's
 fidelity setting when the game starts (`Crews::set_life`; a loaded save or replay its own)
 and puts it into every frame's cues (`CrewCues::life`, outside and in the rooms, recorded
 with the other cues). With it:

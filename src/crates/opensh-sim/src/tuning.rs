@@ -6,9 +6,19 @@
 //! result over with [`crate::SimState::set_tuning`]. [`Tuning::default`] is the stock
 //! behaviour: every default equals the constant it replaces, so a state without tuning runs
 //! exactly as before.
+//!
+//! A data set's optional rules are pack options (`crate::fidelity::SwitchKind::PackOption`):
+//! the executable hands over the tuning the data profile ships ([`Tuning::ship`]), which
+//! keeps every carried option's values ([`PackOptions`]); [`Tuning::with_pack_options`]
+//! applies the player's choices once when a game starts or loads. An option switched off
+//! takes the feature's neutral value, stock's ([`Tuning::default`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use crate::attention;
 use crate::damage::repair;
+use crate::fidelity::{Fidelity, Switch, SwitchKind};
 
 /// Largest time compression per attention situation (`attention::AttentionReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +335,24 @@ impl RangeRounding {
     }
 }
 
+/// The pack options a data profile carries (module docs): the state it ships each in and
+/// every carried option's values when on. Empty for stock and for a tuning built by hand.
+#[derive(Clone, PartialEq, Default)]
+pub struct PackOptions {
+    /// Each carried pack option with its shipped state (on or off).
+    pub shipped: BTreeMap<Switch, bool>,
+    /// The tuning with every carried option on (`None`: none carried).
+    pub on_values: Option<Box<Tuning>>,
+}
+
+impl fmt::Debug for PackOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PackOptions")
+            .field("shipped", &self.shipped)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Everything a data set may tune (module docs). `Default` is stock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tuning {
@@ -456,6 +484,8 @@ pub struct Tuning {
     /// rounded to these steps (the packs, the profile's `[REPORTS]` `RangeSteps`, as the
     /// officers' reports; twoteam/behaviour_spec_two_team.md 3.7 (A); stock: exact).
     pub estimate_range: RangeRounding,
+    /// The data profile's pack options ([`PackOptions`]; stock: none).
+    pub pack: PackOptions,
 }
 
 impl Default for Tuning {
@@ -498,7 +528,145 @@ impl Default for Tuning {
             random_start_weather: false,
             polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
             wind_cuts_orders: false,
+            pack: PackOptions::default(),
         }
+    }
+}
+
+/// Whether pack option `switch` is read by its system while the game runs (from
+/// [`Fidelity::on`]) rather than applied to the tuning: the night-vision cut and the
+/// aircraft's homing torpedoes keep their values in the tuning either way.
+fn read_at_run_time(switch: Switch) -> bool {
+    matches!(
+        switch,
+        Switch::PackNightVisionCut | Switch::PackAirHomingTorpedoes
+    )
+}
+
+impl Tuning {
+    /// Copies the values of pack option `switch` from `from` (nothing for an extra).
+    fn take_option(&mut self, switch: Switch, from: &Tuning) {
+        match switch {
+            Switch::PackRepairTime => self.equipment_repair_factor = from.equipment_repair_factor,
+            Switch::PackRangeRounding => self.estimate_range = from.estimate_range.clone(),
+            Switch::PackSnorkelRule => self.snorkel_wind = from.snorkel_wind,
+            Switch::PackPeriscopeSpeed => {
+                self.periscope_max_speed = from.periscope_max_speed;
+                self.periscope_blur_speed = from.periscope_blur_speed;
+            }
+            Switch::PackHydrophoneBlock => {
+                self.hydrophone_block_depth = from.hydrophone_block_depth
+            }
+            Switch::PackStormReload => self.storm_reload = from.storm_reload,
+            Switch::PackFogWarning => {
+                self.attention.fog_change = from.attention.fog_change;
+                self.attention.fog_change_near_surface = from.attention.fog_change_near_surface;
+            }
+            Switch::PackDieselOverload => self.diesel_overload = from.diesel_overload,
+            Switch::PackCollisionDamage => self.boat_collision_factor = from.boat_collision_factor,
+            Switch::PackOxygen => self.air = from.air,
+            Switch::PackWeatherRules => {
+                // The wind rates are the environment data's, not the rule's.
+                let wind_rates = self.weather.wind_rates;
+                self.weather = WeatherRule {
+                    wind_rates,
+                    ..from.weather
+                };
+                self.polar_wind_floor = from.polar_wind_floor;
+            }
+            Switch::PackTorpedoLaunchFailure => {
+                self.torpedo.wave_depth_failure = from.torpedo.wave_depth_failure;
+            }
+            Switch::PackDeckReload => {
+                self.external_reload = from.external_reload;
+                self.dive_waits_for_transfer = from.dive_waits_for_transfer;
+            }
+            Switch::PackSilentDepthCreep => {
+                self.silent_depth_creep = from.silent_depth_creep;
+                self.silent_creep_depth = from.silent_creep_depth;
+            }
+            Switch::PackElectricFloor => self.electric_floor_kw = from.electric_floor_kw,
+            Switch::PackRandomStartWeather => self.random_start_weather = from.random_start_weather,
+            Switch::PackRandomSensors => {
+                self.sensor_factors.random_sonar = from.sensor_factors.random_sonar;
+                self.sensor_factors.random_thermocline = from.sensor_factors.random_thermocline;
+            }
+            Switch::PackChargePush => self.charge_push = from.charge_push,
+            Switch::PackWindCutsOrders => self.wind_cuts_orders = from.wind_cuts_orders,
+            Switch::PackNightVisionCut => self.night_visibility = from.night_visibility,
+            Switch::PackAirHomingTorpedoes => self.air_homing = from.air_homing,
+            _ => {}
+        }
+    }
+
+    /// Whether this tuning carries pack option `switch`: its values differ from stock's
+    /// neutral ones.
+    pub fn carries(&self, switch: Switch) -> bool {
+        if switch.kind() != SwitchKind::PackOption {
+            return false;
+        }
+        let neutral = Tuning::default();
+        let mut probe = Tuning::default();
+        probe.take_option(switch, self);
+        probe != neutral
+    }
+
+    /// The tuning a data profile ships, from `full` (every option the data profile carries
+    /// on, [`Tuning::carries`]) and the carried options it ships off (`off`): those take
+    /// their neutral values, but for the ones their system reads while the game runs.
+    /// [`Tuning::pack`] keeps the shipped states and `full`'s values for
+    /// [`Tuning::with_pack_options`].
+    pub fn ship(full: Tuning, off: &BTreeSet<Switch>) -> Tuning {
+        let mut full = full;
+        full.pack = PackOptions::default();
+        let shipped: BTreeMap<Switch, bool> = Switch::ALL
+            .iter()
+            .filter(|&&s| full.carries(s))
+            .map(|&s| (s, !off.contains(&s)))
+            .collect();
+        if shipped.is_empty() {
+            return full;
+        }
+        let pack = PackOptions {
+            shipped,
+            on_values: Some(Box::new(full.clone())),
+        };
+        let mut t = full;
+        t.pack = pack;
+        t.with_pack_options(&Fidelity::default())
+    }
+
+    /// The state each carried pack option is shipped in: the defaults of
+    /// `Fidelity::pack_defaults`.
+    pub fn pack_defaults(&self) -> BTreeMap<Switch, bool> {
+        self.pack.shipped.clone()
+    }
+
+    /// Whether the data profile offers pack option `switch` (it carries its values).
+    pub fn offers(&self, switch: Switch) -> bool {
+        self.pack.shipped.contains_key(&switch)
+    }
+
+    /// This tuning with the pack options as `fidelity` sets them: each carried option
+    /// takes its values when on (the fidelity's override, else the shipped state) and its
+    /// neutral values (stock's) when off; the night-vision cut and the aircraft's homing
+    /// torpedoes are left to their systems ([`Fidelity::on`]). Applied once when a game
+    /// starts or loads, never per tick. Without carried options (stock), the tuning as it
+    /// is.
+    pub fn with_pack_options(&self, fidelity: &Fidelity) -> Tuning {
+        let mut t = self.clone();
+        let Some(on) = self.pack.on_values.as_deref() else {
+            return t;
+        };
+        let neutral = Tuning::default();
+        for (&s, &shipped) in &self.pack.shipped {
+            if read_at_run_time(s) {
+                continue;
+            }
+            let want = fidelity.overrides.get(&s).copied().unwrap_or(shipped);
+            t.take_option(s, if want { on } else { &neutral });
+        }
+        t
     }
 }
 
@@ -541,6 +709,151 @@ mod tests {
         assert!(!t.dive_waits_for_transfer);
         assert!(t.sensor_factors.is_empty() && !t.radar_resumes_after_waves);
         assert_eq!(t.type_depth(1), None, "no type depths in stock");
+    }
+
+    /// A tuning that carries every pack option, each with values apart from stock's.
+    fn every_option() -> Tuning {
+        let mut t = Tuning {
+            equipment_repair_factor: 60.0,
+            estimate_range: RangeRounding {
+                steps: vec![(1000.0, 50.0)],
+                beyond: 100.0,
+            },
+            snorkel_wind: Some(SnorkelWind {
+                slow: 10.0,
+                max: 13.0,
+            }),
+            periscope_max_speed: Some(3.8),
+            periscope_blur_speed: Some(2.5),
+            hydrophone_block_depth: Some([7.7, 9.0, 9.5, 8.5]),
+            storm_reload: Some(StormReload { depth: 16.0 }),
+            diesel_overload: Some(DieselOverload {
+                base: 2e-4,
+                factor: [1.0, 4.0, 8.0],
+                exponent: [200.0, 20.0, 10.0],
+                floor: 1e-6,
+            }),
+            boat_collision_factor: 16.0,
+            air: crate::supplies::AirModel::oxygen(3.5, 1.0),
+            weather: WeatherRule {
+                fixed_interval_h: Some(18.0),
+                random_first: true,
+                storm_end: true,
+                wind_rates: Some((0.01, 0.01)),
+                ..WeatherRule::default()
+            },
+            polar_wind_floor: 5.0,
+            external_reload: Some(ExternalReload {
+                speed_cap: Some(0.25),
+                secure: (270.0, 781.0),
+            }),
+            dive_waits_for_transfer: true,
+            silent_depth_creep: true,
+            electric_floor_kw: 22.0,
+            random_start_weather: true,
+            charge_push: 3.0,
+            wind_cuts_orders: true,
+            night_visibility: 0.5,
+            air_homing: Some(AirHoming {
+                from: 19430701,
+                search: 600.0,
+                hull_share: 0.75,
+            }),
+            ..Tuning::default()
+        };
+        t.attention.fog_change = Some(16);
+        t.attention.fog_change_near_surface = true;
+        t.torpedo.wave_depth_failure = true;
+        t.sensor_factors.random_sonar = 0.15;
+        t
+    }
+
+    fn pack_options() -> impl Iterator<Item = Switch> {
+        Switch::ALL
+            .iter()
+            .copied()
+            .filter(|s| s.kind() == SwitchKind::PackOption)
+    }
+
+    #[test]
+    fn each_pack_option_off_gives_the_neutral_tuning() {
+        let full = every_option();
+        assert!(
+            pack_options().all(|s| full.carries(s)),
+            "every option carried"
+        );
+        assert!(
+            !full.carries(Switch::ChargeDeafening),
+            "an extra is no option"
+        );
+        let all_on = Tuning::ship(full.clone(), &BTreeSet::new());
+        assert_eq!(all_on.pack.shipped.len(), pack_options().count());
+        for s in pack_options() {
+            let mut off = Fidelity::default();
+            off.set(s, false);
+            let t = all_on.with_pack_options(&off);
+            if read_at_run_time(s) {
+                assert!(t.carries(s), "{s}: kept for its system");
+                continue;
+            }
+            assert!(!t.carries(s), "{s}: neutral when off");
+            // Only that option's values move.
+            let mut back = t.clone();
+            back.take_option(s, &full);
+            back.pack = all_on.pack.clone();
+            assert_eq!(back, all_on, "{s}");
+        }
+        // The weather rule off keeps the environment data's wind rates.
+        let mut off = Fidelity::default();
+        off.set(Switch::PackWeatherRules, false);
+        let t = all_on.with_pack_options(&off);
+        assert_eq!(t.weather.wind_rates, Some((0.01, 0.01)));
+        assert_eq!(t.polar_wind_floor, crate::weather::POLAR_WIND_FLOOR);
+        assert_eq!(t.weather.fixed_interval_h, None);
+    }
+
+    #[test]
+    fn shipped_state_is_the_default_and_overrides_turn_options_on_and_off() {
+        let off = BTreeSet::from([
+            Switch::PackSnorkelRule,
+            Switch::PackDieselOverload,
+            Switch::PackNightVisionCut,
+        ]);
+        let shipped = Tuning::ship(every_option(), &off);
+        let defaults = shipped.pack_defaults();
+        assert_eq!(defaults.get(&Switch::PackSnorkelRule), Some(&false));
+        assert_eq!(defaults.get(&Switch::PackRepairTime), Some(&true));
+        assert!(shipped.offers(Switch::PackOxygen));
+        // Shipped off: neutral, but for the run-time options, whose values stay.
+        assert!(shipped.snorkel_wind.is_none() && shipped.diesel_overload.is_none());
+        assert_eq!(shipped.night_visibility, 0.5);
+        assert_eq!(shipped.equipment_repair_factor, 60.0);
+        // Every default: the shipped tuning exactly, in both profiles.
+        for profile in crate::fidelity::Profile::ALL {
+            let f = Fidelity::new(profile).with_pack_defaults(defaults.clone());
+            assert_eq!(shipped.with_pack_options(&f), shipped, "{profile}");
+        }
+        // An option shipped off turned on takes the carried values; one shipped on turned
+        // off takes stock's.
+        let mut f = Fidelity::default();
+        f.set(Switch::PackSnorkelRule, true);
+        f.set(Switch::PackRepairTime, false);
+        let t = shipped.with_pack_options(&f);
+        assert_eq!(t.snorkel_wind, every_option().snorkel_wind);
+        assert_eq!(t.equipment_repair_factor, 1.0);
+        // Applying again from the result gives the same (applied once, but harmless twice).
+        assert_eq!(t.with_pack_options(&f), t);
+        assert_eq!(t.with_pack_options(&Fidelity::default()), shipped);
+    }
+
+    #[test]
+    fn stock_carries_no_option() {
+        let stock = Tuning::ship(Tuning::default(), &BTreeSet::new());
+        assert_eq!(stock, Tuning::default());
+        assert!(stock.pack_defaults().is_empty());
+        let mut f = Fidelity::default();
+        f.set(Switch::PackRepairTime, true);
+        assert_eq!(stock.with_pack_options(&f), stock, "nothing to turn on");
     }
 
     #[test]

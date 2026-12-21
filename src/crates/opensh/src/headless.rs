@@ -346,9 +346,8 @@ fn start_session(
     crate::seabed::install(&mut scenario.state, floor.as_ref());
     // The data set's tuning (data first, then the profile).
     let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
-    scenario
-        .state
-        .set_tuning(crate::profile::load_tuning(vfs, &profile.settings, &limits));
+    let tuning = crate::profile::load_tuning(vfs, &profile.settings, &limits);
+    crate::profile::install_tuning(&mut scenario.state, &tuning);
     apply_run_settings(args, vfs, &mut scenario.state)?;
     let mut session = Session::new(scenario)?;
     session

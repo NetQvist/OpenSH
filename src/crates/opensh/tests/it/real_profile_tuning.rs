@@ -2,13 +2,15 @@
 //! real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, relative roots
 //! against `src/`): stock keeps the simulation's defaults but for the environment data's wind
 //! rates, OAE reads its disturbance time
-//! from its data and takes its profile keys, GWX its profile keys. Run with
+//! from its data and takes its profile keys, GWX its profile keys. Per set the pack options'
+//! defaults are the shipped state, and an override survives a save round trip. Run with
 //! `cargo test -p opensh --release --test real_profile_tuning -- --ignored --nocapture`.
 
 use std::path::PathBuf;
 
-use opensh::profile::{CompressionLimits, load_tuning};
+use opensh::profile::{CompressionLimits, install_tuning, load_tuning};
 use opensh_app::profile::{self, ProfileId, ProfileSettings};
+use opensh_sim::fidelity::Switch;
 use opensh_sim::tuning::Tuning;
 use opensh_sim::weapons::KNOT;
 use opensh_vfs::Vfs;
@@ -215,4 +217,116 @@ fn real_profile_tuning_gwx() {
         // No global tuning file: no moon multiplier, no night fog distances.
         assert!(t.sensor_factors.is_empty());
     }
+}
+
+/// Per set: the fidelity's pack defaults are the data profile's shipped state, every default
+/// gives back the shipped tuning exactly (in both profiles), and an option shipped on and set
+/// off is applied at a new game's start and again after a save round trip (the save keeps
+/// the override only; the load derives the same defaults from the same data).
+fn assert_pack_options(var: &str, expected: ProfileId, shipped_on: Switch) {
+    use opensh::saves::{self, Source};
+    use opensh_sim::fidelity::{Fidelity, Profile};
+    let Some(t) = tuning(var, expected) else {
+        return;
+    };
+    let defaults = t.pack_defaults();
+    println!("{var}: pack defaults {defaults:?}");
+    for profile in Profile::ALL {
+        let f = Fidelity::new(profile).with_pack_defaults(defaults.clone());
+        assert_eq!(t.with_pack_options(&f), t, "{var} {profile}: as shipped");
+    }
+    assert_eq!(
+        defaults.get(&shipped_on),
+        Some(&true),
+        "{var}: {shipped_on}"
+    );
+    assert_eq!(defaults.get(&Switch::PackNightVisionCut), Some(&false));
+    let root = root(var).expect("set");
+    let vfs = Vfs::new([root]).expect("data root readable");
+    let rules = opensh::profile::SetRules::detect(&vfs);
+    let mut scenario = opensh::session::load_scenario(&vfs, None, "slice", 5).unwrap();
+    let mut chosen = Fidelity::default();
+    chosen.set(shipped_on, false);
+    opensh::menu::start_fidelity(&mut scenario.state, &chosen);
+    install_tuning(&mut scenario.state, &t);
+    let off = t.with_pack_options(&chosen);
+    assert_ne!(off, t, "{var}: {shipped_on} off changes the tuning");
+    assert!(!off.carries(shipped_on), "{var}: {shipped_on} neutral");
+    assert_eq!(scenario.state.tuning, off);
+    let body = saves::capture(&scenario.state, None).unwrap();
+    let profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
+    let source = Source::Builtin("slice".into());
+    let text = saves::compose(&source, "", &body, &profile);
+    let file = saves::parse(&text, &profile).unwrap();
+    let mut loaded = saves::rebuild(&vfs, &rules, None, &file).unwrap();
+    let state = &mut loaded.scenario.state;
+    assert_eq!(state.fidelity, chosen, "{var}: the override saved");
+    install_tuning(state, &t);
+    assert_eq!(state.tuning, off, "{var}: applied again after the load");
+    assert_eq!(state.fidelity.pack_defaults, defaults);
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_profile_tuning_stock_carries_no_pack_option() {
+    if let Some(t) = tuning("OPENSH_DATA", ProfileId::Stock) {
+        assert!(t.pack_defaults().is_empty());
+    }
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA_OAE"]
+fn real_profile_tuning_oae_pack_options() {
+    if let Some(t) = tuning("OPENSH_DATA_OAE", ProfileId::Oae) {
+        let d = t.pack_defaults();
+        for (s, on) in [
+            (Switch::PackRepairTime, true),
+            (Switch::PackSnorkelRule, true),
+            (Switch::PackPeriscopeSpeed, true),
+            (Switch::PackHydrophoneBlock, true),
+            (Switch::PackStormReload, true),
+            (Switch::PackFogWarning, true),
+            (Switch::PackCollisionDamage, true),
+            (Switch::PackOxygen, true),
+            (Switch::PackTorpedoLaunchFailure, true),
+            (Switch::PackDieselOverload, false),
+            (Switch::PackNightVisionCut, false),
+            (Switch::PackAirHomingTorpedoes, false),
+        ] {
+            assert_eq!(d.get(&s), Some(&on), "{s}");
+        }
+    }
+    assert_pack_options("OPENSH_DATA_OAE", ProfileId::Oae, Switch::PackRepairTime);
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA_GWX"]
+fn real_profile_tuning_gwx_pack_options() {
+    if let Some(t) = tuning("OPENSH_DATA_GWX", ProfileId::Gwx) {
+        let d = t.pack_defaults();
+        for (s, on) in [
+            (Switch::PackRepairTime, Some(true)),
+            (Switch::PackCollisionDamage, Some(true)),
+            (Switch::PackStormReload, Some(true)),
+            (Switch::PackSnorkelRule, Some(false)),
+            (Switch::PackPeriscopeSpeed, Some(false)),
+            (Switch::PackDieselOverload, Some(false)),
+            (Switch::PackTorpedoLaunchFailure, Some(false)),
+            (Switch::PackNightVisionCut, Some(false)),
+            (Switch::PackHydrophoneBlock, None),
+            (Switch::PackAirHomingTorpedoes, None),
+        ] {
+            assert_eq!(d.get(&s).copied(), on, "{s}");
+        }
+        // GWX's snorkel winds (Val20/21: 10, 15), carried for the option.
+        let mut f = opensh_sim::fidelity::Fidelity::default();
+        f.set(Switch::PackSnorkelRule, true);
+        let w = t.with_pack_options(&f).snorkel_wind.expect("snorkel winds");
+        assert_eq!((w.slow, w.max), (10.0, 15.0));
+    }
+    assert_pack_options(
+        "OPENSH_DATA_GWX",
+        ProfileId::Gwx,
+        Switch::PackCollisionDamage,
+    );
 }

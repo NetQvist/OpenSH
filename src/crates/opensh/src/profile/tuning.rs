@@ -1,3 +1,7 @@
+use std::collections::BTreeSet;
+
+use opensh_sim::fidelity::Switch;
+
 use super::*;
 
 /// The profile section of OpenSH's compression rules the data cannot express (radio, fog,
@@ -58,23 +62,32 @@ pub fn air_model(settings: &ProfileSettings) -> AirModel {
 /// the data where the data holds it, else the profile's key (`profiles/<id>.ini`, sections
 /// `[TIME COMPRESSION]`, `[SENSORS]`, `[REPAIR]`, `[TORPEDOES]`, `[AIR]`), else the stock default;
 /// each logged with its source. `limits` gives the attention caps the data names.
+///
+/// The data set's optional rules are pack options (`opensh_sim::fidelity::SwitchKind::
+/// PackOption`): the tuning keeps the values of every option the data profile carries and
+/// the state it ships each in (`Tuning::ship`); the options a data profile ships off (the
+/// profile's `SnorkelRule`, `PeriscopeRule`, `DieselOverload`, `WaveDepthFailure` and the
+/// older `HydrophoneDeafOnSnorkel` keys; the night-vision cut and the aircraft's homing
+/// torpedoes in every set) take their neutral values. A game applies the player's choices
+/// with [`install_tuning`].
 pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLimits) -> Tuning {
     let mut t = Tuning::default();
+    let mut off = BTreeSet::new();
     tuning_attention_crew(&mut t, vfs, settings, limits);
     let global = GlobalTuning::find(vfs);
     check_fast_unit_damping(global.as_ref());
     // The packs' patch settings file (data) comes before the profile's stand-ins.
     let patch = PatchSettings::find(vfs);
-    tuning_sensors(&mut t, settings, global.as_ref(), patch.as_ref());
+    tuning_sensors(&mut t, &mut off, settings, global.as_ref(), patch.as_ref());
     tuning_repair(&mut t, settings, patch.as_ref());
-    tuning_torpedoes(&mut t, settings, patch.as_ref());
-    tuning_patch_limits(&mut t, settings, patch.as_ref());
+    tuning_torpedoes(&mut t, &mut off, settings, patch.as_ref());
+    tuning_patch_limits(&mut t, &mut off, settings, patch.as_ref());
     // The patch's snorkel rule as the set ships it: GWX's file holds the winds but the rule
-    // is off (twoteam/diving_spec_two_team.md 6.3 (A)).
+    // is off (twoteam/diving_spec_two_team.md 6.3 (A)); the winds stay for the option.
     if let Some(r) = settings.get_bool("DIVING", "SnorkelRule") {
         log_value("SnorkelRule", &r);
         if !r.value {
-            t.snorkel_wind = None;
+            off.insert(Switch::PackSnorkelRule);
         }
     }
     if let Some(r) = settings.get_bool("SENSORS", "RadarResumesAfterWaves") {
@@ -108,8 +121,30 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     t.air = air_model(settings);
     load_combat_rules(&mut t, global.as_ref(), settings);
     t.fixed_front_radar &= front_radar_mod_applied(vfs, settings);
+    // Both packs ship the night-vision cut and the aircraft's homing torpedoes off (the
+    // night-vision cut: OAE's own night fog does the night work; GWX's shipped state is
+    // taken as off, A?).
+    off.extend([Switch::PackNightVisionCut, Switch::PackAirHomingTorpedoes]);
+    let t = Tuning::ship(t, &off);
     tracing::info!("simulation tuning: {t:?}");
     t
+}
+
+/// Hands the data set's `tuning` to a game when it starts or loads: the state's fidelity
+/// takes the data profile's pack defaults (`Tuning::pack_defaults`) and the tuning the
+/// pack options as that fidelity sets them (`Tuning::with_pack_options`). Once per start
+/// or load, never per tick; a save carries only the overrides, so a load derives the same
+/// defaults from the same data.
+pub fn install_tuning(state: &mut SimState, tuning: &Tuning) {
+    state.fidelity.pack_defaults = tuning.pack_defaults();
+    let applied = tuning.with_pack_options(&state.fidelity);
+    if applied != *tuning {
+        tracing::info!(
+            "pack options set apart from the data profile's: {}",
+            state.fidelity.describe()
+        );
+    }
+    state.set_tuning(applied);
 }
 
 /// The packs' wolfpack eye (`opensh_sim::sensors::pack_eye`): `[SENSORS] PackEyeNear`,
@@ -141,8 +176,9 @@ fn pack_eye(settings: &ProfileSettings) -> Option<opensh_sim::sensors::pack_eye:
 /// `[SENSORS] HydrophoneBlockDepth`, the depth by boat type as [`parse_type_depths`] reads it
 /// (empty: none). The older on/off key `HydrophoneDeafOnSnorkel` (a user's profile file)
 /// still loads: true turns the block on (with the new key's depths, else
-/// `opensh_sim::sensors::acoustic::BLOCK_DEPTHS`), false turns it off; noted in the log.
-fn hydrophone_block(t: &mut Tuning, settings: &ProfileSettings) {
+/// `opensh_sim::sensors::acoustic::BLOCK_DEPTHS`), false ships it off (the depths kept for
+/// the pack option `pack_hydrophone_block`); noted in the log.
+fn hydrophone_block(t: &mut Tuning, off: &mut BTreeSet<Switch>, settings: &ProfileSettings) {
     if let Some(r) = settings.get_list("SENSORS", "HydrophoneBlockDepth") {
         t.hydrophone_block_depth = parse_type_depths(&r.value);
         if t.hydrophone_block_depth.is_none() && !r.value.is_empty() {
@@ -160,12 +196,13 @@ fn hydrophone_block(t: &mut Tuning, settings: &ProfileSettings) {
              hydrophone block {}",
             if r.value { "on" } else { "off" }
         );
-        t.hydrophone_block_depth = if r.value {
-            t.hydrophone_block_depth
-                .or(Some(opensh_sim::sensors::acoustic::BLOCK_DEPTHS))
+        if r.value {
+            t.hydrophone_block_depth = t
+                .hydrophone_block_depth
+                .or(Some(opensh_sim::sensors::acoustic::BLOCK_DEPTHS));
         } else {
-            None
-        };
+            off.insert(Switch::PackHydrophoneBlock);
+        }
     }
 }
 
@@ -228,6 +265,7 @@ fn tuning_attention_crew(
 /// The sensors' disturbance, deafness and periscope and night limits.
 fn tuning_sensors(
     t: &mut Tuning,
+    off: &mut BTreeSet<Switch>,
     settings: &ProfileSettings,
     global: Option<&GlobalTuning>,
     patch: Option<&PatchSettings>,
@@ -247,7 +285,7 @@ fn tuning_sensors(
         log_value("DisturbanceTime", &r);
         t.disturbance_time = r.value.max(0.0);
     }
-    hydrophone_block(t, settings);
+    hydrophone_block(t, off, settings);
     if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.periscope_lower_speed_kn)
@@ -269,12 +307,11 @@ fn tuning_sensors(
         t.periscope_blur_speed = Some(r.value * KNOT);
     }
     // GWX ships the patch's periscope rule off although its file holds the speeds
-    // (twoteam/diving_spec_two_team.md 7.2 (A)).
+    // (twoteam/diving_spec_two_team.md 7.2 (A)); the speeds stay for the option.
     if let Some(r) = settings.get_bool("SENSORS", "PeriscopeRule") {
         log_value("PeriscopeRule", &r);
         if !r.value {
-            t.periscope_max_speed = None;
-            t.periscope_blur_speed = None;
+            off.insert(Switch::PackPeriscopeSpeed);
         }
     }
     // The night-vision factor: kept whatever the pack option says; the simulation applies
@@ -348,7 +385,14 @@ fn tuning_repair(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&Patc
 }
 
 /// The torpedoes' failure periods, wave-depth failure, transfer wait and storm reloading.
-fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
+/// The failure at firing is carried wherever the data has failure periods or the profile
+/// turns it on, and shipped on only where `[TORPEDOES] WaveDepthFailure` is true.
+fn tuning_torpedoes(
+    t: &mut Tuning,
+    off: &mut BTreeSet<Switch>,
+    settings: &ProfileSettings,
+    patch: Option<&PatchSettings>,
+) {
     if let Some(rows) = patch.and_then(PatchSettings::failure_periods) {
         let periods: Vec<FailurePeriod> = rows
             .iter()
@@ -377,9 +421,13 @@ fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&P
         );
         t.torpedo.failure_periods = periods;
     }
-    if let Some(r) = settings.get_bool("TORPEDOES", "WaveDepthFailure") {
-        log_value("WaveDepthFailure", &r);
-        t.torpedo.wave_depth_failure = r.value;
+    let shipped_on = settings
+        .get_bool("TORPEDOES", "WaveDepthFailure")
+        .inspect(|r| log_value("WaveDepthFailure", r))
+        .is_some_and(|r| r.value);
+    t.torpedo.wave_depth_failure = shipped_on || !t.torpedo.failure_periods.is_empty();
+    if !shipped_on {
+        off.insert(Switch::PackTorpedoLaunchFailure);
     }
     if let Some(r) = settings.get_bool("TORPEDOES", "DiveWaitsForTransfer") {
         log_value("DiveWaitsForTransfer", &r);
@@ -403,11 +451,16 @@ fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&P
 /// storm intervals) are read but not used: no rule of the original reads them
 /// (twoteam/behaviour_spec_two_team.md 5.1 (A?)); the packs' weather rules are the
 /// profile's `[WEATHER]` ([`load_random_options`]).
-fn tuning_patch_limits(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
+fn tuning_patch_limits(
+    t: &mut Tuning,
+    off: &mut BTreeSet<Switch>,
+    settings: &ProfileSettings,
+    patch: Option<&PatchSettings>,
+) {
     // Snorkel wind limits and diesel overload: the packs' patch settings file (data) only;
     // stock has none of them. The packs ship the overload off and no data file carries the
-    // switch, so it applies only where the profile's `[DAMAGE] DieselOverload` is on
-    // (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    // switch, so it is shipped on only where the profile's `[DAMAGE] DieselOverload` is on
+    // (twoteam/behaviour_spec_two_team.md 1.14 (A)); the values stay for the option.
     let overload_on = settings
         .get_bool("DAMAGE", "DieselOverload")
         .is_some_and(|r| {
@@ -420,7 +473,10 @@ fn tuning_patch_limits(t: &mut Tuning, settings: &ProfileSettings, patch: Option
             log_value("SnorkelMaxWind", &from_patch(max));
             t.snorkel_wind = Some(SnorkelWind { slow, max });
         }
-        if let Some(d) = h.diesel_damage.filter(|_| overload_on) {
+        if !overload_on {
+            off.insert(Switch::PackDieselOverload);
+        }
+        if let Some(d) = h.diesel_damage {
             log_value("DieselDamageBase", &from_patch(d.p0));
             t.diesel_overload = Some(DieselOverload {
                 base: d.p0,

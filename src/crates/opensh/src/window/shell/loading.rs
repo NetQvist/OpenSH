@@ -273,7 +273,8 @@ impl Shell {
             };
             crate::bench::load_mark("land data and HUD");
             let mut loaded = loaded;
-            loaded.scenario.state.set_tuning(self.tuning.clone());
+            // The data set's tuning with the game's pack options (a loaded save's too).
+            crate::profile::install_tuning(&mut loaded.scenario.state, &self.tuning);
             crate::crash::set_fidelity(&loaded.scenario.state.fidelity.describe());
             // The crew's look of life follows the game's own setting (a loaded save's too).
             let crew_life = loaded

@@ -94,6 +94,27 @@ file next to the settings file. From the data set:
   stands in) come from the same files
   (keys). Keys a
   profile lacks keep the stock defaults.
+- Pack options: the data set's optional rules in the simulation tuning are pack options
+  (`simulation/fidelity.md`, "Pack options"), each with the state the data profile ships it
+  in. `load_tuning` keeps the values of every option the profile carries, also of those it
+  ships off (GWX's snorkel winds and periscope speeds, both packs' diesel overload, GWX's
+  failure periods for the failure at firing), and `install_tuning` applies the player's
+  choices once when a game starts or loads. With every default the tuning is the one the
+  profile ships. Shipped state by set (data first, else the profile's keys; stock carries
+  none):
+
+  | Option | OAE | GWX |
+  |--------|-----|-----|
+  | `pack_repair_time`, `pack_collision_damage`, `pack_storm_reload` | on | on |
+  | `pack_range_rounding`, `pack_fog_warning`, `pack_oxygen`, `pack_weather_rules`, `pack_deck_reload`, `pack_electric_floor` | on | on |
+  | `pack_snorkel_rule`, `pack_periscope_speed`, `pack_torpedo_launch_failure` | on | off |
+  | `pack_hydrophone_block`, `pack_silent_depth_creep`, `pack_random_start_weather`, `pack_random_sensors` | on | not carried |
+  | `pack_charge_push`, `pack_wind_cuts_orders` | not carried | on |
+  | `pack_diesel_overload`, `pack_night_vision_cut` | off | off |
+  | `pack_air_homing_torpedoes` | off | not carried |
+
+  The compression rules, the officers' report rules and the living world's switches stay
+  fixed per data profile.
 
 Mission and career dates set the simulation's torpedo date (`WeaponsConfig::date`: dated
 pistol and depth faults).

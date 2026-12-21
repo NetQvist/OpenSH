@@ -7,7 +7,10 @@ the data cannot express but a data set expects of its engine (the mod packs' exe
 patches). The simulation never asks which set runs: the executable resolves each value (data
 first, then `opensh-app/profiles/<id>.ini`) and calls `SimState::set_tuning` before the first
 tick. `Tuning::default()` is stock: every default equals the constant it replaces, so runs
-without tuning are unchanged.
+without tuning are unchanged. The data set's optional rules among these fields are pack
+options (`fidelity.md`, "Pack options"): `Tuning::pack` keeps the shipped state and the
+carried values of each, and `Tuning::with_pack_options` applies the player's choices once
+when a game starts or loads (an option off takes the stock value of its fields).
 
 | Field | Used by | Stock | Profile key |
 |---|---|---|---|

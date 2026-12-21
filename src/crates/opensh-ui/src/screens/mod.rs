@@ -11,6 +11,7 @@
 //! The front-end flow built on it is in [`frontend`].
 
 pub mod academy;
+pub mod advanced_realism;
 pub mod career;
 pub mod career_desk;
 pub mod controls;
@@ -202,7 +203,7 @@ pub struct FrontEndData {
     pub display: graphics::DisplayCaps,
     /// The data set's optional mods for the mod options page ([`mod_options`]).
     pub mod_options: mod_options::ModOptionsData,
-    /// The switches the game rules page offers ([`fidelity`]).
+    /// The switches the Advanced realism page offers ([`advanced_realism`], [`fidelity`]).
     pub fidelity: fidelity::FidelityData,
     /// Where the game keeps career saves (`None`: no folder, saved careers are not offered).
     pub careers_dir: Option<std::path::PathBuf>,

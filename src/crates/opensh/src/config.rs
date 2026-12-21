@@ -88,6 +88,7 @@ pub fn load_for(
             defaults.languages.voice = v.to_ascii_lowercase();
         }
     }
+    defaults.fidelity.data_profile = profile.id().as_str().to_string();
     load_over(path, defaults)
 }
 
@@ -364,24 +365,89 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     *g = g.clone().sanitized();
 }
 
-/// The `[Fidelity]` section: the profile, the escort doctrine and one line per switch set
-/// apart from the profile (`<switch>=1|0`).
+/// Whether the switch named `name` is a pack option (its choice is kept per data profile).
+fn is_pack_option(name: &str) -> bool {
+    Switch::parse(name).is_some_and(|s| s.kind() == SwitchKind::PackOption)
+}
+
+/// The `[Fidelity]` section: the profile, the escort doctrine and one line per extra set
+/// apart from the profile (`<switch>=1|0`); then one `[Fidelity.<data profile>]` section per
+/// data profile with pack options set, the active one's from the overrides (without a
+/// known data profile they stay in `[Fidelity]`).
 fn fidelity_text(f: &FidelityOptions) -> String {
     let mut out = format!(
         "\n[Fidelity]\nProfile={}\nEscorts={}\n",
         f.profile.key(),
         f.escorts.key()
     );
+    let active = f.data_profile.trim();
+    let mut packs = f.other_packs.clone();
     for (name, on) in &f.overrides {
-        out += &format!("{name}={}\n", flag(*on));
+        if is_pack_option(name) && !active.is_empty() {
+            packs
+                .entry(active.to_string())
+                .or_default()
+                .insert(name.clone(), *on);
+        } else {
+            out += &format!("{name}={}\n", flag(*on));
+        }
+    }
+    for (profile, set) in packs.iter().filter(|(_, set)| !set.is_empty()) {
+        out += &format!("\n[{FIDELITY_PACKS}{profile}]\n");
+        for (name, on) in set {
+            out += &format!("{name}={}\n", flag(*on));
+        }
     }
     out
 }
 
+/// The prefix of the per-data-profile pack option sections (`[Fidelity.oae]`).
+const FIDELITY_PACKS: &str = "Fidelity.";
+
 /// Reads `[Fidelity]` into `f`: a profile of the earlier three-profile setting
 /// (`corrected`) reads as Faithful; an unknown word keeps the value, an unknown switch or
-/// value is left out (each logged).
+/// value is left out (each logged). Then the pack options of each `[Fidelity.<data
+/// profile>]`: the active data profile's ([`FidelityOptions::data_profile`]) join the
+/// overrides (over a pack option an older file kept in `[Fidelity]`), the others are kept
+/// as read; an extra there is left out (logged).
 fn read_fidelity(ini: &Ini, f: &mut FidelityOptions) {
+    read_fidelity_main(ini, f);
+    for sec in &ini.sections {
+        let Some(profile) = sec
+            .name
+            .get(..FIDELITY_PACKS.len())
+            .filter(|p| p.eq_ignore_ascii_case(FIDELITY_PACKS))
+            .map(|_| sec.name[FIDELITY_PACKS.len()..].trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty())
+        else {
+            continue;
+        };
+        let active = profile.eq_ignore_ascii_case(f.data_profile.trim());
+        for (key, value) in sec.pairs() {
+            let (key, value) = (key.trim(), value.trim());
+            match (Switch::parse(key), opensh_formats::ini::parse_bool(value)) {
+                (Some(s), Some(on)) if s.kind() == SwitchKind::PackOption => {
+                    let name = s.name().to_string();
+                    if active {
+                        f.overrides.insert(name, on);
+                    } else {
+                        f.other_packs
+                            .entry(profile.clone())
+                            .or_default()
+                            .insert(name, on);
+                    }
+                }
+                _ => tracing::warn!(
+                    "settings: [{}] `{key}={value}` is no pack option; kept out",
+                    sec.name
+                ),
+            }
+        }
+    }
+}
+
+/// The `[Fidelity]` section itself ([`read_fidelity`]).
+fn read_fidelity_main(ini: &Ini, f: &mut FidelityOptions) {
     let Some(sec) = ini.section("Fidelity") else {
         return;
     };
@@ -447,32 +513,83 @@ pub fn fidelity(o: &FidelityOptions) -> Fidelity {
     f
 }
 
-/// Whether the game rules page offers `switch` with the data set's `tuning`: every extra;
-/// a pack option only where the active data profile carries its values (the night-vision
-/// factor, the aircraft homing torpedoes' rule).
+/// Whether the Advanced realism page offers `switch` with the data set's `tuning`: every
+/// extra; a pack option only where the active data profile carries its values
+/// (`Tuning::offers`).
 pub fn offered(switch: Switch, tuning: &opensh_sim::tuning::Tuning) -> bool {
-    match switch {
-        Switch::PackNightVisionCut => tuning.night_visibility < 1.0,
-        Switch::PackAirHomingTorpedoes => tuning.air_homing.is_some(),
-        s => s.kind() == SwitchKind::Extra,
+    match switch.kind() {
+        SwitchKind::Extra => true,
+        SwitchKind::PackOption => tuning.offers(switch),
     }
 }
 
-/// The game rules page's switches with the data set's `tuning` ([`offered`]), in the
-/// registry's order, with their lines (`opensh_ui::screens::own::SWITCH_LABELS` and
-/// `SWITCH_NOTES` by the place in the registry) and their default in each profile.
+/// The pack options whose lines are in the Advanced realism page's block
+/// (`opensh_ui::screens::own::PACK_OPTION_LABELS` and `PACK_OPTION_NOTES`, in this order);
+/// every other switch has its lines by its place among the rest of the registry
+/// (`SWITCH_LABELS`, `SWITCH_NOTES`).
+const PACK_OPTION_LINES: [Switch; 19] = [
+    Switch::PackRepairTime,
+    Switch::PackRangeRounding,
+    Switch::PackSnorkelRule,
+    Switch::PackPeriscopeSpeed,
+    Switch::PackHydrophoneBlock,
+    Switch::PackStormReload,
+    Switch::PackFogWarning,
+    Switch::PackDieselOverload,
+    Switch::PackCollisionDamage,
+    Switch::PackOxygen,
+    Switch::PackWeatherRules,
+    Switch::PackTorpedoLaunchFailure,
+    Switch::PackDeckReload,
+    Switch::PackSilentDepthCreep,
+    Switch::PackElectricFloor,
+    Switch::PackRandomStartWeather,
+    Switch::PackRandomSensors,
+    Switch::PackChargePush,
+    Switch::PackWindCutsOrders,
+];
+
+/// The menu lines (label, note) of `switch` (see [`PACK_OPTION_LINES`]).
+pub fn switch_lines(switch: Switch) -> (u32, u32) {
+    use opensh_ui::screens::own::{
+        PACK_OPTION_LABELS, PACK_OPTION_NOTES, SWITCH_LABELS, SWITCH_NOTES,
+    };
+    if let Some(k) = PACK_OPTION_LINES.iter().position(|&s| s == switch) {
+        return (PACK_OPTION_LABELS + k as u32, PACK_OPTION_NOTES + k as u32);
+    }
+    let i = Switch::ALL
+        .iter()
+        .filter(|s| !PACK_OPTION_LINES.contains(s))
+        .position(|&s| s == switch)
+        .unwrap_or(0) as u32;
+    (SWITCH_LABELS + i, SWITCH_NOTES + i)
+}
+
+/// The Advanced realism page's switches with the data set's `tuning` ([`offered`]), in the
+/// registry's order, with their lines ([`switch_lines`]) and their default in each profile:
+/// an extra's by the profile, a pack option's the data profile's shipped state in both
+/// (`Tuning::pack_defaults`).
 pub fn fidelity_page(tuning: &opensh_sim::tuning::Tuning) -> FidelityData {
-    use opensh_ui::screens::own::{SWITCH_LABELS, SWITCH_NOTES};
+    let shipped = tuning.pack_defaults();
     let switches = Switch::ALL
         .iter()
-        .zip(0u32..)
-        .filter(|(s, _)| offered(**s, tuning))
-        .map(|(&s, i)| FidelitySwitch {
-            name: s.name().to_string(),
-            label: SWITCH_LABELS + i,
-            note: SWITCH_NOTES + i,
-            pack_option: s.kind() == SwitchKind::PackOption,
-            defaults: Profile::ALL.map(|p| s.kind().default_in(p)),
+        .filter(|&&s| offered(s, tuning))
+        .map(|&s| {
+            let (label, note) = switch_lines(s);
+            let pack_option = s.kind() == SwitchKind::PackOption;
+            FidelitySwitch {
+                name: s.name().to_string(),
+                label,
+                note,
+                pack_option,
+                defaults: Profile::ALL.map(|p| {
+                    if pack_option {
+                        shipped.get(&s).copied().unwrap_or(false)
+                    } else {
+                        s.kind().default_in(p)
+                    }
+                }),
+            }
         })
         .collect();
     FidelityData { switches }

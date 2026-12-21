@@ -8,13 +8,20 @@ replays (`../game/replays.md`).
 
 The setting has three parts:
 
-- a **profile**, which gives every switch its default;
+- a **profile**, which gives every extra its default;
 - the **escort doctrine**, how escorts hunt;
-- **overrides**: switches set on or off whatever the profile says.
+- **overrides**: switches set on or off whatever their default says.
 
-Systems ask `Fidelity::on(Switch)`: the override if there is one, else the profile's default for
-the switch's kind. Each switch's row below names the system that reads it. The
-escort doctrine is read by the escorts (below).
+Beside them it holds the **pack defaults** (`Fidelity::pack_defaults`): the pack options the
+data profile carries, each with the state the data profile ships it in. They are filled from the
+data set's tuning when a game starts or loads (`opensh::profile::install_tuning`,
+`Tuning::pack_defaults`), never saved, and no part of the setting's equality: the same data
+gives the same defaults.
+
+Systems ask `Fidelity::on(Switch)`: the override if there is one, else the switch's default
+(`Fidelity::default_of`: an extra's by the profile, a pack option's by the pack defaults, off
+where the data profile does not carry it). Each switch's row below names the system that reads
+it. The escort doctrine is read by the escorts (below).
 
 Units never damage or sink themselves, stall or loop in any setting: such behaviour is never
 offered behind a switch (*ours*). Faults that go against what the data says (a misread flag, a
@@ -24,8 +31,8 @@ condition testing the wrong value) are fixed in every setting and never behind a
 
 | Profile | Text name | Switches on by default |
 |---------|-----------|------------------------|
-| Faithful (the default) | `faithful` | none |
-| OpenSH+ | `opensh+` (also `opensh_plus`) | the extras |
+| Faithful (the default) | `faithful` | no extra; the pack options as the data profile ships them |
+| OpenSH+ | `opensh+` (also `opensh_plus`) | the extras; the pack options as the data profile ships them |
 
 Other profile names are refused.
 
@@ -46,7 +53,37 @@ themselves, stalling or circling are the same under both.
 | Kind | Default |
 |------|---------|
 | extra | on only in OpenSH+ (OpenSH's own enhancements) |
-| pack option | off in both profiles unless set (a data set's optional rule) |
+| pack option | the data profile's shipped state in both profiles unless set (a data set's optional rule; off where the data profile does not carry it) |
+
+Bug fixes are no kind: they apply in every setting and never have a switch.
+
+## Pack options
+
+A data set's optional rules are pack options. The data profile's tuning
+(`opensh::profile::load_tuning`, `opensh_sim::tuning::Tuning`; `../game/data-profile.md`)
+keeps the values of every option it carries, read from the data first and the profile's keys
+after, and the state it ships each in (`Tuning::ship`, `PackOptions`): an option is carried
+where its values differ from stock's, and shipped off where the profile's key says so
+(`[DIVING] SnorkelRule`, `[SENSORS] PeriscopeRule`, `[DAMAGE] DieselOverload`,
+`[TORPEDOES] WaveDepthFailure`, the older `[SENSORS] HydrophoneDeafOnSnorkel`) or for every
+set (the night-vision cut and the aircraft's homing torpedoes). The tuning handed over ships
+each option in that state.
+
+`Tuning::with_pack_options(&Fidelity)` applies the player's choices: each carried option takes
+its carried values when on (its override, else the shipped state) and its neutral values when
+off, stock's (`Tuning::default`: repair factor 1, no rounding, no snorkel rule, ...). It runs
+once when a game starts and again after a load (`opensh::profile::install_tuning`, from the
+window's loading, the headless start and a replay's playback), never per tick. The night-vision
+cut and the aircraft's homing torpedoes keep their values in the tuning and are read by their
+systems through `Fidelity::on` while the game runs. With every default the tuning is exactly
+the shipped one, so a game nobody set apart plays as the data profile ships it. Stock carries
+no option.
+
+The profile's other rules stay fixed per data profile: the fixes (the crash dive's tank, the
+radar after high waves), the type depths, the wolfpack eye, the data's own switches in its
+tuning file (the crash dive's keel water, the random crush depth), and the rules outside the
+simulation's tuning (the compression rules, the officers' reports, the living world's
+U-tanker, wolfpack reports and headquarters' replies; `../game/data-profile.md`).
 
 ## Switches
 
@@ -78,8 +115,27 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `generated_mission_preset` | extra | generated battles take OpenSH's own composition: a template's leg in six months, the seats in a line at the chosen range | the multiplayer battle builder (`opensh::net_game::battle`, `opensh_campaign::generated::Composition::of`; `../campaign/generated.md`, "The preset"): off, the search of the campaign's layers (186 days, a spot 100 km or more before the route's end over water deeper than 20 m, the seats 2 to 6 km ahead) |
 | `mission_weather_as_written` | extra | a single mission's weather follows its own change interval and drift limits instead of the seasonal rule | `weather::update` (`sensors-light-weather.md`, Weather, "Rules"): a single mission changes at its file's `WeatherRndInterval` (0: never by itself) and each change stays within the `*Rand` steps of the start, the wind within `WindRand` × 5 m/s (tunable `weather.wind_rand_step`); off, and in campaign patrols, the seasonal intervals and free walk |
 | `transit_compression` | extra | time compression may go above the data's maximum on the navigation map while nothing calls for attention | the game's compression control, not the simulation (`opensh::profile::CompressionLimits::transit`, `opensh::sim_thread`, `opensh::compression_watch::CompressionWatch::transit_ceiling`; `../game/threads.md`, "Time compression"): the levels ×2048, ×4096 and ×8192 above the data's `Maximum`, only with no compression ceiling held and no contact held, cut by every attention rule; off, the levels end at the data's `Maximum`. It changes no outcome (the simulation runs the same ticks at any compression); a fidelity extra, saved and agreed with the others (A?: a plain game setting would serve as well) |
-| `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | `sensors::observer::night_cut`: the player-side observers' visibility × 1 down to `Tuning::night_visibility` (the packs 0.5) as the sun sinks from 0° to −15°; both packs ship it off (`sensors-light-weather.md`, Night-vision cut) |
+| `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | `sensors::observer::night_cut`: the player-side observers' visibility × 1 down to `Tuning::night_visibility` (the packs 0.5) as the sun sinks from 0° to −15°; both packs ship it off (GWX's shipped state taken as off, A?; `sensors-light-weather.md`, Night-vision cut) |
 | `pack_air_homing_torpedoes` | pack option | aircraft carry homing torpedoes from the data set's date | the profile's `[AIRCRAFT]` values (`Tuning::air_homing`: OAE from 1 July 1943, 600 s search, 75 % of the hull; stock and GWX none), which apply only with this option on; OAE ships it off (`aircraft.md`) |
+| `pack_repair_time` | pack option | equipment repairs take the data set's longer times | `Tuning::equipment_repair_factor` (the patch settings file's `Val1`, else `[REPAIR] EquipmentFactor`); off 1 (`damage-control.md`) |
+| `pack_range_rounding` | pack option | the weapons officer's range for the TDC is rounded to steps that grow with the distance | `Tuning::estimate_range` (`[REPORTS] RangeSteps`; `tdc`); off, exact. The officers' spoken reports keep the profile's rounding |
+| `pack_snorkel_rule` | pack option | on the snorkel the telegraph is capped, lower in a wind and closed in a gale | `Tuning::snorkel_wind` (the patch settings file's `Val20`/`Val21`; `depth/trim-snorkel-and-crash-dive.md`); OAE ships it on, GWX off (`[DIVING] SnorkelRule`); off, no cap |
+| `pack_periscope_speed` | pack option | above the data set's speeds the periscope view blurs and the periscopes are lowered | `Tuning::periscope_blur_speed`, `periscope_max_speed` (`Val18`/`Val19`, else `[SENSORS] PeriscopeBlurSpeed`, `PeriscopeMaxSpeed`); OAE ships it on, GWX off (`[SENSORS] PeriscopeRule`); off, never |
+| `pack_hydrophone_block` | pack option | the player's hydrophone hears nothing near the surface or while the diesels drive the boat | `Tuning::hydrophone_block_depth` (`[SENSORS] HydrophoneBlockDepth`; `sensors-periscopes-acoustic.md`); OAE; off, no block |
+| `pack_storm_reload` | pack option | tube reloads stop near the surface in a wind above the boat's storm limit | `Tuning::storm_reload` (`Val24`, else `[TORPEDOES] StormReloadDepth`; `weapons/torpedo-room.md`); off, never held |
+| `pack_fog_warning` | pack option | the watch warns of the heaviest fog setting in or lifting near the surface, and time compression drops | `Tuning::attention` `fog_change`, `fog_change_near_surface` (`[COMPRESSION RULES] FogChange`, `FogChangeNearSurface`; `attention.md`); off, no warning and no fog cap |
+| `pack_diesel_overload` | pack option | diesels run hard may be damaged | `Tuning::diesel_overload` (`Val9`..`Val16`); both packs ship it off (`[DAMAGE] DieselOverload`); off, never |
+| `pack_collision_damage` | pack option | a collision with a ship does the data set's larger hull damage to the boat | `Tuning::boat_collision_factor` (`Val17`, else `[REPAIR] BoatCollisionFactor`: OAE 16, GWX 8); off 1 |
+| `pack_oxygen` | pack option | the crew breathes renewable air and then bottled oxygen instead of the CO2 model | `Tuning::air` (`[AIR]`; `supplies.md`); off, stock's CO2 model |
+| `pack_weather_rules` | pack option | the weather changes by the data set's own rules | `Tuning::weather` (but its wind rates, the environment data's) and `polar_wind_floor` (`[WEATHER]`; `sensors-light-weather.md`, Weather); off, the seasonal rule |
+| `pack_torpedo_launch_failure` | pack option | a torpedo set shallow in a seaway fails at firing, with the data set's failure rates | `Tuning::torpedo.wave_depth_failure` (carried with the patch settings file's failure periods; OAE ships it on, GWX off, `[TORPEDOES] WaveDepthFailure`); off, no failure at firing |
+| `pack_deck_reload` | pack option | deck-container reloads hold the speed down, keep the boat from diving and take time to secure after a crash dive | `Tuning::external_reload`, `dive_waits_for_transfer` (`[TORPEDOES]`; `weapons/torpedo-room.md`); off, none of it |
+| `pack_silent_depth_creep` | pack option | rigged for silent running deep, the ordered depth slowly creeps down | `Tuning::silent_depth_creep`, `silent_creep_depth` (`[DIVING]`); OAE; off, no creep |
+| `pack_electric_floor` | pack option | the electric motors draw a least power from the battery while the screws turn | `Tuning::electric_floor_kw` (`[BATTERY] ElectricFloorKw`, 22 kW in both packs); off 0 |
+| `pack_random_start_weather` | pack option | a campaign patrol starts in a random weather of its region | `Tuning::random_start_weather` (`[WEATHER] RandomStart`; OAE); off, the campaign layer's |
+| `pack_random_sensors` | pack option | the enemy's sonar and hydrophone ranges and the thermal layer's depth vary per patrol | `Tuning::sensor_factors` `random_sonar`, `random_thermocline` (`[SENSORS] RandomSonar`, `RandomThermocline`; OAE); off 0 |
+| `pack_charge_push` | pack option | a near depth charge pushes the boat off her depth | `Tuning::charge_push` (`[DIVING] ChargePush`; GWX 3 m); off 0 |
+| `pack_wind_cuts_orders` | pack option | the wind cuts the ordered speed of computer-controlled ships and boats | `Tuning::wind_cuts_orders` (`[WEATHER] WindCutsOrders`; GWX); off, never |
 
 ## Setting it
 
@@ -90,8 +146,9 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 - A run's trace header lists the profile, the doctrine, every switch's state and the overrides
   (`../game/running.md`, "Trace").
 - The window: the player chooses the profile (Faithful or OpenSH+), the escort doctrine
-  (Faithful or Hard escorts) and per-switch overrides on the options' Game rules page; it is
-  kept in the settings file's `[Fidelity]` (`../game/settings.md`, "Game rules"). The page
+  (Faithful or Hard escorts) and per-switch overrides on the options' Advanced realism page
+  (`../game/front-end.md`); it is kept in the settings file's `[Fidelity]`, the pack options
+  per data profile in `[Fidelity.<profile>]` (`../game/settings.md`, "Game rules"). The page
   offers every extra and the pack options only where the active data profile carries their
   values. New single missions, academy courses and career patrols start with it; a running
   game keeps the setting it started with, and a loaded save or replay its own.
@@ -103,12 +160,22 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 
 The `sim` section's `fidelity` member: `{"profile": "opensh+", "escorts": "hard",
 "overrides": {"air_costs": false}}`. A save without the member loads as the default (Faithful,
-faithful escorts, no overrides); a save naming an unknown profile or switch is refused.
+faithful escorts, no overrides); a save naming an unknown profile or switch is refused. The
+pack defaults are not saved: the load fills them from the data set's tuning again (the save's
+data profile check guarantees the same data).
 
 ## Tests
 
 `fidelity.rs` unit tests (each kind's default in both profiles, overrides, names parsed and
-printed, unknown names refused, the saved form);
+printed, unknown names refused, the saved form, the pack defaults);
+`tuning.rs` unit tests (`each_pack_option_off_gives_the_neutral_tuning`,
+`shipped_state_is_the_default_and_overrides_turn_options_on_and_off`,
+`stock_carries_no_option`); `opensh` `profile/tests.rs`
+`pack_options_default_to_each_profiles_shipped_state` (the built-in profiles: the defaults
+give the shipped tuning in both profiles); `menu.rs`
+`a_new_games_pack_options_apply_at_the_start_and_after_a_load`; real data
+`real_profile_tuning` (per set the defaults are the shipped state, a save round trip with an
+override);
 `save/tests.rs` `fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults`;
 `asw/doctrine.rs` `each_doctrine_has_its_table`; the settings file, the Game rules page, a
 new game's save and the lobby (`../game/settings.md`, "Game rules";
