@@ -49,6 +49,7 @@ mod real_deck_cargo;
 mod real_electronics;
 mod real_fire;
 mod real_fittings;
+mod real_fixes;
 mod real_gunfire;
 mod real_gunfire_lay;
 mod real_handling;

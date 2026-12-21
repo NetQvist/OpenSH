@@ -5,6 +5,7 @@
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
 mod real_data_effects;
+mod real_fixes;
 mod real_hull_marks;
 mod real_hull_profile;
 mod real_prop_wash;

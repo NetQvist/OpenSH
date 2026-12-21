@@ -121,6 +121,23 @@
   one-shot upload) and is freed on release;
   headless stills of a campaign start off Lorient from the bridge and outside
   (`tools/local/game/land_harbour_*.jpg`, frame times printed).
+- Faults OpenSH must never have, one test each, named after the rule it holds
+  (`fixes.md` names each in its row): `tests/it/real_fixes.rs` (`#[ignore]`, every set
+  present) in three crates. `opensh-sim`: gun crews at fire at will spare friendly and
+  neutral units, the deck gun is offered a surfaced enemy boat, the aft torpedo room's
+  men and the damage-control team take their room's hits, medal hit points last, the
+  wounded go to the bunks while fatigue is held, a sinking ship's stopped screws fall
+  silent on the hydrophone, lock and engage on a lapsed contact do nothing. `opensh`:
+  Engage mans the guns, a gun lock on an aircraft goes to the flak, an escort's pings are
+  heard from one pinger, lookouts turn at their rate after a load and take a contact
+  ahead, the TDC with an empty tube, "moving away" only for a stern aspect, the
+  shallow-water look-ahead on the set's own relief, a one-frame click on the telegraph,
+  collisions and groundings start the rooms' reactions, no bell for an ignored crash dive,
+  the external camera's held contacts. `opensh-fxdata`: the ship fires' wind share and the
+  bow spray's speed window; how the renderer applies them is held by `opensh-render`'s
+  `effects::data_effect::tests` and `effects::hull_spray::tests`. A test marked
+  `#[ignore = "fault: ..."]` holds a rule OpenSH does not keep yet; the reason names what
+  goes wrong. Run with `--profile realtest --test it -- --ignored real_fixes`.
 
 ## Soak
 

@@ -246,3 +246,24 @@ fn a_convoy_costs_a_few_sprites_a_ship() {
     // Every far ship keeps a visible bright spot at its stem.
     assert!(g.iter().flatten().filter(|p| p.pos.x > 900.0).count() >= 40);
 }
+
+/// The bow's spray grows over its speed window: just above the window's low end it is
+/// thrown but faint, at the top full.
+#[test]
+fn the_bow_spray_is_faint_at_the_low_end_of_its_window_and_full_at_the_top() {
+    let cam = Vec3::new(40.0, 5.0, -30.0);
+    let mean_opacity = |speed: f32| {
+        let (g, c) = run(&[hull(speed, 0.0, WakeKind::Hull)], 50.0, cam);
+        assert!(c.particles > 0, "{speed} m/s: no spray");
+        let all: Vec<&Particle> = g.iter().flatten().collect();
+        all.iter().map(|p| p.opacity).sum::<f32>() / all.len() as f32
+    };
+    // The window is 2..5 m/s; the low end's opacity scale 0.2.
+    let low = mean_opacity(2.2);
+    let mid = mean_opacity(3.5);
+    let top = mean_opacity(5.0);
+    assert!(low < mid && mid < top, "{low} {mid} {top}");
+    assert!(low < 0.5 * top, "{low} {top}");
+    // Past the window's top it stays full.
+    assert!((mean_opacity(8.0) - top).abs() <= 0.05 * top);
+}

@@ -576,3 +576,49 @@ fn a_fire_s_unflagged_generators_keep_their_density() {
     assert!(fire(&flagged, 0.2) < all / 2);
     assert_eq!(fire(&whole, 0.2), all);
 }
+
+/// A ship fire's smoke leans the way the wind blows, whichever way that is, and stands up
+/// in a calm: its mean is carried along the wind, little across it.
+#[test]
+fn a_ship_fire_drifts_with_the_wind_whichever_way_it_blows() {
+    let effect = big_fire();
+    let lean = |wind: Vec3| -> Vec3 {
+        let mut out = Vec::new();
+        emit_fire(
+            &DataEffects::default(),
+            &effect,
+            FireEmit {
+                origin: Vec3::new(0.0, 10.0, 0.0),
+                velocity: Vec3::ZERO,
+                spread: 8.0,
+                intensity: 1.0,
+                time: 300.0,
+                max_age: f32::INFINITY,
+                seed: 1,
+                density: 1.0,
+                wind,
+                out_for: 0.0,
+                smoke_share: 1.0,
+            },
+            &mut out,
+        );
+        let smoke: Vec<&Particle> = out.iter().filter(|p| p.albedo != Vec3::ZERO).collect();
+        assert!(!smoke.is_empty());
+        let mean = smoke.iter().map(|p| p.pos).sum::<Vec3>() / smoke.len() as f32;
+        Vec3::new(mean.x, 0.0, mean.z)
+    };
+    let calm = lean(Vec3::ZERO);
+    for wind in [
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(-4.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 4.0),
+        Vec3::new(0.0, 0.0, -4.0),
+        Vec3::new(2.8, 0.0, -2.8),
+    ] {
+        let d = lean(wind) - calm;
+        let along = d.dot(wind.normalize());
+        let across = (d - wind.normalize() * along).length();
+        assert!(along > 5.0, "wind {wind}: carried {along} m along it");
+        assert!(across < 0.5 * along, "wind {wind}: {across} m across it");
+    }
+}
