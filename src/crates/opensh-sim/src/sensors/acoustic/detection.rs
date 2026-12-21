@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::broad::{IdSet, SweepIndex};
+use crate::sensors::blocking::Screens;
 use crate::sensors::rows::Rows;
 use crate::sensors::table::step;
 use crate::weather::local_sea;
@@ -59,6 +60,8 @@ pub(super) struct Hearing<'a> {
     /// Each hunting unit's memory of its boat (`asw::escort::memory`), for regaining it
     /// near the old spot.
     memory: &'a [Option<crate::asw::escort::Memory>],
+    /// The hulls that hide others from the player's sets.
+    screens: &'a Screens,
 }
 
 /// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
@@ -133,8 +136,13 @@ impl Near {
     }
 }
 
-/// The per-tick precompute of [`update`], filling the buffers of `buf`.
-pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hearing<'a> {
+/// The per-tick precompute of [`update`], filling the buffers of `buf`; `screens`: the hulls
+/// that hide others from the player's sensors this tick.
+pub(super) fn hearing<'a>(
+    state: &SimState,
+    buf: &'a mut AcousticScratch,
+    screens: &'a Screens,
+) -> Hearing<'a> {
     let tick = state.tick;
     let n = state.units.len();
     let mut env = state.sensors.environment;
@@ -210,6 +218,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         shares: &buf.shares,
         rounds: &buf.rounds,
         memory: &buf.memory,
+        screens,
     }
 }
 
@@ -346,6 +355,12 @@ impl Listener {
     fn waves(&self) -> f64 {
         crate::sensors::detect::wave_figure_of(self.env.sea_state)
     }
+
+    /// The hulls that hide others from the player's sets, with the height above the sea of
+    /// the sets at her keel (`None`: an enemy's sets, from which no hull hides anything).
+    fn screens<'a>(&self, h: &Hearing<'a>) -> Option<(&'a Screens, f64)> {
+        (!h.ai[self.o]).then_some((h.screens, -self.okeel))
+    }
 }
 
 /// A sweeping set's beam turns only while its part's health is above this (damaged less than 60 %).
@@ -366,7 +381,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.sensors.acoustic.impairment.expire(tick);
     // The player boats' hydrophone block: this tick's cause, before anyone listens.
     super::block::note_blocks(state);
-    let h = hearing(state, &mut buf);
+    let screens = std::mem::take(&mut state.scratch.visual.screens);
+    let h = hearing(state, &mut buf, &screens);
     // Only the units in play make a target (every other row is `None`), in id order.
     near.index.rebuild(h.play.iter().filter_map(|&id| {
         let (b, ..) = h.targets[id.index()].as_ref()?;
@@ -383,6 +399,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     buf.others = others;
     buf.near = near;
     buf.stirred = stirred;
+    state.scratch.visual.screens = screens;
     state.scratch.acoustic = buf;
 }
 
@@ -527,7 +544,6 @@ fn fill_others(state: &SimState, h: &Hearing, o: usize, listens: bool, others: &
     }
     others.seen.sort_unstable();
     others.seen.dedup();
-    let side = state.units[o].side;
     others.lures.extend(
         state
             .sensors
@@ -535,12 +551,7 @@ fn fill_others(state: &SimState, h: &Hearing, o: usize, listens: bool, others: &
             .decoys()
             .iter()
             .enumerate()
-            .filter(|(_, d)| {
-                state
-                    .units
-                    .get(d.owner.index())
-                    .is_some_and(|u| hostile(side, u.side))
-            })
+            .filter(|(_, d)| crate::asw::hostile_units(state, observer, d.owner))
             .map(|(k, _)| k),
     );
 }
@@ -703,6 +714,7 @@ pub(super) fn hydrophone_pass(
             // Another sensor of the ship holds the target: ×200.
             helped: h.ai[o] && ears.helped(acoustic.sonar.get(o, t), t),
             slip_key: 0,
+            screens: l.screens(h),
         };
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -864,6 +876,7 @@ pub(super) fn sonar_pass(
             // Another sensor of the ship holds the target: ×200.
             helped: h.ai[o] && ears.helped(acoustic.hydro.get(o, t), t),
             slip_key: 0,
+            screens: l.screens(h),
         };
         step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -957,6 +970,7 @@ fn decoy_pass(
             slip: Some(cfg.sonar_decay / total),
             helped: false,
             slip_key: crate::rng::Stream::DecoyEcho.salt() ^ u64::from(d.id),
+            screens: None,
         };
         let track = acoustic.decoy_echoes.track_mut(o as u32, d.id, boat as u32);
         track_step(track, det, &look);
@@ -1034,11 +1048,23 @@ pub(super) struct StepLook<'a> {
     /// look at a unit, the look's [`kind`](Self::kind) for a look at a decoy's echo (so an
     /// echo slips on its own draw, not with the sonar's track of the boat that let it go).
     pub(super) slip_key: u64,
+    /// The hulls that may hide the target from the player's set, and the set's height above
+    /// the sea (m; [`Listener::screens`]).
+    pub(super) screens: Option<(&'a Screens, f64)>,
+}
+
+impl StepLook<'_> {
+    /// Whether other hulls hide the target from the set.
+    fn hidden(&self) -> bool {
+        self.screens
+            .is_some_and(|(s, height)| s.hide(self.observer, height, self.target))
+    }
 }
 
 /// Advances one track with a look (rate per second, position, velocity; `None` outside
-/// the set's limits): a draw against the look's chance (`detect::look_chance`); returns
-/// true when the contact is gained this tick.
+/// the set's limits): a draw against the look's chance (`detect::look_chance`), lost when
+/// other hulls hide the target from the player's set; returns true when the contact is
+/// gained this tick.
 pub(super) fn track_step(
     track: &mut Track,
     det: Option<(f64, DVec3, DVec3)>,
@@ -1095,6 +1121,7 @@ pub(super) fn track_step(
     if let Some((_, position, velocity)) = det
         && chance > 0.0
         && detect::draw(look.seed, tick, look.observer, look.target, look.kind) < chance
+        && !look.hidden()
     {
         track.last_seen = tick;
         track.last_position = position;
@@ -1164,6 +1191,7 @@ mod tests {
                 slip: None,
                 helped,
                 slip_key: 0,
+                screens: None,
             };
             let mut track = Track::default();
             if track_step(&mut track, Some((rate, DVec3::ZERO, DVec3::ZERO)), &look) {

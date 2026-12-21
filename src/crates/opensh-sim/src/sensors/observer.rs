@@ -35,12 +35,15 @@ pub(super) fn observe(
             Some(track) => track,
             None => fresh.insert(Track::default()),
         };
-        // A held contact in sight between its re-evaluations (and an enemy eye's between
-        // its rounds) stays in sight.
-        let kept = track.held
-            && track.in_view
-            && eye_terms.is_some()
-            && (waiting || !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS));
+        // A held contact in sight stays in sight between the looks at it: an enemy eye's
+        // between its rounds (at every round it looks again), the watch's between its
+        // re-evaluations.
+        let between_looks = if ob.ai_observer {
+            waiting
+        } else {
+            !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS)
+        };
+        let kept = track.held && track.in_view && eye_terms.is_some() && between_looks;
         if kept {
             track.last_seen = tick;
             track.last_position = tb.position;
@@ -78,8 +81,8 @@ struct Observer<'a> {
     unlimited: bool,
     observer_visibility: Option<f64>,
     observer_sea: f64,
-    /// The eye's band (m): its set's range; an enemy ship's or boat's own record's, with
-    /// the lowest target top it sees and its own sensitivity (`sight::ai_eye`).
+    /// The eye's band (m): its set's range; an enemy unit's own record's, with the lowest
+    /// target top it sees and its own sensitivity (`sight::ai_eye`).
     cap: f64,
     min_range: f64,
     min_height: f64,
@@ -126,8 +129,8 @@ impl<'a> Observer<'a> {
         let aircraft_observer = info.kind == UnitKind::Aircraft;
         let ai_observer = !info.player;
         let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(observer);
-        // An enemy ship or boat sees with the visual record its `.sns` links.
-        let own_eye = (ai_observer && !aircraft_observer).then(|| ai_eye(state, observer));
+        // An enemy ship, boat or aircraft sees with the visual record its `.sns` links.
+        let own_eye = ai_observer.then(|| ai_eye(state, observer));
         let eye = match state.damage.hull(observer) {
             // A unit out of play looks at nothing: its contacts fade as out of sight
             // (`detail`).
@@ -450,7 +453,9 @@ fn follow(
         };
         detect::look_chance(rate, known, round)
     });
-    let seen = chance > 0.0 && detect::draw(seed, tick, observer, target, detect::VISUAL) < chance;
+    let seen = chance > 0.0
+        && detect::draw(seed, tick, observer, target, detect::VISUAL) < chance
+        && !hidden(look, ob, target);
     if seen {
         track.in_view = true;
         track.last_seen = tick;
@@ -465,6 +470,12 @@ fn follow(
             });
         }
         return;
+    }
+    // An enemy eye last caught a contact it kept in view at the round before this one: its
+    // grace counts from there, as every enemy sensor's does.
+    if let Some(length) = ob.round.filter(|_| track.held && track.in_view) {
+        let caught = Tick(tick.0.saturating_sub(detect::round_ticks(length)));
+        track.last_seen = track.last_seen.min(caught);
     }
     track.in_view = false;
     match in_sight {
@@ -488,6 +499,16 @@ fn follow(
             kind: SimEventKind::ContactLost { observer, target },
         });
     }
+}
+
+/// Whether other hulls hide `target` from the player's watch (`blocking::Screens`; an enemy
+/// eye's own test is part of its rate, [`sighting`]). A contact hidden this way is not
+/// renewed: it stays for the time the watch keeps one out of sight.
+fn hidden(look: &Look, ob: &Observer, target: UnitId) -> bool {
+    !ob.ai_observer
+        && ob
+            .eye
+            .is_some_and(|height| look.screens.hide(ob.observer, height, target))
 }
 
 /// [`observe`] for the consecutive observers from `first` (rows `rows`, non-idle sets

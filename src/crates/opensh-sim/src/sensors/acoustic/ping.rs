@@ -170,7 +170,12 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     let (ship, boat) = (UnitId(look.listener), UnitId(look.target));
     let (o, p) = (ship.index(), boat.index());
     let (su, bu) = (state.units.get(o)?, state.units.get(p)?);
-    if !su.alive || !bu.alive || su.removed || bu.removed || su.player || !hostile(su.side, bu.side)
+    if !su.alive
+        || !bu.alive
+        || su.removed
+        || bu.removed
+        || su.player
+        || !crate::asw::hostile_units(state, ship, boat)
     {
         return None;
     }

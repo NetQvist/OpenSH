@@ -867,7 +867,11 @@ fn scan(
             t,
             crate::rng::Stream::RadarBeam.salt() ^ u64::from(id.0),
         );
-        if draw < set.prob_in_beam.clamp(0.0, 1.0) {
+        // A ship or boat behind other hulls gives the player's set no echo.
+        let hidden = || {
+            state.units[id.index()].player && state.scratch.visual.screens.hide(id, look.aerial, t)
+        };
+        if draw < set.prob_in_beam.clamp(0.0, 1.0) && !hidden() {
             echoes.push((t, tb.position, tb.forward() * tb.speed));
         }
     }

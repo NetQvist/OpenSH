@@ -209,6 +209,59 @@ fn real_units_wolfpack_eye() {
     }
 }
 
+/// Every aircraft class sees with the visual record its own `.sns` links: stock's all with the
+/// shared one (8 km), OAE's nearly all with the aircraft's own (16 km, from the surface up,
+/// where the shared one gives 9 km from 0.1 m), GWX's with the shared one (17 km) but one
+/// torpedo bomber's (30 km). A class whose `.sns` links none gets the default eyes, one
+/// without a `.sns` the shared ones.
+#[test]
+#[ignore]
+fn real_units_aircraft_eyes() {
+    use opensh_sim::asw::AswLibrary;
+    use opensh_sim::asw::data::EyeFit;
+    use std::collections::BTreeMap;
+
+    for (label, vfs) in data_sets() {
+        let lib = AswLibrary::load(&vfs);
+        let catalog = UnitCatalog::build(&vfs);
+        // Classes by record: its name, range and lowest target top (m).
+        let mut eyes: BTreeMap<(String, i64, String), usize> = BTreeMap::new();
+        for e in catalog.entries() {
+            if e.kind != UnitKind::Aircraft {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let EyeFit::Own(eye) = lib.fit(&vfs, &class, 19430601).eye else {
+                let sns = opensh_vfs::sibling(&class.model, "sns");
+                assert!(!vfs.exists(&sns), "{label}: {} has no eyes", e.class_name);
+                continue;
+            };
+            let low = format!("{:.1}", eye.min_height);
+            *eyes
+                .entry((eye.name.clone(), eye.band.1 as i64, low))
+                .or_default() += 1;
+        }
+        println!("{label}: {eyes:?}");
+        let with = |range: i64, low: &str| -> usize {
+            eyes.iter()
+                .filter(|((_, r, l), _)| *r == range && l == low)
+                .map(|(_, n)| n)
+                .sum()
+        };
+        let all: usize = eyes.values().sum();
+        match label {
+            "stock" => assert_eq!(with(8000, "0.0"), all),
+            "oae" => assert!(with(16_000, "0.0") > all / 2, "{eyes:?}"),
+            _ => {
+                assert!(with(17_000, "0.1") > all / 2, "{eyes:?}");
+                assert_eq!(with(30_000, "0.0"), 1, "{eyes:?}");
+            }
+        }
+    }
+}
+
 /// Every aircraft class mounts the guns of its own `.sim`: each `wpn_Cannon` there is one of
 /// its fitted guns, by the node it targets. In OAE this includes the ventral turret of the
 /// aircraft whose gun block declares a total two bytes past its chunk (bounded by the chunk

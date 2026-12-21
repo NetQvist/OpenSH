@@ -10,6 +10,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.visual);
     let brute = state.scratch.brute_force;
     let terms = visual_terms(state, events, &mut scratch, tick, n);
+    // The hulls that hide others from the player's sensors, for every pass of this tick.
+    scratch.screens.note(state, &scratch.play);
     // The player boats' tracks as they stand before the passes, for the terrain filter.
     let mut terrain = std::mem::take(&mut scratch.terrain);
     terrain.note_eyes(state);
@@ -67,11 +69,11 @@ pub fn begin_rounds(state: &mut SimState) {
     state.scratch.visual.due = due;
 }
 
-/// Whether a live hostile unit lies within the widest band of `id`'s sensors: its eyes,
-/// hydrophone, sonar and radar.
+/// Whether a live unit hostile to `id` (`asw::hostile_units`: for a neutral, a boat that
+/// attacked neutrals) lies within the widest band of its sensors: its eyes, hydrophone,
+/// sonar and radar.
 fn hostile_in_band(state: &SimState, id: UnitId) -> bool {
     let i = id.index();
-    let me = &state.units[i];
     let eyes = unit_eye_cap(state, id, false);
     let a = &state.sensors.acoustic;
     let widest = eyes
@@ -89,10 +91,14 @@ fn hostile_in_band(state: &SimState, id: UnitId) -> bool {
     let at = state.bodies[i].position;
     state.live_ids().any(|t| {
         let u = &state.units[t.index()];
-        t != id && u.alive && u.kind != UnitKind::Torpedo && acoustic::hostile(me.side, u.side) && {
-            let d = state.bodies[t.index()].position - at;
-            d.x * d.x + d.z * d.z <= widest * widest
-        }
+        t != id
+            && u.alive
+            && u.kind != UnitKind::Torpedo
+            && crate::asw::hostile_units(state, id, t)
+            && {
+                let d = state.bodies[t.index()].position - at;
+                d.x * d.x + d.z * d.z <= widest * widest
+            }
     })
 }
 
@@ -299,6 +305,7 @@ fn visual_passes(
         index,
         visit,
         lanes,
+        screens,
         ..
     } = scratch;
     let VisualTerms {
@@ -354,6 +361,7 @@ fn visual_passes(
         shown,
         velocities,
         index,
+        screens,
     };
     let (rows, busy) = tracks.rows_mut();
     if blocks <= 1 {

@@ -1,9 +1,12 @@
-//! Hulls block the enemy's eyes: another hull standing between an enemy eye and the boat
-//! blanks that eye's look
-//! for the round when it screens the whole sight corridor across the line of sight and its
-//! top stands above the line from just over the observer's top to the boat's top. Radar,
-//! hydrophone and sonar are not blocked. Part of [`super`]; model in
-//! `documentation/simulation/sensors.md`, "Hulls block sight".
+//! Hulls block the look along a line. Part of [`super`]; model in
+//! `documentation/simulation/sensors.md`, "Hulls block sight" and "Hulls hide contacts".
+//!
+//! - The enemy's eyes ([`blocked`]): another hull standing between an enemy eye and the boat
+//!   blanks that eye's look for the round when it screens the whole sight corridor across the
+//!   line of sight and its top stands above the line from just over the observer's top to the
+//!   boat's top. The enemy's radar, hydrophone and sonar are not blocked.
+//! - The player's sensors ([`Screens`]): a ship or boat whose whole outline stands behind
+//!   other, taller hulls is not caught by any of them.
 
 use super::*;
 
@@ -49,27 +52,137 @@ impl BlockHull {
 /// enough), distances from the hulls' centres; and its top stands above the straight line from
 /// [`SIGHT_ABOVE_TOP`] over the observer's top to the target's top at its distance.
 pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull, margin: f64) -> bool {
-    let (dx, dz) = (target.x - observer.x, target.z - observer.z);
-    let distance = dx.hypot(dz);
-    if distance <= BLOCK_NEAR {
+    let Some(line) = Line::between(observer, target) else {
         return false;
-    }
-    let (ux, uz) = (dx / distance, dz / distance);
-    let (bx, bz) = (blocker.x - observer.x, blocker.z - observer.z);
-    let along = bx * ux + bz * uz;
-    if along <= BLOCK_NEAR || along >= distance {
+    };
+    let Some((k, offset)) = line.place(blocker) else {
         return false;
-    }
-    let offset = (bx * uz - bz * ux).abs();
-    let los = dx.atan2(-dz);
-    let k = along / distance;
-    let near = observer.seen_length(los, margin);
-    let corridor = near + (target.seen_length(los, 0.0) - near) * k;
-    if 0.5 * blocker.seen_length(los, 0.0) - offset < 0.5 * corridor {
+    };
+    let near = observer.seen_length(line.los, margin);
+    let corridor = near + (target.seen_length(line.los, 0.0) - near) * k;
+    if 0.5 * blocker.seen_length(line.los, 0.0) - offset.abs() < 0.5 * corridor {
         return false;
     }
     let from = observer.top + SIGHT_ABOVE_TOP;
     blocker.top > from + (target.top - from) * k
+}
+
+/// The line of sight from one hull's centre to another's.
+struct Line {
+    from: (f64, f64),
+    /// Its direction (unit vector) and length (m).
+    along: (f64, f64),
+    length: f64,
+    /// Its compass bearing.
+    los: f64,
+}
+
+impl Line {
+    /// The line from `a` to `b` (`None`: no more than [`BLOCK_NEAR`] apart).
+    fn between(a: &BlockHull, b: &BlockHull) -> Option<Self> {
+        let (dx, dz) = (b.x - a.x, b.z - a.z);
+        let length = dx.hypot(dz);
+        (length > BLOCK_NEAR).then(|| Self {
+            from: (a.x, a.z),
+            along: (dx / length, dz / length),
+            length,
+            los: dx.atan2(-dz),
+        })
+    }
+
+    /// Where `hull`'s centre stands beside the line: the share of the way to its end and the
+    /// distance across it (m, signed by the side); `None` when it stands no more than
+    /// [`BLOCK_NEAR`] out or not short of the end.
+    fn place(&self, hull: &BlockHull) -> Option<(f64, f64)> {
+        let (bx, bz) = (hull.x - self.from.0, hull.z - self.from.1);
+        let (ux, uz) = self.along;
+        let along = bx * ux + bz * uz;
+        (along > BLOCK_NEAR && along < self.length)
+            .then(|| (along / self.length, bx * uz - bz * ux))
+    }
+}
+
+/// The hulls that hide ships and boats from the player's sensors this tick: every live ship
+/// and submarine in play, in id order (an aircraft neither hides nor is hidden). Empty
+/// without a player's boat and with `RealisticSensors` off, when nothing is hidden. Noted
+/// once a tick before the passes; nothing saved.
+#[derive(Debug, Default)]
+pub(crate) struct Screens {
+    hulls: Vec<(UnitId, BlockHull)>,
+}
+
+impl Screens {
+    /// Notes the hulls of the units in play `play` (in id order).
+    pub(super) fn note(&mut self, state: &SimState, play: &[UnitId]) {
+        self.hulls.clear();
+        let looks = |id: UnitId| state.units[id.index()].alive;
+        if !state.realism.realistic_sensors || !state.players().any(looks) {
+            return;
+        }
+        self.hulls.extend(play.iter().filter_map(|&id| {
+            let info = &state.units[id.index()];
+            let stands = info.alive
+                && matches!(info.kind, UnitKind::Ship | UnitKind::Submarine)
+                && is_contact(&state.class_of(id).params);
+            stands
+                .then(|| hull_of(state, id))
+                .flatten()
+                .map(|h| (id, h))
+        }));
+    }
+
+    fn hull(&self, id: UnitId) -> Option<&BlockHull> {
+        let i = self.hulls.binary_search_by_key(&id.0, |(u, _)| u.0).ok()?;
+        Some(&self.hulls[i].1)
+    }
+
+    /// Whether other hulls hide `target` from a sensor of the player's unit `observer` that
+    /// stands `height` m above the sea (below it: negative): seen from the sensor, hulls
+    /// between the two whose tops stand above the line to the target's top cover its outline
+    /// (its seen length, [`BlockHull::seen_length`]) from edge to edge. One hull may cover
+    /// all of it or several a part each; the order they are taken in plays no part.
+    pub(super) fn hide(&self, observer: UnitId, height: f64, target: UnitId) -> bool {
+        let (Some(o), Some(t)) = (self.hull(observer), self.hull(target)) else {
+            return false;
+        };
+        let Some(line) = Line::between(o, t) else {
+            return false;
+        };
+        // What is left of the outline (m across the line at the target).
+        let half = 0.5 * t.seen_length(line.los, 0.0);
+        let (mut left, mut right) = (-half, half);
+        loop {
+            let mut covered = false;
+            for (id, hull) in &self.hulls {
+                if *id == observer || *id == target {
+                    continue;
+                }
+                let Some((k, offset)) = line.place(hull) else {
+                    continue;
+                };
+                // Too far aside at any heading, or too low.
+                if offset.abs() > 0.5 * hull.length.max(hull.beam) + half * k
+                    || hull.top <= height + (t.top - height) * k
+                {
+                    continue;
+                }
+                let reach = 0.5 * hull.seen_length(line.los, 0.0);
+                let (from, to) = ((offset - reach) / k, (offset + reach) / k);
+                // A hull over an edge takes the outline back to its own; over both, all of it.
+                match (from <= left && to > left, to >= right && from < right) {
+                    (true, true) => return true,
+                    (true, false) => left = to,
+                    (false, true) => right = from,
+                    (false, false) => continue,
+                }
+                covered = true;
+            }
+            // Another round while an edge moved: a hull already passed may go on from there.
+            if !covered {
+                return false;
+            }
+        }
+    }
 }
 
 /// A unit's hull for [`blocks`] (`None` without a hull profile): its top the model's
@@ -163,5 +276,61 @@ mod tests {
         assert!(!blocks(&observer, &boat, &beyond, CORRIDOR_MARGIN));
         // A narrower corridor (the tunable lowered): end-on near the escort now covers it.
         assert!(blocks(&observer, &boat, &near_end, 0.0));
+    }
+
+    /// The player's boat (unit 0, 5 m eye at the origin) looking 4 km north at a 120 m ship
+    /// beam-on (unit 1, 20 m tall) past `between`; whether they hide her.
+    fn hides(between: &[BlockHull]) -> bool {
+        let mut hulls = vec![
+            (UnitId(0), hull(0.0, 0.0, 90.0, 67.0, 6.0, 5.0)),
+            (UnitId(1), hull(0.0, -4000.0, 90.0, 120.0, 16.0, 20.0)),
+        ];
+        hulls.extend((2..).map(UnitId).zip(between.iter().copied()));
+        Screens { hulls }.hide(UnitId(0), 5.0, UnitId(1))
+    }
+
+    #[test]
+    fn a_ship_behind_another_hull_is_hidden_while_all_of_her_is_covered() {
+        assert!(!hides(&[]), "nothing between");
+        // Half way out she needs 60 m of hull, and more than 12.5 m of height.
+        let mid = |x: f64, heading: f64, length: f64, top: f64| {
+            hull(x, -2000.0, heading, length, 10.0, top)
+        };
+        assert!(hides(&[mid(0.0, 90.0, 70.0, 15.0)]));
+        assert!(!hides(&[mid(0.0, 0.0, 70.0, 15.0)]), "end-on: 10 m wide");
+        assert!(!hides(&[mid(20.0, 90.0, 70.0, 15.0)]), "one end shows");
+        assert!(!hides(&[mid(0.0, 90.0, 70.0, 12.0)]), "seen over her");
+        // Beyond her, or as near as the boat's own side, a hull hides nothing.
+        assert!(!hides(&[hull(0.0, -4100.0, 90.0, 300.0, 20.0, 40.0)]));
+        assert!(!hides(&[hull(0.0, -0.5, 90.0, 300.0, 20.0, 40.0)]));
+    }
+
+    #[test]
+    fn several_hulls_hide_a_ship_together_in_any_order() {
+        let part = |x: f64| hull(x, -2000.0, 90.0, 30.0, 10.0, 15.0);
+        let (a, b, c) = (part(-22.0), part(0.0), part(22.0));
+        for order in [[a, b, c], [b, a, c], [c, a, b], [b, c, a]] {
+            assert!(hides(&order), "{order:?}");
+        }
+        assert!(
+            !hides(&[a, c]),
+            "a gap in the middle leaves her edges only covered"
+        );
+        assert!(!hides(&[a, b]));
+    }
+
+    #[test]
+    fn aircraft_neither_hide_nor_are_hidden() {
+        // A unit without a noted hull (an aircraft) is never hidden, nor is anything when no
+        // hull was noted (no realistic sensors).
+        let wall = hull(0.0, -2000.0, 90.0, 300.0, 20.0, 40.0);
+        let screens = Screens {
+            hulls: vec![
+                (UnitId(0), hull(0.0, 0.0, 90.0, 67.0, 6.0, 5.0)),
+                (UnitId(2), wall),
+            ],
+        };
+        assert!(!screens.hide(UnitId(0), 5.0, UnitId(7)));
+        assert!(!Screens::default().hide(UnitId(0), 5.0, UnitId(1)));
     }
 }

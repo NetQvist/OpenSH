@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::air::{RadarSet, radar_range};
-use crate::sensors::acoustic::{Fix, hostile};
+use crate::sensors::acoustic::Fix;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -102,7 +102,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         seen.clear();
         for t in state.live_ids() {
             let ti = &state.units[t.index()];
-            if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
+            if !ti.alive || ti.kind != UnitKind::Submarine || !super::hostile_units(state, me, t) {
                 continue;
             }
             let Some(area) = echo(state, t, from, low) else {
@@ -145,9 +145,11 @@ pub(crate) fn sweep(state: &mut SimState) {
             } else {
                 rate * super::escort::regain_factor(state, me, t)
             };
-            // Another sensor of the ship holding the boat helps.
+            // Any other sensor of the ship holding the boat helps: her lookouts, her
+            // hydrophone or her sonar.
             let a = &state.sensors.acoustic;
-            let helped = a.hears(me, t) || a.sonar_fix(me, t).is_some();
+            let helped =
+                state.sensors.holds(me, t) || a.hears(me, t) || a.sonar_fix(me, t).is_some();
             seen.push((t, rate, helped, b.position, b.forward() * b.speed));
         }
         let seed = state.seed;
@@ -227,5 +229,67 @@ mod tests {
             ship_radar_range(&set, crate::sensors::radar::PERISCOPE_ECHO),
             0.0
         );
+    }
+
+    /// The share of `n` seeds in which an escort's radar finds a surfaced boat 9 km off in
+    /// one round, with or without her lookouts holding the boat.
+    fn found(seen: bool, side: crate::state::Side, offender: bool, n: u64) -> f64 {
+        use crate::physics::SubmarineParams;
+        use crate::state::{Body, Side, UnitClass};
+        let mut count = 0;
+        for seed in 0..n {
+            let mut state = SimState::new(seed);
+            let escort_class = state.add_class(crate::asw::stand_in_escort_class());
+            let boat_class = state.add_class(UnitClass {
+                name: "boat".into(),
+                model: String::new(),
+                params: ClassParams::Submarine(SubmarineParams::default()),
+            });
+            let mut spawn = |kind, side, class, player, z: f64| {
+                let body = Body {
+                    position: DVec3::new(0.0, 0.0, z),
+                    heading: std::f64::consts::FRAC_PI_2,
+                    ..Body::default()
+                };
+                state.spawn("u", kind, side, class, player, body)
+            };
+            let escort = spawn(UnitKind::Ship, side, escort_class, false, 0.0);
+            let boat = spawn(UnitKind::Submarine, Side::Axis, boat_class, true, -9000.0);
+            state.detail.set_force_full(true);
+            state.asw.rows[escort.index()].radar = Some(RadarSet {
+                name: "Type271".into(),
+                max_range: 10_000.0,
+                min_surface: 0.3,
+            });
+            if seen {
+                state.sensors.force_hold(escort, boat);
+            }
+            if offender {
+                state.asw.offenders.push((boat, Tick(1000)));
+            }
+            state.sensors.rounds.begin(seed, escort, state.tick, false);
+            sweep(&mut state);
+            count += u32::from(fix(&state, escort, boat).is_some());
+        }
+        f64::from(count) / n as f64
+    }
+
+    #[test]
+    fn a_lookouts_sighting_helps_the_radar() {
+        use crate::state::Side;
+        let alone = found(false, Side::Allies, false, 200);
+        let helped = found(true, Side::Allies, false, 200);
+        assert!(alone < 0.1, "alone {alone}");
+        assert!(
+            helped > 0.5 && helped > 10.0 * alone,
+            "helped {helped}, alone {alone}"
+        );
+    }
+
+    #[test]
+    fn a_neutral_escorts_radar_looks_for_a_boat_that_attacked_neutrals() {
+        use crate::state::Side;
+        assert_eq!(found(true, Side::Neutral, false, 20), 0.0, "at peace");
+        assert!(found(true, Side::Neutral, true, 20) > 0.5);
     }
 }

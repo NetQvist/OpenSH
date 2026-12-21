@@ -79,16 +79,16 @@ pub(crate) const PERISCOPE_MARGIN: f64 = 0.5;
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
 /// Visible height of a ship's silhouette as a share of its mast height.
 const SHIP_SILHOUETTE: f64 = 0.4;
-/// An aircraft's visual range is capped at its visual set's range (m): the stock
-/// `AI_Visual` set of `AI_Sensors.dat` (`MaxRange` 8000, which every stock aircraft's
-/// `.sns` links); only the fallback when the set's own value is missing
-/// ([`VisualConfig::aircraft_range`]).
+/// The visual range (m) of an aircraft without a visual record of its own while the data's
+/// value is missing ([`VisualConfig::aircraft_range`]): stock's `AI_Visual` set
+/// (`AI_Sensors.dat`, `MaxRange` 8000).
 pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
-/// A held contact in sight is re-evaluated every this many ticks (staggered by observer and
-/// target), and taken as still in sight in between: a contact leaving sight is noticed up to
-/// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
-/// gained are evaluated every tick, so detection times are unchanged. Performance only
-/// (`documentation/simulation/performance.md`, "Performance").
+/// A contact the player's watch holds in sight is re-evaluated every this many ticks
+/// (staggered by observer and target), and taken as still in sight in between: a contact
+/// leaving sight is noticed up to 0.2 s late, against the 60 s it is kept out of sight
+/// (`Contacts.cfg`). Contacts being gained are evaluated every tick, so detection times are
+/// unchanged. Performance only (`documentation/simulation/performance.md`, "Performance"). An
+/// enemy eye looks at its held contacts again at every one of its rounds.
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
 /// The light a hull above the water is seen by at night, at least, by the shore defences'
@@ -183,11 +183,12 @@ pub struct VisualConfig {
     /// `AI_Sensors.dat` (`MinHeight`; stock 0, OAE and GWX 0.1); it hides a periscope head
     /// just breaking the surface.
     pub ai_min_height: f64,
-    /// Longest range an aircraft's eyes see (m): the `AI_Visual` set of `AI_Sensors.dat`
-    /// (`MaxRange`, which every aircraft's `.sns` links; stock 8000).
+    /// Longest range the eyes of an aircraft without a visual record of its own see (m): the
+    /// `AI_Visual` set of `AI_Sensors.dat` (`MaxRange`; stock 8000). An aircraft whose
+    /// `.sns` links a record sees with that one (`sight::ai_eye`).
     pub aircraft_range: f64,
-    /// Longest range every AI lookout sees (m): the `AI_Visual` set's `MaxRange` (stock
-    /// 8000, OAE 9000, GWX 17000).
+    /// Longest range an AI lookout without a visual record of its own sees (m): the
+    /// `AI_Visual` set's `MaxRange` (stock 8000, OAE 9000, GWX 17000).
     pub ai_range: f64,
     /// Longest range the player's bridge watch sees (m): the `Visual` set of `Sensors.dat`
     /// (`MaxRange`; stock 8000, OAE and GWX 16000).
@@ -238,8 +239,8 @@ struct Track {
     last_velocity: DVec3,
     /// When the contact was last lost, if ever.
     lost_at: Option<Tick>,
-    /// In sight at the last evaluation (a held contact is re-evaluated every
-    /// [`HELD_RECHECK_TICKS`]).
+    /// In sight at the last evaluation (the watch's held contact is re-evaluated every
+    /// [`HELD_RECHECK_TICKS`], an enemy eye's at its rounds).
     in_view: bool,
     /// The mean seconds to gain the contact at the present rate (one over the rate), while
     /// the target is in reach and not held (`None` otherwise). Saved with the track, so a
@@ -560,6 +561,8 @@ pub(crate) struct VisualScratch {
     lanes: Vec<(IdSet, Vec<SimEvent>)>,
     /// The player boats' tracks before this tick's passes (`terrain_mask`).
     terrain: terrain_mask::Before,
+    /// The hulls that hide others from the player's sensors this tick (`blocking`).
+    screens: blocking::Screens,
 }
 
 /// What a target shows this tick, whoever looks (computed once per target and tick).
@@ -692,6 +695,8 @@ struct Look<'a> {
     shown: &'a [Option<Shown>],
     velocities: &'a [DVec3],
     index: &'a SweepIndex,
+    /// The hulls that hide others from the player's watch.
+    screens: &'a blocking::Screens,
 }
 
 /// Fewest observers that look (alive, in play) for which the visual passes go to the
@@ -755,5 +760,47 @@ mod tests {
         let watch = cfg.crew_rate(&sight(1.0, 20_000.0), &cfg.watch, true, None);
         let night = cfg.crew_rate(&sight(0.14, 20_000.0), &cfg.watch, true, None);
         assert!(watch > 0.0 && night < watch, "{watch} {night}");
+    }
+
+    /// The crew's haze dims a target by its distance over the visibility at every distance
+    /// and in every visibility: no step where the visibility passes the set's range.
+    #[test]
+    fn the_crews_haze_has_no_step_at_the_sets_range() {
+        let cfg = VisualConfig::default();
+        let rate = |distance: f64, visibility: f64| {
+            let sight = Sighting {
+                distance,
+                band: (0.0, 8000.0),
+                env: SensorEnvironment {
+                    daylight: 1.0,
+                    visibility,
+                    sea_state: 2.0,
+                },
+                area: 6000.0,
+                seen: 6000.0,
+                min_surface: 0.0,
+                target_speed: 0.0,
+                own_speed: 0.0,
+                target_share: 0.0,
+                own_share: 0.0,
+                eye: 10.0,
+                top: 12.0,
+                waves: 0.2,
+                wave_height: 0.1,
+            };
+            cfg.crew_rate(&sight, &cfg.watch, true, None)
+        };
+        let clear = rate(6000.0, 1.0e12);
+        assert!(clear > 0.0);
+        let (under, over) = (rate(6000.0, 7999.0), rate(6000.0, 8001.0));
+        assert!((over / under - 1.0).abs() < 0.01, "{under} {over}");
+        for visibility in [8001.0, 12_000.0, 20_000.0] {
+            let share = rate(6000.0, visibility) / clear;
+            let haze = 1.0 - 6000.0 / visibility * cfg.family_fog;
+            assert!(
+                (share - haze).abs() < 1e-6,
+                "{visibility} m: {share} {haze}"
+            );
+        }
     }
 }

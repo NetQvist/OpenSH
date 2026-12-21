@@ -133,4 +133,40 @@ mod tests {
         update(&mut state, &[]);
         assert!(!hostile_units(&state, boat, other));
     }
+
+    /// A neutral near a boat it has nothing against does not watch and looks in slow rounds;
+    /// once she has attacked neutrals it watches and looks in the fast ones.
+    #[test]
+    fn a_neutral_watches_an_offender_in_fast_rounds() {
+        use crate::physics::SubmarineParams;
+        use crate::state::{ClassParams, UnitClass};
+        let mut state = SimState::new(1);
+        let boat_class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let escort_class = state.add_class(crate::asw::stand_in_escort_class());
+        let mut spawn = |kind, side, class, player, x: f64| {
+            let body = Body {
+                position: glam::DVec3::new(x, 0.0, 0.0),
+                ..Body::default()
+            };
+            state.spawn("u", kind, side, class, player, body)
+        };
+        let boat = spawn(UnitKind::Submarine, Side::Axis, boat_class, true, 0.0);
+        let escort = spawn(UnitKind::Ship, Side::Neutral, escort_class, false, 4000.0);
+        let mut events = Vec::new();
+        let mut run = |state: &mut SimState| {
+            for _ in 0..(20.0 / DT) as u64 {
+                crate::step(state, &[], &mut events);
+            }
+        };
+        run(&mut state);
+        assert!(state.sensors.rounds.slow(escort) && !state.detail.watches(escort));
+        state.asw.offenders.push((boat, Tick(1_000_000)));
+        run(&mut state);
+        assert!(!state.sensors.rounds.slow(escort), "fast rounds");
+        assert!(state.detail.watches(escort), "she watches");
+    }
 }
