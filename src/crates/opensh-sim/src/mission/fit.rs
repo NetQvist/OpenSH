@@ -110,19 +110,6 @@ pub fn remove_player_torpedoes(state: &mut SimState) {
     }
 }
 
-/// Sets a scenario's start to the local clock time `local` (year, month, day, hour, minute)
-/// of its origin's time zone and restarts the daylight clock on it (a naval academy
-/// course starts on 1 September 1939 at a random hour and minute;
-/// `documentation/game/front-end.md`). The equipment dated by the mission's own date stays as
-/// loaded.
-pub fn set_start_clock(scenario: &mut Scenario, local: (i32, u32, u32, u32, u32)) {
-    let t = (local.0, local.1, local.2, local.3, local.4, 0);
-    scenario.start_utc = super::load::shift_hours(t, -scenario.clock_offset_h);
-    if let Some(clock) = scenario.state.sensors.sky {
-        scenario.state.sensors.sky = sky_clock(scenario.start_utc, clock.origin, &scenario.weather);
-    }
-}
-
 /// Fits every player boat as the chosen boat `p` ([`fit_boat`]).
 pub(super) fn fit_chosen_boat(
     state: &mut SimState,

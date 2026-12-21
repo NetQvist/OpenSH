@@ -160,6 +160,13 @@ pub fn patrol_scenario_with(
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
     mission::finish_scenario(vfs, &mut scenario.state, date, DEFAULT_CREW_RATING);
     crate::hazards::add_campaign_fields(&mut scenario.state, &campaign, start.time);
+    // The traffic's sides follow the calendar while the patrol lasts.
+    let (_, _, _, hour, minute) = start.time.ymd_hm();
+    scenario.state.sides = Some(opensh_sim::sides::DatedSides::starting(
+        campaign.roster().sides(),
+        date,
+        hour * 100 + minute,
+    ));
     if let Some((data, o)) = career {
         outfit::equip_player(vfs, data, &mut scenario.state, o);
     } else if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {

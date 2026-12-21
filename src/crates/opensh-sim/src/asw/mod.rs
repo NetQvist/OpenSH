@@ -31,6 +31,7 @@ pub use data::{
 };
 pub use doctrine::{Doctrine, Lead, Pace, Releases, Skill, Tactics};
 pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS, tell_datum};
+pub(crate) use neutral::hostile_by;
 pub use neutral::hostile_units;
 
 use crate::command::{Command, EngineOrder, Order};
@@ -214,13 +215,10 @@ pub fn busy_with_contacts(state: &SimState, id: UnitId) -> bool {
     {
         return true;
     }
-    let Some(me) = state.units.get(id.index()) else {
-        return false;
-    };
     state.sensors.held_by(id).any(|t| {
         state.units.get(t.index()).is_some_and(|u| {
             u.alive
-                && crate::sensors::acoustic::hostile(me.side, u.side)
+                && hostile_units(state, id, t)
                 && matches!(
                     u.kind,
                     UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft

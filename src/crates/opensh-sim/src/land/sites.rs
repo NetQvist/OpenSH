@@ -115,6 +115,7 @@ pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite>
         class: spec.class.clone(),
         kind,
         side: spec.side,
+        country: spec.country.clone(),
         position: DVec3::new(spec.position.x, SITE_HEIGHT_M, spec.position.z),
         heading: spec.heading,
         skill: crate::asw::Skill::from_rating(spec.crew_rating).0,

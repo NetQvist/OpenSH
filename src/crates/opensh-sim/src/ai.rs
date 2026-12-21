@@ -40,7 +40,6 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::fidelity::Switch;
 use crate::physics::Telegraph;
 use crate::scratch::{fill_live, refill};
-use crate::sensors::acoustic::hostile;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 
@@ -715,10 +714,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         let from = state.bodies[i].position;
         let seen = subs
             .iter()
-            .filter(|&&t| {
-                hostile(state.units[i].side, state.units[t.index()].side)
-                    && state.sensors.holds(id, t)
-            })
+            .filter(|&&t| crate::asw::hostile_units(state, id, t) && state.sensors.holds(id, t))
             .map(|&t| state.bodies[t.index()].position)
             .min_by(|a, b| {
                 a.distance_squared(from)
@@ -1054,7 +1050,6 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
         let q = state.bodies[id.index()].position;
         (p.x - q.x).hypot(p.z - q.z) <= range
     };
-    let side = |id: UnitId| state.units[id.index()].side;
     alert.clear();
     threats.clear();
     let length = |id: UnitId| match &state.class_of(id).params {
@@ -1067,7 +1062,7 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
                 unit,
                 target: Some(t),
                 ..
-            } if is_ship(t) && hostile(side(t), side(unit)) => {
+            } if is_ship(t) && crate::asw::hostile_units(state, t, unit) => {
                 alert.push(t);
                 threats.push((t, state.bodies[unit.index()].position));
             }
@@ -1114,7 +1109,7 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
             );
         }
         let sighted = boats.iter().any(|&t| {
-            hostile(side(s), state.units[t.index()].side)
+            crate::asw::hostile_units(state, s, t)
                 && state.sensors.holds(s, t)
                 && near(s, state.bodies[t.index()].position, reach)
         });

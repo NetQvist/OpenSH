@@ -165,6 +165,9 @@ pub struct World {
     pennants: pennants::PennantModels,
     cache: AssetCache,
     options: UnitOptions,
+    /// Per model (`.dat` path) of a unit fitted for a date of its own: the days its
+    /// equipment changes on ([`fit_day`]).
+    fit_days: HashMap<Arc<str>, Vec<u32>>,
     /// The player's boat as the career fitted it ([`fitted`]); `None`: the class's dated
     /// equipment.
     player_fit: Option<fitted::PlayerFit>,
@@ -181,6 +184,16 @@ pub struct World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn units_fitted_in_one_stretch_share_a_day() {
+        let days = [19380101, 19421232, 19430101];
+        assert_eq!(fit_day(&days, 19390415), 19380101);
+        assert_eq!(fit_day(&days, 19421231), 19380101);
+        assert_eq!(fit_day(&days, 19430101), 19430101);
+        assert_eq!(fit_day(&days, 19370101), 0);
+        assert_eq!(fit_day(&[], 19410101), 0, "nothing dated");
+    }
 
     #[test]
     fn heading_turns_the_bow() {

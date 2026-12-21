@@ -810,6 +810,7 @@ mod tests {
             name: "light".into(),
             class: "CDSearchLight".into(),
             side: Side::Allies,
+            country: None,
             position: DVec3::ZERO,
             heading: 0.0,
             crew_rating: 3,

@@ -11,6 +11,7 @@
 //! debriefing from it.
 
 mod build;
+mod dated;
 pub mod debrief;
 mod fit;
 pub mod head_start;
@@ -42,6 +43,7 @@ use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
 use crate::sea;
 use crate::sensors::daylight::SkyClock;
 use crate::sensors::library::Equipment;
+use crate::sides::side_of_code as side_of;
 use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 use crate::weapons::{self, SubmarineFit};
@@ -102,7 +104,8 @@ pub struct LoadReport {
     pub unsupported: usize,
     /// Land units placed as land sites ([`land::site_specs`], `crate::land`).
     pub land_sites: usize,
-    /// Units skipped because the mission date lies outside their entry/exit dates.
+    /// Units not in play because the mission date lies outside their entry/exit dates
+    /// (skipped), or because their route ended before the start ([`head_start`]).
     pub out_of_service: usize,
     /// Units spawned dormant: they enter after their start delay or when an event spawns
     /// them (`script`); not counted as skipped.
@@ -120,8 +123,8 @@ pub struct LoadReport {
     /// Units whose start or waypoints were placed by a random radius
     /// (`RandStartRadius`, waypoint `Radius`; [`placement`]).
     pub scattered: usize,
-    /// Units under way at the start: entered earlier on the start day and moved along
-    /// their route by that head start ([`head_start`]).
+    /// Units under way at the start: moved along their route from their entry date and time
+    /// ([`head_start`]).
     pub under_way: usize,
     /// Units that leave the mission at the end of their route (`DeleteOnLastWaypoint`).
     pub leave_at_end: usize,

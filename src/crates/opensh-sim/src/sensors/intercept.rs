@@ -16,7 +16,7 @@
 
 use glam::DVec3;
 
-use super::acoustic::{Fix, hostile};
+use super::acoustic::Fix;
 use super::radar::{AERIAL_HEIGHT, radar_horizon};
 use crate::event::{SimEvent, SimEventKind};
 use crate::scratch::refill;
@@ -166,7 +166,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         heard.clear();
         if row_live {
             for &(e, at, reach) in emitters.iter() {
-                if !hostile(state.units[i].side, state.units[e.index()].side) {
+                if !crate::asw::hostile_units(state, me, e) {
                     continue;
                 }
                 let d = at - from;

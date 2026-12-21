@@ -7,7 +7,6 @@ pub(super) fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
     let i = id.index();
     let tick = state.tick;
     let me = state.bodies[i].position;
-    let side = state.units[i].side;
     let row = &state.air.rows[i];
     let p = row.params.clone().expect("aircraft row");
     let role = p.role();
@@ -40,7 +39,7 @@ pub(super) fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
                 .ids()
                 .filter_map(|t| {
                     let u = &state.units[t.index()];
-                    if t == id || !u.alive || u.removed || !hostile(side, u.side) {
+                    if t == id || !u.alive || u.removed || !hostile_units(state, id, t) {
                         return None;
                     }
                     let prey = prey_of(state, t)?;
@@ -140,7 +139,7 @@ pub(crate) fn take_contact(
         && state.units[i].alive
         && u.alive
         && !u.removed
-        && hostile(state.units[i].side, u.side)
+        && hostile_units(state, id, target)
         && prey_of(state, target).is_some_and(|prey| {
             prey != Prey::Aircraft && can_attack(&row.stores, p.role(), has_guns(state, id), prey)
         });

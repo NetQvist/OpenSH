@@ -1,5 +1,7 @@
 //! Mission loading on synthetic `.mis` text (authored here, not copied from the data).
 
+use std::sync::Arc;
+
 use opensh_core::coords::WorldPos;
 use opensh_sim::data::DataError;
 use opensh_sim::mission::mis::{self, MisError, ObjectiveKind};
@@ -466,12 +468,11 @@ fn cfg_date_dates_the_ai_fits_and_air_groups_fly_together() {
             .find(|id| st.units[id.index()].name == name)
             .unwrap()
     };
-    // The AI units carry their `CfgDate`'s fit; the player's boat and an evolving unit the
-    // mission's; a malformed date is none.
+    // The AI units carry their `CfgDate`'s fit, under way since their entry or not; the
+    // player's boat the mission's; a malformed date is none.
     assert_eq!(st.units[by("Old#1").index()].fit_date, Some(19390415));
     assert_eq!(st.fit_date(by("Old#1"), 19430501), 19390415);
-    assert_eq!(st.units[by("Evolving#1").index()].fit_date, None);
-    assert_eq!(st.fit_date(by("Evolving#1"), 19430501), 19430501);
+    assert_eq!(st.units[by("Evolving#1").index()].fit_date, Some(19390415));
     assert_eq!(st.units[by("Typo#1").index()].fit_date, None);
     assert_eq!(st.units[by("Boat").index()].fit_date, None);
     assert_eq!(st.units[by("Wing#2").index()].fit_date, Some(19410301));
@@ -500,6 +501,58 @@ fn cfg_date_dates_the_ai_fits_and_air_groups_fly_together() {
     opensh_sim::save::restore(&mut b, &doc, None).unwrap();
     assert_eq!(b.units[by("Old#1").index()].fit_date, Some(19390415));
     assert!(opensh_sim::save::differences(st, &b).is_empty());
+}
+
+/// A save from before the units followed their countries (no country, the file's side and
+/// fit date) loads into today's scenario: the units keep the fits they had and take their
+/// countries' sides of the day the save was made on.
+#[test]
+fn an_old_save_takes_its_fits_and_the_countries_sides() {
+    use opensh_sim::sides::{DatedSides, SideEntry, SideTable};
+    let text = DATED.replace(
+        "Name=Old#1\r\nClass=Freighter\r\nType=102\r\nSide=1\r\n",
+        "Name=Old#1\r\nClass=Freighter\r\nType=102\r\nSide=1\r\nOrigin=American\r\n",
+    );
+    let f = mis::parse(text.as_bytes()).unwrap();
+    let entry = |side, start, end| SideEntry {
+        country: "American".into(),
+        side,
+        start,
+        end,
+    };
+    let table: Arc<SideTable> =
+        Arc::new(vec![entry(0, 19380101, 19430501), entry(1, 19430502, 19450825)].into());
+    // Today's scenario: neutral on the start day, the fit brought up to date.
+    let build = || {
+        let mut s = build_scenario(&f, 3, hand_class, |_| None).state;
+        let i = s.units.iter().position(|u| u.name == "Old#1").unwrap();
+        assert_eq!(s.units[i].country.as_deref(), Some("American"));
+        s.units[i].side = Side::Neutral;
+        s.units[i].fit_date = Some(19430101);
+        s.sides = Some(DatedSides::starting(Arc::clone(&table), 19430501, 2359));
+        (s, i)
+    };
+    for (seconds, side) in [(10, Side::Neutral), (90, Side::Allies)] {
+        let (mut old, i) = build();
+        old.sides = None;
+        for u in &mut old.units {
+            u.country = None;
+        }
+        old.units[i].side = Side::Allies;
+        old.units[i].fit_date = Some(19390415);
+        let mut events = Vec::new();
+        for _ in 0..seconds * opensh_sim::TICKS_PER_SECOND {
+            opensh_sim::step(&mut old, &[], &mut events);
+        }
+        let mut doc = opensh_save::SaveDoc::new();
+        opensh_sim::save::save(&old, &mut doc);
+        let doc = opensh_save::SaveDoc::parse(&doc.to_text()).unwrap();
+        let (mut new, _) = build();
+        opensh_sim::save::restore(&mut new, &doc, None).unwrap();
+        assert_eq!(new.units[i].fit_date, Some(19390415), "the fit she had");
+        assert_eq!(new.units[i].country.as_deref(), Some("American"));
+        assert_eq!(new.units[i].side, side, "{seconds} s after 23:59");
+    }
 }
 
 #[test]

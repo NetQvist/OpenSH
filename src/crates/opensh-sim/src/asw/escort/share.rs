@@ -49,8 +49,8 @@ fn sightings(
             }
             let shooter = state.weapons.run(w.torpedo).map(|r| r.shooter);
             if shooter
-                .and_then(|b| state.units.get(b.index()))
-                .is_some_and(|b| !hostile(u.side, b.side))
+                .filter(|b| b.index() < state.units.len())
+                .is_some_and(|b| !crate::asw::hostile_units(state, s, b))
             {
                 continue;
             }

@@ -203,9 +203,9 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; Navigation, Naval Artillery and Flak Artillery
   carry no torpedoes, tubes, reserves and deck containers empty (`course_has_torpedoes`,
   `opensh_sim::mission::remove_player_torpedoes`, *reference*); training and exam
-  alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
-  minute (`opensh_sim::mission::set_start_clock`;
-  which the course page's check box chooses); the crew is one fixed set-up for every course: every course sets the boat family to the
+  alike (`MissionLaunch::course`; the course page's check box chooses which). The clock is the
+  course's mission's own, date and time *(reference)*; a course dated before the war keeps
+  the sides of its file (`simulation/missions.md`, "Sides"); the crew is one fixed set-up for every course: every course sets the boat family to the
   Type VII and loads `data/Cfg/crew_config_VII_1.cfg` directly (`menu::ACADEMY_CREW_FAMILY`,
   `ACADEMY_CREW_TIER`, `crew::load_player_crew_roster`), exactly that file's entries (ranks,
   qualifications, experience, morale, fatigue, hit points), not the roster of the course

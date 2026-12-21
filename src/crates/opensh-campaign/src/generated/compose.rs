@@ -171,6 +171,18 @@ pub(super) fn side_date(campaign: &Campaign, date: u32) -> u32 {
     date
 }
 
+/// The country a battle's unit carries: `origin`, or none where the battle's sides are
+/// those of another day than its own ([`side_date`]): a mission's units follow their
+/// country's side of the day (`opensh_sim::sides`), and would be at peace; a unit without a
+/// country keeps the side it is written with.
+fn country(origin: &str, date: u32, sides: u32) -> String {
+    if sides == date {
+        origin.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// How many months ahead [`side_date`] looks.
 const SIDE_SEARCH_MONTHS: usize = 96;
 
@@ -299,7 +311,7 @@ pub(super) fn build_target(
                 name,
                 class: class.class_name.clone(),
                 type_code,
-                origin: class.origin.clone(),
+                origin: country(&class.origin, wish.date, wish.sides),
                 side: roster.side_of(&class.origin, wish.sides).unwrap_or(ALLIED),
                 commander: false,
                 cargo_ext: if escort { -1 } else { ext },
@@ -520,7 +532,7 @@ pub(super) fn build_air(
             name: ship_name(class, date, used, d),
             class: class.class_name.clone(),
             type_code,
-            origin: class.origin.clone(),
+            origin: country(&class.origin, date, sides),
             side: roster.side_of(&class.origin, sides).unwrap_or(ALLIED),
             commander: false,
             cargo_ext: -1,
@@ -550,7 +562,7 @@ pub(super) fn build_air(
             name: h.base.name.clone(),
             class: h.base.class.clone(),
             type_code: crate::air::AIR_BASE_TYPE,
-            origin: h.base.origin.clone(),
+            origin: country(&h.base.origin, date, sides),
             side: cover.side_of(h.base, sides),
             commander: false,
             cargo_ext: -1,
@@ -602,7 +614,7 @@ impl SeatKind<'_> {
             } else {
                 SUBMARINE_TYPE
             },
-            origin: boat.origin.clone(),
+            origin: country(&boat.origin, self.date, self.sides),
             side: self
                 .roster
                 .side_of(&boat.origin, self.sides)

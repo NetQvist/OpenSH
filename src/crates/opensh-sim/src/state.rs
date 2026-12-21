@@ -136,6 +136,9 @@ pub struct UnitInfo {
     pub kind: UnitKind,
     /// Side.
     pub side: Side,
+    /// Its country (the file's `Origin`), whose side of the day it takes ([`crate::sides`]);
+    /// `None`: it keeps the side it was spawned with.
+    pub country: Option<std::sync::Arc<str>>,
     /// Its class.
     pub class: ClassId,
     /// The player's own boat.
@@ -280,6 +283,9 @@ pub struct SimState {
     /// The mission script (objectives, triggers, events) of a scenario loaded from a
     /// mission file; `None` for built-in scenarios and campaign patrols.
     pub mission: Option<Box<crate::mission::script::MissionScript>>,
+    /// The countries' sides over the scenario's dates ([`crate::sides`]), set by the mission
+    /// loader and for a campaign patrol; `None`: every unit keeps its side.
+    pub sides: Option<crate::sides::DatedSides>,
     /// Fuel, compressed air and the air aboard (`supplies`).
     pub supplies: crate::supplies::SuppliesState,
     /// The player's boat fit (`fit`): set by the game for a career patrol (the career's
@@ -713,6 +719,7 @@ impl SimState {
             name: name.into(),
             kind,
             side,
+            country: None,
             class,
             player,
             alive: true,

@@ -189,9 +189,10 @@ fn real_save_single_mission_with_joined_groups_resumes_identically() {
 }
 
 /// Groups that join long after the scenario's date (a patrol's traffic streams in days
-/// later) carry the fit of their joining date; the restore into a scenario of the start date
-/// rebuilds the same fits (the date is saved with the unit). The group is one of the
-/// missions' whose guns differ between the two dates (OAE has such classes).
+/// later) carry the fit of their joining date and join on their countries' sides; the restore
+/// into a scenario of the start date rebuilds the same (the date is saved with the unit). The
+/// group is one of the missions', its units without a date of their own as a patrol's
+/// traffic is, whose guns differ between the two dates (OAE has such classes).
 #[test]
 #[ignore]
 fn real_save_groups_joined_at_a_later_date_keep_their_fit() {
@@ -219,22 +220,16 @@ fn real_save_groups_joined_at_a_later_date_keep_their_fit() {
                 continue;
             };
             for g in &f.groups {
-                let (a, _) = mission::spawn_group(&mut probe, vfs, &catalog, g, EARLY);
-                let (b, _) = mission::spawn_group(&mut probe, vfs, &catalog, g, LATE);
-                // A unit without a `CfgDate` (none, or stamped by `spawn_group`) joined with its joining date's fit.
-                let undated = |ids: &[UnitId], d: u32| {
-                    ids.iter()
-                        .map(|i| probe.units[i.index()].fit_date.is_none_or(|f| f == d))
-                        .collect::<Vec<_>>()
-                };
+                let mut g = g.clone();
+                g.units.iter_mut().for_each(|u| u.cfg_date = None);
+                let (a, _) = mission::spawn_group(&mut probe, vfs, &catalog, &g, EARLY);
+                let (b, _) = mission::spawn_group(&mut probe, vfs, &catalog, &g, LATE);
                 let differs = a.len() == b.len()
-                    && (0..a.len()).any(|k| {
-                        undated(&a, EARLY)[k]
-                            && undated(&b, LATE)[k]
-                            && probe.guns.mounts(a[k]).len() != probe.guns.mounts(b[k]).len()
-                    });
+                    && a.iter()
+                        .zip(&b)
+                        .any(|(&a, &b)| probe.guns.mounts(a).len() != probe.guns.mounts(b).len());
                 if differs {
-                    found = Some(g.clone());
+                    found = Some(g);
                     break 'scan;
                 }
             }

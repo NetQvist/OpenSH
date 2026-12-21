@@ -133,10 +133,9 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     let row = &state.guns.rows[id.index()];
     let s = m.station.index();
     let me = state.bodies[id.index()].position;
-    let side = state.units[id.index()].side;
     let kind = state.units[id.index()].kind;
     if kind == UnitKind::Aircraft {
-        return aircraft_target(state, id, m, me, side);
+        return aircraft_target(state, id, m, me);
     }
     let player_side = row.player || state.units[id.index()].player;
     // Holding fire stands over an ordered target too (only the player's boat has fire modes:
@@ -409,13 +408,7 @@ fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind)
 
 /// [`choose_target`] for an aircraft's guns: the boat or ship it strafes, or the aircraft a
 /// fighter chases, else the nearest hostile aircraft held within reach.
-fn aircraft_target(
-    state: &SimState,
-    id: UnitId,
-    m: &Mount,
-    me: DVec3,
-    side: crate::state::Side,
-) -> Option<UnitId> {
+fn aircraft_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3) -> Option<UnitId> {
     let reach = crate::air::STRAFE_RANGE.min(m.gun.max_range);
     let within = |t: UnitId| (state.bodies[t.index()].position - me).length() <= reach;
     // Strafe the boat or ship under attack, or shoot at the aircraft a fighter chases.
@@ -438,7 +431,11 @@ fn aircraft_target(
         me,
         state.sensors.held_by(id).filter(|&t| {
             let u = &state.units[t.index()];
-            t != id && u.alive && u.kind == UnitKind::Aircraft && hostile(side, u.side) && within(t)
+            t != id
+                && u.alive
+                && u.kind == UnitKind::Aircraft
+                && crate::asw::hostile_units(state, id, t)
+                && within(t)
         }),
     )
 }

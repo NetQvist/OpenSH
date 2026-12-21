@@ -1,11 +1,14 @@
 //! The roster as the campaign needs it (`notes/content/units/roster.md`): unit classes per
 //! country with their type code, availability window and hull list, and the side of each
-//! country by date (`Roster/DefSide.cfg`). Used to pick classes and hull names for random
-//! units and the side of spawned units.
+//! country by date ([`opensh_sim::sides`], the table the missions use too). Used to pick
+//! classes and hull names for random units and the side of spawned units.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use opensh_formats::ini::{Comments, Ini, Section};
+pub use opensh_sim::sides::SideEntry;
+use opensh_sim::sides::SideTable;
 use opensh_vfs::Vfs;
 
 /// Open end of a window without a `DisappearanceDate`.
@@ -57,26 +60,13 @@ impl RosterClass {
     }
 }
 
-/// One `[SideEntry N]` of `DefSide.cfg`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SideEntry {
-    /// Country folder name.
-    pub country: String,
-    /// 0 neutral, 1 Allied, 2 Axis.
-    pub side: i64,
-    /// First day, `YYYYMMDD`.
-    pub start: u32,
-    /// Last day, `YYYYMMDD`.
-    pub end: u32,
-}
-
 /// Roster index of a data set.
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
     classes: Vec<RosterClass>,
     by_origin_type: HashMap<(String, i64), Vec<usize>>,
     by_class: HashMap<String, Vec<usize>>,
-    sides: Vec<SideEntry>,
+    sides: Arc<SideTable>,
 }
 
 fn date_key(s: &Section, keys: &[&str]) -> Option<u32> {
@@ -104,7 +94,7 @@ impl Roster {
             };
             match parts.as_slice() {
                 [_, _, file] if file.eq_ignore_ascii_case("DefSide.cfg") => {
-                    roster.sides = parse_sides(&bytes);
+                    roster.sides = Arc::new(SideTable::parse(&bytes));
                 }
                 [_, _, origin, category, _] => {
                     if let Some(class) = parse_class(&bytes, origin, category) {
@@ -133,7 +123,7 @@ impl Roster {
 
     /// Sets the side table (for tests and tools).
     pub fn set_sides(&mut self, sides: Vec<SideEntry>) {
-        self.sides = sides;
+        self.sides = Arc::new(sides.into());
     }
 
     /// Number of class files.
@@ -168,14 +158,14 @@ impl Roster {
             .or_else(|| all.first().map(|&i| &self.classes[i]))
     }
 
-    /// Side of `country` on `date` from `DefSide.cfg` (the last matching entry wins where
-    /// two windows share a boundary day); `None` if the country has no entry then.
+    /// Side code of `country` on `date` from `DefSide.cfg` ([`SideTable::code`]).
     pub fn side_of(&self, country: &str, date: u32) -> Option<i64> {
-        self.sides
-            .iter()
-            .rev()
-            .find(|e| e.country.eq_ignore_ascii_case(country) && e.start <= date && date <= e.end)
-            .map(|e| e.side)
+        self.sides.code(country, date)
+    }
+
+    /// The whole side table (a patrol's units follow it from day to day).
+    pub fn sides(&self) -> Arc<SideTable> {
+        Arc::clone(&self.sides)
     }
 }
 
@@ -233,29 +223,12 @@ pub fn parse_class(bytes: &[u8], origin: &str, category: &str) -> Option<RosterC
     })
 }
 
-/// Parses `DefSide.cfg`.
-pub fn parse_sides(bytes: &[u8]) -> Vec<SideEntry> {
-    let ini = Ini::parse(bytes, Comments::for_extension("cfg"));
-    ini.sections
-        .iter()
-        .filter(|s| s.name.starts_with("SideEntry"))
-        .filter_map(|s| {
-            Some(SideEntry {
-                country: s.get("Country")?.trim().to_string(),
-                side: s.get_i64("Side")?,
-                start: date_key(s, &["StartDate"]).unwrap_or(0),
-                end: date_key(s, &["EndDate"]).unwrap_or(OPEN_END),
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn class_file_and_sides() {
+    fn a_class_file_reads() {
         let class = parse_class(
             b"[UnitClass]\r\nClassName=DDTest\r\nUnitType=4\r\nFirstAppearanceDate=19400101\r\n\
 DisplayName=Test DD\r\n\r\n[Unit 1]\r\nName=Alpha\r\nDOC=19400101\r\nDOD=19410101\r\n\r\n\
@@ -271,17 +244,8 @@ DisplayName=Test DD\r\n\r\n[Unit 1]\r\nName=Alpha\r\nDOC=19400101\r\nDOD=1941010
         let names: Vec<&str> = class.hulls_on(19420101).map(|h| h.name.as_str()).collect();
         assert_eq!(names, ["Beta"]);
 
-        let sides = parse_sides(
-            b"; side 0 - neutral\r\n[SideEntry 1]\r\nCountry=American\r\nSide=0\r\n\
-StartDate=19380101\r\nEndDate=19411208\r\n\r\n[SideEntry 2]\r\nCountry=American\r\nSide=1\r\n\
-StartDate=19411209\r\nEndDate=19450825\r\n",
-        );
         let mut roster = Roster::default();
         roster.add(class);
-        roster.set_sides(sides);
-        assert_eq!(roster.side_of("american", 19410601), Some(0));
-        assert_eq!(roster.side_of("American", 19420601), Some(1));
-        assert_eq!(roster.side_of("German", 19420601), None);
         assert_eq!(roster.of_type("british", 4).count(), 1);
         assert!(roster.class("Norway", "ddtest").is_some());
     }

@@ -29,14 +29,6 @@ pub(super) fn kind_of_type(type_code: i64) -> Option<UnitKind> {
     }
 }
 
-pub(super) fn side_of(code: i64) -> Side {
-    match code {
-        1 => Side::Allies,
-        2 => Side::Axis,
-        _ => Side::Neutral,
-    }
-}
-
 /// How [`build_scenario_with`] builds a scenario.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BuildOptions {

@@ -152,9 +152,22 @@ fn step_with(state: &mut SimState, extra: Vec<SimEventKind>) -> Vec<SimEvent> {
     events
 }
 
-/// The unit dies (as `damage` leaves a sunk ship: not alive, not removed).
-fn kill(state: &mut SimState, unit: UnitId) {
+/// The unit dies (as `damage` leaves a sunk ship: not alive, not removed) with no hit of
+/// the player's.
+fn lose(state: &mut SimState, unit: UnitId) {
     state.units[unit.index()].alive = false;
+}
+
+/// The player's shell hits the unit, a tick later it dies.
+fn kill(state: &mut SimState, unit: UnitId) {
+    let hit = SimEventKind::ShellHit {
+        shooter: state.player().unwrap(),
+        mount: 0,
+        target: unit,
+        position: state.bodies[unit.index()].position,
+    };
+    step_with(state, vec![hit]);
+    lose(state, unit);
 }
 
 /// [`kill`] by name.
@@ -311,6 +324,30 @@ fn class_destroyed_objective_counts_units_of_the_class() {
 }
 
 #[test]
+fn only_the_players_kills_reach_the_destruction_goals() {
+    let mut s = load(
+        "[Objective 1]\r\nObjName=Sink a cargo ship\r\nObj=0\r\nObjType=0\r\nRenownAwarded=0\r\nClassName=Cargo\r\nNo=1\r\n\
+         [Trigger 1]\r\nTrigName=OneCargo\r\nType=4\r\nClassName=Cargo\r\nNo=1\r\n\
+         [Trigger 2]\r\nTrigName=Escort\r\nType=3\r\nUnitName=Escort#1\r\n",
+    );
+    // Another ship's guns, a mine or the sea.
+    for name in ["Cargo#1", "Escort#1"] {
+        let unit = id(&s.state, name);
+        lose(&mut s.state, unit);
+    }
+    run(&mut s.state, 0.5);
+    let m = script(&s.state);
+    assert_eq!(m.kills.len(), 2, "both are on record");
+    assert_eq!(m.objectives[0].status, ObjectiveStatus::Incomplete);
+    assert!(m.fired_triggers().is_empty(), "{:?}", m.fired_triggers());
+    kill_named(&mut s.state, "Cargo#2");
+    run(&mut s.state, 0.5);
+    let m = script(&s.state);
+    assert_eq!(m.objectives[0].status, ObjectiveStatus::Complete);
+    assert_eq!(m.fired_triggers().len(), 1);
+}
+
+#[test]
 fn event_waits_for_all_its_triggers() {
     // One of each class, as the data's "part 1 / part 2" events do.
     let mut s = load(
@@ -381,7 +418,7 @@ fn tonnage_counts_only_the_players_kills_of_the_type() {
         id(&s.state, "Escort#1"),
     );
     // Cargo#1 dies without the player's doing: not credited.
-    kill(&mut s.state, c1);
+    lose(&mut s.state, c1);
     run(&mut s.state, 0.5);
     assert_eq!(script(&s.state).tonnage(TonnageType::Any), 0.0);
     // The player's torpedo hits Cargo#2 and the escort; both die.
@@ -389,8 +426,8 @@ fn tonnage_counts_only_the_players_kills_of_the_type() {
     step_with(&mut s.state, hit);
     let hit = player_torpedo_hit(&s.state, esc);
     step_with(&mut s.state, hit);
-    kill(&mut s.state, c2);
-    kill(&mut s.state, esc);
+    lose(&mut s.state, c2);
+    lose(&mut s.state, esc);
     run(&mut s.state, 0.5);
     let sc = script(&s.state);
     assert_eq!(sc.tonnage(TonnageType::Merchant), 5000.0);
@@ -855,7 +892,7 @@ fn seated_boats_share_zones_kills_and_the_loss() {
             position: DVec3::ZERO,
         }],
     );
-    kill(&mut s.state, esc);
+    lose(&mut s.state, esc);
     run(&mut s.state, 0.1);
     let sc = script(&s.state);
     let k = sc.kills.iter().position(|k| k.unit == esc).unwrap();

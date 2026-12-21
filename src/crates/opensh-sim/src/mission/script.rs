@@ -568,13 +568,13 @@ impl MissionScript {
         self.others_crew_start.get(i).copied()
     }
 
-    /// Units destroyed of a class (case-insensitive) that a class count takes
-    /// ([`counts_for_class`]: no land units or uncounted types), whatever destroyed them
-    /// (A?: any cause, not only the player's kills).
+    /// The player's kills ([`KillRecord::by_player`]) of a class (case-insensitive) that a
+    /// class count takes ([`counts_for_class`]: no land units or uncounted types); what
+    /// anything else destroys counts for no goal (*reference*).
     fn destroyed_of_class(&self, state: &SimState, class_lower: &str) -> u32 {
         self.kills
             .iter()
-            .filter(|k| k.class.eq_ignore_ascii_case(class_lower))
+            .filter(|k| k.by_player && k.class.eq_ignore_ascii_case(class_lower))
             .filter(|k| counts_for_class(unit_type_of(state, k.unit)))
             .count() as u32
     }

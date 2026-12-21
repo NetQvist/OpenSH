@@ -32,7 +32,7 @@ impl World {
 
     /// The slot of `unit`'s model (a torpedo: its class's library model), resolved once
     /// per unit; `None` for a unit drawn without a model.
-    pub(super) fn resolve(&mut self, unit: &UnitView) -> Option<ModelHandle> {
+    pub(super) fn resolve(&mut self, vfs: &Vfs, unit: &UnitView) -> Option<ModelHandle> {
         if unit.model.is_empty() {
             return None;
         }
@@ -40,6 +40,14 @@ impl World {
             && r.of(unit)
         {
             return Some(r.slot);
+        }
+        if unit.fit_date.is_some() && !self.fit_days.contains_key(&unit.model) {
+            let days = vfs
+                .companion(&unit.model, "eqp")
+                .and_then(|p| vfs.read(&p).ok())
+                .map(|b| opensh_assets::unit::equipment_days(&b));
+            self.fit_days
+                .insert(unit.model.clone(), days.unwrap_or_default());
         }
         let slot = if unit.kind == UnitKind::Torpedo {
             self.slot_of(&torpedo_key(unit), SlotKind::Weapon)
@@ -95,7 +103,7 @@ impl World {
 
     /// The slot key of a unit's model: its `.dat` path, the fitted player's boat its own,
     /// a ship with deck cargo one per cargo model ([`cargo_key`]), a unit fitted for a date
-    /// other than the world's one per date ([`date_key`]).
+    /// other than the world's one per fit ([`date_key`]).
     pub(super) fn unit_key(&self, unit: &UnitView) -> String {
         let key = match (self.fit_of(unit), &unit.deck_cargo) {
             (Some(fit), _) => fit.key(&unit.model),
@@ -108,12 +116,18 @@ impl World {
         }
     }
 
-    /// The date `unit`'s model is assembled for when it is not the world's: an AI unit's
-    /// `CfgDate` (`UnitView::fit_date`; `documentation/simulation/missions.md`, "Fit
-    /// date"). The fitted player's boat keeps her own fit.
+    /// The date `unit`'s model is assembled for when her equipment then is not the world's
+    /// date's: the first day ([`fit_day`]) of the fit of an AI unit's own date
+    /// (`UnitView::fit_date`; `documentation/simulation/missions.md`, "Fit date"). The fitted
+    /// player's boat keeps her own fit.
     pub(super) fn own_date(&self, unit: &UnitView) -> Option<u32> {
-        unit.fit_date
-            .filter(|&d| self.fit_of(unit).is_none() && Some(d) != self.options.date)
+        let date = unit.fit_date.filter(|_| self.fit_of(unit).is_none())?;
+        let Some(days) = self.fit_days.get(&unit.model) else {
+            // Not resolved yet.
+            return Some(date).filter(|d| Some(*d) != self.options.date);
+        };
+        let day = fit_day(days, date);
+        (self.options.date.map(|d| fit_day(days, d)) != Some(day)).then_some(day)
     }
 
     /// The assembly options of `unit`'s model: the world's, with the fitted equipment of

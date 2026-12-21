@@ -24,7 +24,8 @@ each reach plus a margin:
   radar (the boats', escorts' and aircraft's sets) and radar warning receiver (*data*:
   the sets' `MaxRange`);
 - an own-side unit in play within the player's reach sees it (the same tests);
-- a hostile unit (`sensors::acoustic::hostile`) and it are within either's reach of any
+- a hostile unit (`asw::hostile_units`: a boat that hit a neutral is hostile to every
+  neutral, `escorts/contacts-and-crews.md`, "Neutrals") and it are within either's reach of any
   target (the visual bound for the tallest hull and the largest silhouette, or the sets):
   units that could fight stay in play;
 - it is engaged: damaged (any hull damage, flooding, sinking), burning, an escort hunting

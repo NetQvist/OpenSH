@@ -318,7 +318,8 @@ fn real_academy_crew_follows_the_course_date() {
 
 /// Navigation and the two gunnery courses sail without a torpedo in every set, tubes and
 /// reserves alike; Torpedoes and Convoy Attack have theirs. Every course is one whose
-/// sightings open no box (`academy::is_course`).
+/// sightings open no box (`academy::is_course`) and starts on its mission's own clock, the
+/// boat Axis in the war, on her file's side before it.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_academy_courses_carry_their_torpedoes() {
@@ -328,6 +329,9 @@ fn real_academy_courses_carry_their_torpedoes() {
             let course = academy::load_course(vfs, index, "en", &|_| true);
             let mission = course.mission.expect("the course mission");
             assert!(academy::is_course(&mission.path), "{set}: course {index}");
+            let bytes = vfs.read(&mission.path).unwrap();
+            let header = opensh_sim::mission::mis::parse(&bytes).unwrap().header;
+            let date = mission.date;
             let launch = opensh_ui::screens::MissionLaunch {
                 mission,
                 boat: None,
@@ -338,6 +342,26 @@ fn real_academy_courses_carry_their_torpedoes() {
             let loaded = load_launch(vfs, &launch, 1).unwrap();
             let state = &loaded.scenario.state;
             let id = state.player().expect("a player boat");
+            let (_, _, _, hour, minute, _) = loaded.scenario.start_utc;
+            let local = (hour as i32 + loaded.scenario.clock_offset_h).rem_euclid(24) as u32;
+            assert_eq!(
+                (local, minute),
+                (header.hour, header.minute),
+                "{set} {}: the mission's clock",
+                course.folder
+            );
+            let file = opensh_sim::mission::mis::parse(&bytes).unwrap();
+            let own = file.all_units().find(|u| u.commander).unwrap().side;
+            let side = match date >= (1939, 9, 1) {
+                true => opensh_sim::Side::Axis,
+                false => opensh_sim::sides::side_of_code(own),
+            };
+            assert_eq!(
+                state.units[id.index()].side,
+                side,
+                "{set} {}",
+                course.folder
+            );
             let w = &state.weapons;
             let tubes = w.tubes(id).len();
             let ready = (0..tubes as u8)

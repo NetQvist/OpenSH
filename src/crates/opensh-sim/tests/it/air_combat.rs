@@ -198,6 +198,44 @@ fn a_bomber_bombs_a_hostile_ship() {
     assert!(damaged > 0, "the ship is damaged");
 }
 
+/// Before the war everybody is neutral: a neutral bomber passes the boat by until she has
+/// hit a neutral ship, then attacks her.
+#[test]
+fn a_neutral_bomber_attacks_only_a_boat_that_hit_a_neutral() {
+    let mut w = World::new(3);
+    let boat = w.boat(DVec3::ZERO);
+    w.state.units[boat.index()].side = Side::Neutral;
+    let far = Body {
+        position: DVec3::new(0.0, 0.0, 9000.0),
+        ..Body::default()
+    };
+    let ship = w.add(ship_class(), UnitKind::Ship, Side::Neutral, false, far);
+    let plane = w.plane(
+        304,
+        200.0,
+        Side::Neutral,
+        DVec3::new(0.0, 300.0, -4000.0),
+        180.0,
+    );
+    w.state.air.set_stores(plane, vec![bomb(); 4]);
+    let target = |w: &World| w.state.air.view(plane).and_then(|v| v.target);
+    w.run_until(60.0, |_| false);
+    assert_eq!(target(&w), None, "at peace");
+    w.state.bodies[plane.index()].position = DVec3::new(0.0, 300.0, -4000.0);
+    w.state.bodies[plane.index()].heading = 180f64.to_radians();
+    w.events.push(SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::ShellHit {
+            shooter: boat,
+            mount: 0,
+            target: ship,
+            position: far.position,
+        },
+    });
+    let attacked = w.run_until(120.0, |w| target(w) == Some(boat));
+    assert!(attacked.is_some(), "the boat is the neutrals' enemy now");
+}
+
 #[test]
 fn depth_charges_are_kept_for_boats_not_dropped_on_ships() {
     let mut w = World::new(1);

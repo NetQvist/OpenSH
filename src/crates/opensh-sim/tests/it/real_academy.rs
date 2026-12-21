@@ -65,7 +65,8 @@ fn boat_orders(boat: UnitId, depth: f64, telegraph: EngineOrder, silent: bool) -
 
 /// The course's whole convoy (held back by its command unit's 99-day "until spawned"
 /// delay, which no event releases) is at sea from the start, escorts included; they are
-/// Allied, the boat Axis.
+/// Allied, the boat Axis, though the course is dated before the war
+/// (`documentation/simulation/missions.md`, "Sides").
 #[test]
 #[ignore]
 fn real_academy_convoy_course_units_present() {
@@ -352,12 +353,7 @@ fn real_academy_sweep_escorts_engage() {
         let Some(boat) = state.player() else { continue };
         let esc: Vec<UnitId> = escorts(&state)
             .into_iter()
-            .filter(|&e| {
-                opensh_sim::sensors::acoustic::hostile(
-                    state.units[e.index()].side,
-                    state.units[boat.index()].side,
-                )
-            })
+            .filter(|&e| opensh_sim::asw::hostile_units(&state, e, boat))
             .collect();
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         if esc.is_empty() {
