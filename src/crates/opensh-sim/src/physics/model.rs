@@ -420,6 +420,19 @@ pub fn wash_speed(throttle: f64, max_speed: f64) -> f64 {
     }
 }
 
+/// The revolution share that drives a hull as hard as her screws together, each turning at
+/// its own share (`shares`, 0..1 of the ordered revolutions; a screw whose engine room is
+/// damaged turns slower): the cube root of the mean of their cubes, since each screw gives
+/// its part of the power and the power that holds a speed grows with its cube (*ours*:
+/// exact for the hull's quadratic resistance, which rules at way). 1 with no screws.
+pub fn screws_revolution_share(shares: impl IntoIterator<Item = f64>) -> f64 {
+    let (sum, n) = shares.into_iter().fold((0.0, 0usize), |(s, n), r| {
+        let r = r.clamp(0.0, 1.0);
+        (s + r * r * r, n + 1)
+    });
+    if n == 0 { 1.0 } else { (sum / n as f64).cbrt() }
+}
+
 /// Moves `value` towards `target` by at most `max_step`.
 pub fn approach(value: f64, target: f64, max_step: f64) -> f64 {
     value + (target - value).clamp(-max_step, max_step)
@@ -503,4 +516,22 @@ pub fn turning_diameter_at(length: f64, rudder: f64, speed: f64) -> f64 {
 /// [`turning_diameter_at`].
 pub fn turning_diameter(length: f64, rudder: f64) -> f64 {
     turning_diameter_at(length, rudder, 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One screw of two stopped leaves the revolutions that give half the power (the cube
+    /// root of a half); both whole, all; none turning, none; no screws, all.
+    #[test]
+    fn the_screws_share_is_the_cube_mean_of_their_revolutions() {
+        assert_eq!(screws_revolution_share([1.0, 1.0]), 1.0);
+        assert!((screws_revolution_share([1.0, 0.0]) - 0.5f64.cbrt()).abs() < 1e-12);
+        assert_eq!(screws_revolution_share([0.0, 0.0, 0.0]), 0.0);
+        assert_eq!(screws_revolution_share(std::iter::empty()), 1.0);
+        // Each screw's share held to 0..1; one screw alone at half, half.
+        assert!((screws_revolution_share([0.5]) - 0.5).abs() < 1e-12);
+        assert_eq!(screws_revolution_share([2.0, -1.0]), 0.5f64.cbrt());
+    }
 }

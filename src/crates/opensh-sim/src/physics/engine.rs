@@ -22,7 +22,11 @@ pub(super) struct Plant {
 /// over the speed through the water (at least [`super::step::MIN_PUSH_SPEED`]), astern
 /// [`handling::SHIP_ASTERN`] of it, held to the `.sim`'s `max_force` × the weight where that
 /// is not 0 (`max_force`, per unit of the moving mass here). So a ship gathers way quickly
-/// at first and then more slowly, and settles at the ordered speed.
+/// at first and then more slowly, and settles at the ordered speed. Her damage scales the
+/// revolutions through `dynamics.max_speed` (`Hurt::speed_factor`,
+/// `DamageState::speed_factor`): each screw turns slower by its engine room's wreck, the
+/// screws together as the share [`model::screws_revolution_share`] gives, and her flooding
+/// cuts her throttle; the far step (`kinematic`) and her convoy read the same share.
 pub(super) fn step_ship_engine(
     telegraph: &Telegraph,
     dynamics: &SpeedDynamics,
@@ -269,5 +273,63 @@ mod tests {
             "{}",
             body.speed
         );
+    }
+
+    /// A destroyer-like plant (40 000 hp, 1 500 t, 36 kt) at full revolutions with her two
+    /// screws' engine rooms wrecked by `engines` settles where the screws' powers together
+    /// hold her: each screw gives half the power its own revolutions would.
+    #[test]
+    fn thrust_falls_with_engine_room_damage() {
+        let plant = Propulsion {
+            max_speed: 36.0 * KNOT,
+            power: 40_000.0 * 745.7,
+            rpm: 350.0,
+        };
+        let steady = |engines: [f64; 2]| {
+            let mut d = SpeedDynamics::new(&plant, 1.5e6);
+            d.max_speed *= model::screws_revolution_share(engines.map(|e| 1.0 - e));
+            // From her full speed she slows to where the damaged screws hold her.
+            let mut body = Body {
+                speed: plant.max_speed,
+                ..Body::default()
+            };
+            for _ in 0..(600.0 / DT) as usize {
+                body.speed = ship_way(&d, 1.0, 0.0, &body, 0.0, DT);
+            }
+            body.speed
+        };
+        let whole = steady([0.0, 0.0]);
+        assert!((whole - plant.max_speed).abs() < 1e-6, "{whole}");
+        let mut last = whole;
+        for engines in [[0.25, 0.0], [0.5, 0.0], [1.0, 0.0], [1.0, 0.5]] {
+            let v = steady(engines);
+            assert!(v < last, "{engines:?}: {v} after {last}");
+            last = v;
+            // The speed whose power is the mean of the screws' own, by bisection.
+            let d = SpeedDynamics::new(&plant, 1.5e6);
+            let power = |v: f64| d.drag(v) * v;
+            let want = engines
+                .iter()
+                .map(|e| power((1.0 - e) * plant.max_speed))
+                .sum::<f64>()
+                / 2.0;
+            let (mut lo, mut hi) = (0.0, plant.max_speed);
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                if power(mid) < want {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            assert!(
+                (v - lo).abs() <= 0.01 * plant.max_speed,
+                "{engines:?}: {v} vs {lo}"
+            );
+        }
+        // Both engine rooms wrecked: no push at all, she only coasts on (her way dies away
+        // against the hull's resistance).
+        let dead = steady([1.0, 1.0]);
+        assert!(dead < 0.02 * plant.max_speed, "{dead}");
     }
 }

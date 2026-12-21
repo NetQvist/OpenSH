@@ -868,8 +868,9 @@ fn star_stock(state: &SimState, id: UnitId) -> u32 {
         .sum()
 }
 
-/// The free escorts of `convoy` (on patrol, no alarm waiting), but `except`. Ammunition
-/// is not considered: an escort with no charges left is still free and still sent
+/// The free escorts of `convoy` (on patrol, no alarm waiting, not damaged:
+/// `DamageState::ship_damaged`, 8.2 (A)), but `except`. Ammunition is not considered: an
+/// escort with no charges left is still free and still sent
 /// (twoteam/ai_escorts_spec_two_team.md 3.3 (A)).
 fn free_escorts(
     state: &SimState,
@@ -885,10 +886,11 @@ fn free_escorts(
             let r = &state.asw.rows[u.index()];
             r.mode == EscortMode::Patrol && r.queued_alarm.is_none()
         })
+        .filter(|&u| !state.damage.ship_damaged(u))
         .collect()
 }
 
-/// [`free_escorts`] and the escorts of `convoy` only searching a remembered datum
+/// [`free_escorts`] and the undamaged escorts of `convoy` only searching a remembered datum
 /// (`Investigate`, `Search`): a held boat is better than a datum (*ours*, the user's rule
 /// that destroyers are aggressive).
 pub(super) fn attack_free(
@@ -906,6 +908,7 @@ pub(super) fn attack_free(
             (r.mode == EscortMode::Patrol && r.queued_alarm.is_none())
                 || matches!(r.mode, EscortMode::Investigate | EscortMode::Search)
         })
+        .filter(|&u| !state.damage.ship_damaged(u))
         .collect()
 }
 

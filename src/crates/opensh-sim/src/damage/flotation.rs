@@ -33,6 +33,10 @@
 //! (`.zon` `Hit_Points`) are spent every zone is wrecked: she fills everywhere at once. A
 //! zone with a `Crash Depth` fails past its share of it as the ship settles
 //! ([`super::zone_crush`]).
+//!
+//! A ship's machinery ([`machinery()`]): the zone types name her engine rooms, screws and
+//! rudder; each screw's revolutions fall with its engine room's wreck, and any wreck of them
+//! marks her damaged.
 
 use std::collections::HashMap;
 
@@ -649,6 +653,9 @@ pub fn plan_of(
     }
     plan.floats().then_some(plan)
 }
+
+mod machinery;
+pub use machinery::*;
 
 #[cfg(test)]
 mod in_play;

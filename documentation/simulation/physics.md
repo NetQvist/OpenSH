@@ -102,8 +102,9 @@ stock C2 7 kn 60 s after a stop, about 200 m in 85 s; a
 convoy visibly picks up within 1–2 min but reaches full speed only after 3–5 min.
 Submarines use the diesels on the surface and the motors below; their mass is the `.sim`'s
 plus the water they carry (no free-flooding or added mass); a flat battery gives no push.
-A flooding ship's throttle is cut by (1 − 2 × the flooded share of its reserve), none from
-half (`damage::speed_factor`); a flooding
+A damaged ship's top speed is her screws' revolution share by their engine rooms' damage ×
+(1 − 2 × her zones' flooding), none from half (`damage::speed_factor`, `damage-ships.md`
+Machinery); a flooding
 submarine's top speed falls by 0.7 × the share (*ours*). A turn costs way only through the
 hull's forces ("Steering"); there is no turning term.
 

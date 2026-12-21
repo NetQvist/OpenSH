@@ -721,12 +721,11 @@ impl DamageState {
         self.rows[id.index()].sinking.is_some()
     }
 
-    /// Share of the engines' speed a flooding ship can still make, 0..1 (for physics): her
-    /// throttle × (1 − 2 × her flooded share of the reserve), nothing from a half on
-    /// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9: one less twice the sum of
-    /// her compartments' level × `Flotability` in hundredths; the flooded share of the
-    /// reserve stands for that sum, *our reading*). A boat's flooding costs no speed here: it
-    /// cuts the revolutions of the screws its engine rooms drive
+    /// Share of the engines' speed a ship can still make, 0..1 (for physics, in play and out
+    /// of it, and for her convoy): her screws' revolution share by their engine rooms' damage
+    /// ([`DamageState::screw_share`]) × (1 − 2 × min(x, ½)) for her flooding x
+    /// ([`DamageState::ship_flooding`]; *reference*). A boat's flooding costs no speed here:
+    /// it cuts the revolutions of the screws its engine rooms drive
     /// ([`DamageState::revolution_share`]); 1 for boats.
     pub fn speed_factor(&self, id: UnitId) -> f64 {
         let boat = self
@@ -737,8 +736,20 @@ impl DamageState {
         if boat {
             1.0
         } else {
-            (1.0 - SHIP_FLOOD_THROTTLE_LOSS * self.flooding(id)).max(0.0)
+            self.screw_share(id) * ship_flood_throttle(self.ship_flooding(id))
         }
+    }
+
+    /// A ship's flooding x for her throttle ([`ship_flood_throttle`]): the sum of her zones'
+    /// fill × `Flotability` in hundredths ([`flotation::held`]; *reference*), or her flooded
+    /// share of the reserve where that is more (water that reached her hull outside her
+    /// zones, a broken keel's; and a ship without a zone plan; *ours*).
+    pub fn ship_flooding(&self, id: UnitId) -> f64 {
+        let zones = self
+            .keel
+            .plan(id)
+            .map_or(0.0, |plan| flotation::held(&plan, self.flotation_zones(id)));
+        zones.max(self.flooding(id))
     }
 
     /// The fill 0..1 of the engine room that drives `plant` on boat `id`: the diesel room's
@@ -804,8 +815,14 @@ pub fn revolution_cut(engine_damage: f64, flood: f64) -> f64 {
 }
 
 /// A ship's throttle loss per share of her reserve flooded (twoteam/behaviour_spec_two_team.md
-/// 1.13 (A), round 9).
+/// 1.13 (A), round 9; *reference*).
 pub const SHIP_FLOOD_THROTTLE_LOSS: f64 = 2.0;
+
+/// The share of her throttle a ship keeps at flooding `x` ([`DamageState::ship_flooding`]):
+/// 1 − 2 × min(x, ½), nothing from a half on (*reference*).
+pub fn ship_flood_throttle(x: f64) -> f64 {
+    1.0 - SHIP_FLOOD_THROTTLE_LOSS * x.clamp(0.0, 0.5)
+}
 
 /// The factor on the damage a hit does to `unit`: on the player's submarine with the realism
 /// switch `RealisticVulnerability` on and the fidelity switch `realistic_damage_factors` on
@@ -886,6 +903,17 @@ mod tests {
         // On the revolutions: the push, with their cube, keeps an eighth at half.
         let r = 1.0 - revolution_cut(0.0, 0.45);
         assert!((r * r * r - 0.125).abs() < 1e-12);
+    }
+
+    /// A ship keeps 1 − 2x of her throttle at flooding x, nothing from a half on.
+    #[test]
+    fn the_ships_throttle_falls_twice_as_fast_as_her_flooding() {
+        assert_eq!(ship_flood_throttle(0.0), 1.0);
+        assert!((ship_flood_throttle(0.2) - 0.6).abs() < 1e-12);
+        assert!((ship_flood_throttle(0.25) - 0.5).abs() < 1e-12);
+        assert_eq!(ship_flood_throttle(0.5), 0.0);
+        assert_eq!(ship_flood_throttle(0.8), 0.0);
+        assert_eq!(ship_flood_throttle(-1.0), 1.0);
     }
 
     /// A boat's flood water: no shortcut to her loss, no cap at one reserve, no speed lost

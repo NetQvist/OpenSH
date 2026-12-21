@@ -208,11 +208,11 @@ pub(super) fn think_one(
     let held = state.asw.rows[i]
         .target
         .and_then(|t| state.sensors.acoustic.sonar_fix(id, t));
-    // 8.2 (A): a ship first damaged (any water in her hull; our ships have no rudder,
-    // propeller or engine zones yet) leaves her hunt, once.
-    let hurt = state.damage.flooding(id) > 0.0;
+    // 8.2 (A): a damaged ship (water in her hull, or any damage to her rudder, a screw or
+    // its engine room: `DamageState::ship_damaged`) leaves her hunt and takes no other
+    // while she is damaged ([`leave_hunt`]).
+    let hurt = state.damage.ship_damaged(id);
     let row = &mut state.asw.rows[i];
-    let first_damage = hurt && !row.damaged;
     row.damaged |= hurt;
     let (fresh_quality, fix_age) = take_fix(row, &s, held, (tick, &ctx.tactics));
     // The remembered depth: the boat's depth at the last detection (charges are set to
@@ -224,14 +224,8 @@ pub(super) fn think_one(
     }
 
     // Mode changes.
-    if first_damage && row.mode != EscortMode::Patrol {
-        row.set_mode(EscortMode::Patrol, tick);
-        row.partner = None;
-        pending.released.push(id);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::EscortGaveUp { escort: id },
-        });
+    if hurt {
+        leave_hunt(row, id, tick, pending, events);
     } else {
         change_mode(
             row,
@@ -731,6 +725,33 @@ pub(super) fn change_mode(
     row.alarm = None;
 }
 
+/// A damaged escort (8.2 (A), `DamageState::ship_damaged`) leaves her hunt cleanly and
+/// starts none: a hunt she is on ends at once (her run, her partner and her helpers let go,
+/// `EscortGaveUp`; no new plan follows), an alarm waiting for her is dropped, and back on
+/// patrol her own route or station takes her helm again (`think_one`), so she never sits on
+/// a hunt's path her machinery cannot follow. A contact she holds still reaches her group's
+/// leader by the side's detections (`share::alarms`).
+fn leave_hunt(
+    row: &mut Escort,
+    id: UnitId,
+    tick: Tick,
+    pending: &mut Pending,
+    events: &mut Vec<SimEvent>,
+) {
+    row.alarm = None;
+    row.queued_alarm = None;
+    if row.mode == EscortMode::Patrol {
+        return;
+    }
+    row.set_mode(EscortMode::Patrol, tick);
+    row.partner = None;
+    pending.released.push(id);
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::EscortGaveUp { escort: id },
+    });
+}
+
 /// A search or sweep turns into an attack planned on the contact (3.5, 3.6 (A)): the escort
 /// brings the nearest free escorts unless it was itself called.
 fn start_attack(row: &mut Escort, id: UnitId, tick: Tick, pending: &mut Pending) {
@@ -825,3 +846,6 @@ pub(super) fn steer(
         EscortMode::Attack => attack_steer(row, s, ctx, fix),
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

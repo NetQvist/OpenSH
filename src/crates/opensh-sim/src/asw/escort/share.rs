@@ -327,10 +327,22 @@ pub(super) fn group_of(state: &SimState, id: UnitId) -> Group {
         .map_or(Group::Alone(id), Group::Convoy)
 }
 
-/// The leader of a group (a unit alone leads itself).
+/// The leader of a group (a unit alone leads itself): a convoy's guide, unless she is
+/// damaged (8.2 (A), `DamageState::ship_damaged`): then she has handed the lead to the
+/// first live member of the convoy that is not (in member order; *ours*), none when all
+/// are.
 fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
     match g {
-        Group::Convoy(c) => state.convoy.leader(c),
+        Group::Convoy(c) => {
+            let leads = |u: UnitId| {
+                state.units.get(u.index()).is_some_and(|i| i.alive) && !state.damage.ship_damaged(u)
+            };
+            let guide = state.convoy.leader(c)?;
+            if leads(guide) {
+                return Some(guide);
+            }
+            state.convoy.members(c).into_iter().find(|&u| leads(u))
+        }
         Group::Alone(u) => Some(u),
     }
 }
@@ -375,6 +387,7 @@ fn group_plan(
                 is_escort(state, u.index())
                     && searching(state.asw.rows[u.index()].mode)
                     && !free.contains(&u)
+                    && !state.damage.ship_damaged(u)
             })
             .collect();
         free.extend(more);
@@ -397,9 +410,10 @@ fn searching(mode: EscortMode) -> bool {
     matches!(mode, EscortMode::Investigate | EscortMode::Search)
 }
 
-/// The free escorts of group `g` (an escort alone: itself, if free).
+/// The free escorts of group `g` (an escort alone: itself, if free). A damaged ship
+/// (8.2 (A), `DamageState::ship_damaged`) is never free: no plan sends her.
 pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
-    match g {
+    let mut free = match g {
         Group::Convoy(c) => free_escorts(state, c, None),
         Group::Alone(u) => {
             let r = &state.asw.rows[u.index()];
@@ -410,7 +424,9 @@ pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
             .into_iter()
             .collect()
         }
-    }
+    };
+    free.retain(|&u| !state.damage.ship_damaged(u));
+    free
 }
 
 /// The side's ordinary detections (2.11, 3.2 (A)): a live AI unit whose own sensors now
@@ -558,4 +574,47 @@ fn spread(state: &SimState, first: UnitId, held_contact: bool) -> Vec<(Tick, Uni
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::think::tests::{FORE_ENGINES, deck_gun_hit, destroyer};
+    use super::*;
+
+    /// Runs half a second: the rounds' shares reach their zones.
+    fn settle(state: &mut SimState, events: &mut Vec<SimEvent>) {
+        for _ in 0..10 {
+            crate::step(state, &[], events);
+        }
+    }
+
+    #[test]
+    fn a_damaged_guide_hands_over_the_lead_and_no_plan_sends_a_damaged_ship() {
+        let mut state = SimState::new(13);
+        let a = destroyer(&mut state, DVec3::ZERO);
+        let b = destroyer(&mut state, DVec3::new(500.0, 0.0, 0.0));
+        let c = destroyer(&mut state, DVec3::new(-500.0, 0.0, 0.0));
+        let convoy = crate::convoy::form(&mut state, &[a, b, c], a, 19_410_601).unwrap();
+        let g = Group::Convoy(convoy);
+        assert_eq!(leader_of(&state, g), Some(a));
+        assert_eq!(free_of(&state, g), vec![a, b, c]);
+        // A round wrecks the guide's engine room: the next whole member leads, and the
+        // guide is no longer free.
+        let mut events = Vec::new();
+        deck_gun_hit(&mut state, a, FORE_ENGINES, &mut events);
+        settle(&mut state, &mut events);
+        assert!(state.damage.ship_damaged(a));
+        assert_eq!(leader_of(&state, g), Some(b));
+        assert_eq!(free_of(&state, g), vec![b, c]);
+        // Neither a call for help nor a sweep takes her.
+        assert_eq!(super::super::attack_free(&state, convoy, None), vec![b, c]);
+        // All of them damaged: none leads, none is free.
+        deck_gun_hit(&mut state, b, FORE_ENGINES, &mut events);
+        deck_gun_hit(&mut state, c, FORE_ENGINES, &mut events);
+        settle(&mut state, &mut events);
+        assert_eq!(leader_of(&state, g), None);
+        assert!(free_of(&state, g).is_empty());
+        // A ship alone leads herself, damaged or not.
+        assert_eq!(leader_of(&state, Group::Alone(a)), Some(a));
+    }
 }

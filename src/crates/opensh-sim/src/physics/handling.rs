@@ -629,24 +629,16 @@ impl HullSteer {
 }
 
 /// A ship's rudder efficiency (0..1): 1 less her rudder's damage, the mean wreck of the
-/// boxes of her `Zones.cfg` `Rudders` zone in her zone plan (`damage::flotation`; each of
-/// two rudders alike); 1 without a plan or a rudder zone.
+/// boxes of her `Zones.cfg` `Rudders` zone in her zone plan
+/// ([`crate::damage::flotation::rudder_damage`]; each of two rudders alike); 1 without a
+/// plan or a rudder zone.
 pub fn ship_rudder_efficiency(
     plan: Option<&crate::damage::flotation::FloatPlan>,
     zones: &[crate::damage::flotation::ZoneWater],
 ) -> f64 {
-    let Some(plan) = plan else {
-        return 1.0;
-    };
-    let (sum, n) = (0..plan.boxes.len().min(zones.len()))
-        .filter(|&i| {
-            plan.zone(i)
-                .is_some_and(|z| z.name.trim().eq_ignore_ascii_case("Rudders"))
-        })
-        .fold((0.0, 0usize), |(s, n), i| {
-            (s + zones[i].wreck.clamp(0.0, 1.0), n + 1)
-        });
-    if n == 0 { 1.0 } else { 1.0 - sum / n as f64 }
+    plan.map_or(1.0, |plan| {
+        1.0 - crate::damage::flotation::rudder_damage(plan, zones)
+    })
 }
 
 /// Ship `id`'s rudder efficiency from her zones' damage ([`ship_rudder_efficiency`]).
