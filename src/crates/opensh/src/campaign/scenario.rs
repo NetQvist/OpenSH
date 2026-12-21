@@ -185,29 +185,7 @@ pub fn patrol_scenario_with(
     if scenario.state.player().is_none() {
         anyhow::bail!("campaign boat class `{}` did not load", start.boat);
     }
-    let campaign_arc = Arc::new(campaign);
-    let prefetch = prefetch::ClassPrefetch::new(
-        &Vfs::shared(vfs.roots().iter().cloned()).context("opening data roots")?,
-        &catalog,
-    );
-    let mut streamer = PatrolStreamer {
-        campaign: Arc::clone(&campaign_arc),
-        streamer: Streamer::new(start.radius_m, seed),
-        vfs: prefetch.vfs().clone(),
-        catalog,
-        ahead: ahead::PlacementsAhead::new(Arc::clone(&campaign_arc), prefetch.requests()),
-        prefetch,
-        start: start.clone(),
-        next_update: 0.0,
-        groups: BTreeMap::new(),
-        stats: StreamStats::default(),
-        career: None,
-        world: world::WorldRun::new(vfs, &campaign_arc, seed, "en", rules),
-        world_seen: 0,
-        plot_seen: 0,
-        news_seen: 0,
-        seed,
-    };
+    let mut streamer = PatrolStreamer::new(vfs, campaign, catalog, start.clone(), seed, rules)?;
     streamer.update(&mut scenario.state);
     scenario.report.spawned += streamer.stats.units_spawned;
     tracing::info!(

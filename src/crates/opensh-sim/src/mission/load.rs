@@ -153,20 +153,7 @@ pub fn load_mission_bytes(
     scenario.state.sides = dated.then(|| {
         crate::sides::DatedSides::starting(sides, date, file.header.hour * 100 + file.header.minute)
     });
-    if let Some(script) = scenario.state.mission.as_mut() {
-        script.class_tonnage = scenario
-            .state
-            .classes
-            .iter()
-            .map(|c| class_displacement(vfs, catalog, &c.name))
-            .collect();
-        script.class_renown = scenario
-            .state
-            .classes
-            .iter()
-            .map(|c| class_cfg_number(vfs, catalog, &c.name, "RenownAwarded").unwrap_or(0.0))
-            .collect();
-    }
+    script_class_figures(vfs, catalog, &mut scenario.state);
     let (guns, air) = catalog.combat_libraries(vfs);
     scenario.state.guns.library = Some(guns);
     scenario.state.air.library = Some(air);

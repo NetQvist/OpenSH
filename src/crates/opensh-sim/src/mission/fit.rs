@@ -19,6 +19,29 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
         .filter(|t| t.is_finite())
 }
 
+/// Gives the mission script the tonnage and renown of the state's classes it does not know
+/// yet, up to the last one that is no torpedo: at the load, and of the ones that join later
+/// (the campaign's traffic around a mission, a save's). A torpedo fired in play brings a
+/// class without figures, so the list is the same before and after a load. Nothing without
+/// a script.
+pub(crate) fn script_class_figures(vfs: &Vfs, catalog: &UnitCatalog, state: &mut SimState) {
+    let Some(script) = state.mission.as_mut() else {
+        return;
+    };
+    let torpedo = |c: &UnitClass| matches!(c.params, ClassParams::Torpedo(_));
+    let known = state.classes.iter().rposition(|c| !torpedo(c));
+    let classes = &state.classes[..known.map_or(0, |last| last + 1)];
+    for c in classes.iter().skip(script.class_tonnage.len()) {
+        script
+            .class_tonnage
+            .push(class_displacement(vfs, catalog, &c.name));
+    }
+    for c in classes.iter().skip(script.class_renown.len()) {
+        let renown = class_cfg_number(vfs, catalog, &c.name, "RenownAwarded");
+        script.class_renown.push(renown.unwrap_or(0.0));
+    }
+}
+
 /// The loading steps after spawning, shared by every scenario: the realism switches of
 /// the data's `[Normal]` preset (`realism::RealismSettings`; stock values if the file is
 /// missing), sensor and depth-charge fits for `date` (`YYYYMMDD`, `asw::equip`) and the

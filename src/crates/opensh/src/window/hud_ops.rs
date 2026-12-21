@@ -387,7 +387,15 @@ impl Game {
                 R::ContactReport | R::StatusReport | R::WeatherReport | R::NearestContact => true,
             }
         });
-        // No career patrol: no radio contact can have been heard (stock's 4810).
+        // A single mission in the campaign's world hears radio contacts too.
+        if request == R::NearestContact
+            && let Some(r) = self.radio.as_ref()
+        {
+            r.request(request);
+            self.hud.dirty = true;
+            return;
+        }
+        // No campaign around the boat: no radio contact can have been heard (stock's 4810).
         if request == R::NearestContact
             && !offered
             && let Some(snap) = self.link.latest()

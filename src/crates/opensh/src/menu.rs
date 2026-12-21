@@ -27,6 +27,7 @@ use opensh_ui::state::Key;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_vfs::Vfs;
 
+use crate::campaign::mission_world;
 use crate::profile::SetRules;
 use crate::session::{Loaded, load_scenario_as};
 
@@ -58,8 +59,14 @@ const ACADEMY_CREW_FAMILY: &str = "Type VII";
 const ACADEMY_CREW_TIER: u8 = 1;
 
 /// The scenario a menu launch starts: the mission file with the chosen boat in place of
-/// the mission's (`session::load_scenario_as`) and the chosen realism switches.
-pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loaded> {
+/// the mission's (`session::load_scenario_as`) and the chosen realism switches; a single
+/// mission sails in the campaign's world (`campaign::mission_world`).
+pub fn load_launch(
+    vfs: &Vfs,
+    rules: &SetRules,
+    launch: &MissionLaunch,
+    seed: u64,
+) -> Result<Loaded> {
     if let Some(b) = &launch.boat {
         tracing::info!("mission {}: boat {} chosen", launch.mission.name, b.label());
     }
@@ -103,10 +110,14 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
             opensh_sim::mission::remove_player_torpedoes(&mut scenario.state);
         }
     }
+    let patrol = match launch.course.is_none() && mission_world::has_world(&launch.mission.path) {
+        true => mission_world::attach(vfs, &mut scenario, seed, rules.world.clone())?,
+        false => None,
+    };
     Ok(Loaded {
         scenario,
         own_weather: true,
-        patrol: None,
+        patrol,
     })
 }
 
@@ -428,7 +439,7 @@ impl Launch {
         seed: u64,
     ) -> Result<Loaded> {
         match self {
-            Launch::Mission(l) => load_launch(vfs, l, seed),
+            Launch::Mission(l) => load_launch(vfs, rules, l, seed),
             Launch::Career(l) => load_career(vfs, rules, careers_dir, l, seed),
             Launch::Saved(path, _) => crate::saves::load(vfs, rules, careers_dir, path),
             Launch::Replay(path, _) => {

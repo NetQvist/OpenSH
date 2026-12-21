@@ -42,7 +42,7 @@ use opensh_ui::missions::BoatChoice;
 use opensh_ui::screens::saves::SaveMark;
 use opensh_vfs::Vfs;
 
-use crate::campaign::{PatrolStart, PatrolStreamer};
+use crate::campaign::{PatrolStart, PatrolStreamer, mission_world};
 use crate::session::Loaded;
 
 mod slots;
@@ -708,11 +708,21 @@ fn rebuild_as(
     in_step: bool,
 ) -> Result<Loaded> {
     let (mut scenario, mut patrol, own_weather) = match &file.source {
-        Source::Mission(path, boat) => (
-            crate::session::load_scenario_as(vfs, Some(path), "slice", file.seed, boat.as_ref())?,
-            None,
-            true,
-        ),
+        Source::Mission(path, boat) => {
+            let mut s = crate::session::load_scenario_as(
+                vfs,
+                Some(path),
+                "slice",
+                file.seed,
+                boat.as_ref(),
+            )?;
+            // A save made without the campaign's world goes on without it.
+            let p = match file.doc.get(CAMPAIGN_SECTION) {
+                Some(_) => mission_world::attach(vfs, &mut s, file.seed, rules.world.clone())?,
+                None => None,
+            };
+            (s, p, true)
+        }
         Source::Builtin(name) => (
             crate::session::load_scenario(vfs, None, name, file.seed)?,
             None,

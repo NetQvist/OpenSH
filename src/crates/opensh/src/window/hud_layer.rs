@@ -350,10 +350,13 @@ impl Game {
                         category: opensh_ui::hud::model::RadioCategory::Sent,
                     });
                     self.log.push(snap.tick, text);
-                    if c == P::SendContactReport
-                        && let Some(b) = self.board.as_ref()
-                    {
-                        b.request(opensh_hud::game_hud::PatrolRequest::ContactReport);
+                    if c == P::SendContactReport {
+                        use opensh_hud::game_hud::PatrolRequest::ContactReport;
+                        if let Some(b) = self.board.as_ref() {
+                            b.request(ContactReport);
+                        } else if let Some(r) = self.radio.as_ref() {
+                            r.request(ContactReport);
+                        }
                     }
                 }
             }

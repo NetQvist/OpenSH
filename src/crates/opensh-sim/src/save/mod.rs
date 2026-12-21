@@ -610,6 +610,9 @@ fn restore_classes(
         };
         debug_assert_eq!(id.0 as usize, i);
     }
+    if let Some(data) = data {
+        crate::mission::script_class_figures(data.vfs, data.catalog, state);
+    }
     Ok(())
 }
 

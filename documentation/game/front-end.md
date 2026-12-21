@@ -31,7 +31,8 @@ game, all on one renderer and one sound output.
 - **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
   one: the mission file with the chosen boat in place of the mission's
   (`menu::load_launch` → `session::load_scenario_as`; `simulation/missions.md`, "The
-  player's boat"), the launch's realism switches (`SimState::set_realism`) and the
+  player's boat"), the campaign's world around a single mission (same file, "The world
+  around a single mission"), the launch's realism switches (`SimState::set_realism`) and the
   settings' game rules (the fidelity setting, `menu::Launch::load_with`; a career patrol
   too, a loaded save or replay keeps its own; `game/settings.md`, "Game rules"). `ResumeGame` (GO TO GAME) returns to the paused mission.
   `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →

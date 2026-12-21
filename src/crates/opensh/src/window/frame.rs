@@ -66,6 +66,10 @@ impl Game {
             // A group known by radio counts for the smoke report as a sighted one.
             self.log
                 .set_radio_groups(plot.iter().map(|r| r.ships).collect());
+        } else if let Some(plot) = self.radio.as_ref().and_then(|r| r.take_plot()) {
+            self.map.set_radio_reports(&plot);
+            self.log
+                .set_radio_groups(plot.iter().map(|r| r.ships).collect());
         }
         // The attack notepad's identified class of the TDC's locked target is the map's
         // identification of that contact (her sensor shapes, `opensh-map/src/sensor_rings.rs`).

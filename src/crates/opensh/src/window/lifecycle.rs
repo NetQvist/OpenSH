@@ -197,6 +197,7 @@ struct SimStart<'a> {
 struct SimParts {
     sim: SimThread,
     board: Option<crate::campaign::career::BoardReader>,
+    radio: Option<crate::campaign::mission_world::RadioReader>,
     orders: Option<OrdersModel>,
     player_course: Vec<glam::DVec3>,
     effects: EffectsTracker,
@@ -218,6 +219,7 @@ struct Assembly {
     map: MapState,
     book: RecognitionBook,
     board: Option<crate::campaign::career::BoardReader>,
+    radio: Option<crate::campaign::mission_world::RadioReader>,
     fire: FireControl,
 }
 
@@ -284,6 +286,7 @@ impl Game {
         let SimParts {
             sim,
             board,
+            radio,
             orders,
             player_course,
             effects,
@@ -343,6 +346,7 @@ impl Game {
                 map,
                 book,
                 board,
+                radio,
                 fire,
             },
         );
@@ -377,6 +381,7 @@ impl Game {
             .and_then(|p| p.board())
             .map(crate::campaign::career::BoardReader::new);
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        let radio = patrol.as_ref().and_then(|p| p.radio());
         probe.at("sea worker");
         crate::seabed::install(&mut scenario.state, land);
         probe.at("sea floor");
@@ -391,10 +396,13 @@ impl Game {
             b.send_requests_to(sim.sender());
             b
         });
+        let radio =
+            radio.map(|r| crate::campaign::mission_world::RadioReader::new(r, sim.sender()));
         probe.at("simulation thread");
         Ok(SimParts {
             sim,
             board,
+            radio,
             orders,
             player_course,
             effects,
@@ -442,6 +450,7 @@ impl Game {
             map,
             book,
             board,
+            radio,
             fire,
         } = parts;
         // The shell sets the settings' table right after (`Shell::key_map`).
@@ -471,6 +480,7 @@ impl Game {
             last_view_mode: None,
             stations: StationTrail::default(),
             board,
+            radio,
             patrol_end: None,
             mission: None,
             detected: false,

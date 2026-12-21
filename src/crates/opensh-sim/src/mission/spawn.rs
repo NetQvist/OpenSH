@@ -462,6 +462,8 @@ pub fn spawn_group(
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),
     );
+    // A mission's script counts the newcomers by their classes' figures.
+    script_class_figures(vfs, catalog, state);
     // They join on their countries' sides of the scenario's day, as a save restores them.
     crate::sides::settle(state);
     // A unit without a `CfgDate` carries the fit of the date it joined on; a save restores it

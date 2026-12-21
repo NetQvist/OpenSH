@@ -19,6 +19,7 @@ pub mod career;
 pub mod desk;
 pub mod import;
 pub mod listing;
+pub mod mission_world;
 pub mod outfit;
 pub mod prefetch;
 pub mod world;
@@ -147,7 +148,10 @@ pub struct PatrolStreamer {
     career: Option<career::CareerRun>,
     /// Air patrols, land defences, reports and orders, resupply (`world`).
     world: world::WorldRun,
-    /// World messages already passed to the career run.
+    /// A mission's radio for the window ([`mission_world`]); `None` on a career patrol,
+    /// which has its board.
+    radio: Option<mission_world::SharedRadio>,
+    /// World messages already passed to the career run or the mission's radio.
     world_seen: usize,
     /// The world's radio contact plot revision last posted to the career board
     /// ([`world::WorldRun::heard_revision`]).
@@ -169,6 +173,42 @@ impl std::fmt::Debug for PatrolStreamer {
 }
 
 impl PatrolStreamer {
+    /// The streamer of `campaign` around the boat of `start`, before its first update: its
+    /// spawned classes' files read ahead, the living world under `rules`.
+    fn new(
+        vfs: &Vfs,
+        campaign: Campaign,
+        catalog: UnitCatalog,
+        start: PatrolStart,
+        seed: u64,
+        rules: opensh_campaign::world::WorldRules,
+    ) -> Result<Self> {
+        let campaign = Arc::new(campaign);
+        let prefetch = prefetch::ClassPrefetch::new(
+            &Vfs::shared(vfs.roots().iter().cloned()).context("opening data roots")?,
+            &catalog,
+        );
+        Ok(PatrolStreamer {
+            campaign: Arc::clone(&campaign),
+            streamer: Streamer::new(start.radius_m, seed),
+            vfs: prefetch.vfs().clone(),
+            catalog,
+            ahead: ahead::PlacementsAhead::new(Arc::clone(&campaign), prefetch.requests()),
+            prefetch,
+            start,
+            next_update: 0.0,
+            groups: BTreeMap::new(),
+            stats: StreamStats::default(),
+            career: None,
+            world: world::WorldRun::new(vfs, &campaign, seed, "en", rules),
+            radio: None,
+            world_seen: 0,
+            plot_seen: 0,
+            news_seen: 0,
+            seed,
+        })
+    }
+
     /// Campaign time at simulation time `seconds`.
     pub fn time_at(&self, seconds: f64) -> CampaignTime {
         self.start.time.plus_minutes(seconds / 60.0)
@@ -311,12 +351,17 @@ impl PatrolStreamer {
                 run.world_news(&self.world.log[self.world_seen..], self.world.objectives());
                 self.world_seen = self.world.log.len();
             }
+        } else if let Some(r) = &self.radio {
+            mission_world::heard(r, &self.world.log[self.world_seen..]);
+            self.world_seen = self.world.log.len();
         }
         if self.plot_seen != self.world.heard_revision() {
             self.plot_seen = self.world.heard_revision();
             let plot = self.radio_plot(state);
             if let Some(run) = self.career.as_ref() {
                 run.set_radio_plot(plot);
+            } else if let Some(r) = &self.radio {
+                mission_world::plotted(r, plot);
             }
         }
         radio
@@ -395,6 +440,11 @@ impl PatrolStreamer {
     /// The career patrol's board (objectives, radio, goal, end), if any.
     pub fn board(&self) -> Option<career::SharedBoard> {
         self.career.as_ref().map(career::CareerRun::board)
+    }
+
+    /// A mission's radio for the window, if this is a mission's world.
+    pub fn radio(&self) -> Option<mission_world::SharedRadio> {
+        self.radio.clone()
     }
 
     /// The patrol start.

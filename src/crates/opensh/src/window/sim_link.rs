@@ -506,6 +506,27 @@ impl Game {
                 self.patrol_end = s.ended;
             }
         }
+        self.world_radio();
+    }
+
+    /// The radio lines of the campaign's world around a single mission: to the radio
+    /// messages page and the message log.
+    fn world_radio(&mut self) {
+        let (Some(radio), Some(snap)) = (self.radio.as_ref(), self.link.interp.latest()) else {
+            return;
+        };
+        let tick = snap.tick;
+        for (time, text) in radio.take_lines() {
+            let line = self.log.messages().line(tx::RADIO_LINE, &[&text]);
+            self.log.push(tick, line);
+            self.hud.radio.push(opensh_ui::hud::LogLine {
+                time,
+                role: "RA".to_string(),
+                text,
+                category: opensh_ui::hud::model::RadioCategory::Received,
+            });
+            self.hud.dirty = true;
+        }
     }
 
     /// Mission messages also go to the radio messages page (`F10`/`radio-messages`) with

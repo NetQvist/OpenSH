@@ -167,6 +167,9 @@ struct Game {
     stations: StationTrail,
     /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
     board: Option<crate::campaign::career::BoardReader>,
+    /// A single mission's radio (the campaign's world around it; a career patrol has its
+    /// board).
+    radio: Option<crate::campaign::mission_world::RadioReader>,
     /// The career patrol ended (the shell then shows the report).
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
     /// The mission's debriefing as last published (missions with a script).

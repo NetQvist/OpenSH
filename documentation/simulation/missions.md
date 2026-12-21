@@ -128,6 +128,33 @@ clock), `mission::dated` (the countries' sides, an exercise's), `an_old_save_tak
 `real_missions_slow_sides_follow_the_countries` (every mission of every set),
 `real_academy_convoy_course_units_present`.
 
+### The world around a single mission
+
+A single mission sails in the campaign's world of its date (*reference*;
+`opensh::campaign::mission_world`): the traffic of the three campaign layers, their harbours,
+shore defences, minefields and nets, the air bases' aircraft and the radio contact reports,
+as on a patrol (`campaign/living-world.md`). Many files hold little more than the boat: their
+targets are the campaign's (stock's harbour raid; GWX: seven missions, among them the convoy,
+fjord and channel ones).
+
+- The mission keeps its own units, script, clock, weather and sides; the campaign is asked for
+  the mission's start on its own clock, and its groups come and go around the boat within
+  200 km as on a patrol. A ship that joins counts for the script's goals with her class's
+  tonnage and renown (`mission::script_class_figures`).
+- Left to patrols (*reference*): headquarters' intercept orders and docking.
+- The radio's lines go to the radio messages page and the message log, the reported contacts
+  to the navigation map; "Report contacts" and the contact report work
+  (`mission_world::RadioReader`; a career patrol has its board instead).
+- Alone in their own file: the academy's courses, the museum, the menus' backgrounds, the
+  built-in scenarios and multiplayer battles (*ours* for the last, `missing.md`).
+- A save keeps the world; one made without it goes on without it (`game/saving.md`).
+- By the data's own dates and speeds the convoy of one GWX mission (7 July 1942) is still
+  468 km from the boat at the start.
+
+Real data (`opensh-campaign`, `real_world_single_missions_have_their_surroundings`): every
+mission whose file holds only the boat finds ships within 200 km (stock and GWX; OAE has no
+such mission).
+
 ### Fit date
 
 An AI unit is fitted for its `CfgDate` (`UnitInfo::fit_date`, `SimState::fit_date`): its
