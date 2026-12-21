@@ -211,8 +211,9 @@ impl CareerData {
     /// Whether a transfer to flotilla `to` would be approved now (twoteam/
     /// behaviour_spec_two_team.md 4.11 (A)), in the spec's order: the war-end cut first; the
     /// flotilla must be on the list (active four weeks ahead); a captain with the top rank
-    /// (saved, imported or reached by renown) or the Swords passes the rest; else a patrol must be finished, and he must have served
-    /// his time ([`CareerData::served`]). No renown test, no boat test.
+    /// (saved, imported or reached by renown) or the Swords passes the rest; else a patrol
+    /// must be finished, and he must have served his time ([`CareerData::served`]). No
+    /// renown test, no boat test.
     pub fn check_transfer(&self, career: &Career, to: usize) -> Result<(), TransferRefusal> {
         if career.ended.is_some() || career.orders.is_none() {
             return Err(TransferRefusal::NoCareer);

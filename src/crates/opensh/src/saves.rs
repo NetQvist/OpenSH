@@ -6,9 +6,9 @@
 //! game rebuilds the scenario from: the [`Source`], the seed and the title), `sim` (the
 //! simulation, `opensh_sim::save`) and the game's own parts (`campaign`: the campaign
 //! traffic in play; `career`: a career patrol's run with its career; `map`, `log`,
-//! `notepad`, `view`, `crew`, `marks`, `speech`: the window's). Loading rebuilds the scenario from
-//! its source with the save's seed, then restores the simulation and the game parts into
-//! it, so the patrol runs on exactly from the saved moment.
+//! `notepad`, `view`, `crew`, `marks`, `speech`: the window's). Loading rebuilds the
+//! scenario from its source with the save's seed, then restores the simulation and the game
+//! parts into it, so the patrol runs on exactly from the saved moment.
 //!
 //! Every save carries a check value over its header and members ([`CHECK_MEMBER`]): a file
 //! damaged on disk (cut off, a flipped bit) or edited by hand is refused with a reason

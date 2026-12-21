@@ -57,7 +57,7 @@
   frame has run for 15 s (`diagnostics.md`, "Crash and freeze reports").
 - **Game rules on the thread**: the data set's compression limits are the game's
   (`profile::CompressionLimits`); where one changes the simulation, the thread gives an
-  order (the GWX fatigue rule: `Command::HoldFatigue` when the compression crosses the
+  order (the data sets' fatigue rule: `Command::HoldFatigue` when the compression crosses the
   data's `3DRender`). The simulation itself never reads the compression. The game's
   `compression_watch` reads the state between ticks and holds a ceiling while a situation
   lasts (land near, the boat hunted, contacts, damage going on, a worn-out crew;
@@ -152,16 +152,17 @@ something needs attention the compression drops, which changes only the pacing.
 How it is tested (`sim_thread/tests.rs`): the same game runs through the thread's own
 batches on a fake clock at ×1, ×8, ×128 and ×1024, with the frame taking the mailbox at 60,
 144, 30 and 60 frames a second and the thread waking up to 2 ms late after its waits, so the
-batches run 1, 1, about 10 and about 80 to 120 ticks each. The full state hash (every field
+batches run 1, 1, about 10 to 16 and about 80 to 125 ticks each. The full state hash (every field
 a patrol save holds) after the same tick count is identical at every compression, and again
 when the game is saved, written to save text, loaded and run on at three points on the way.
 `outcomes_do_not_depend_on_compression_or_frame_rate` runs a synthetic scenario (a boat
 under orders and a merchant on a route, 3 game minutes, no data; a load also gives the
 saved state back exactly); `real_threads_outcomes_do_not_depend_on_compression` (ignored,
 real data) runs the built-in escort scenario on every configured set for 4 game minutes,
-loading as the game does (`saves::parse`, `saves::rebuild`). Both run with limits that never drop the
-compression and without the fatigue rule, so each run keeps the compression it asked for;
-an attention cap of the simulation's own is raised again at once, as a player would.
+loading as the game does (`saves::parse`, `saves::rebuild`). Both run with limits that
+never drop the compression and without the fatigue rule, so each run keeps the compression
+it asked for; an attention cap of the simulation's own is raised again at once, as a player
+would.
 
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the stock range).
 Values above ×32 can be set only

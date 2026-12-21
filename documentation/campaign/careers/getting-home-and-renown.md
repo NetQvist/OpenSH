@@ -96,7 +96,8 @@
   the highest one, with one rank entry in the log. A set without `RankLevel3` gives no top
   rank by renown (a warning when the rules are read); the top rank then comes only from a
   saved or imported record. The top rank reached by renown is the saved one in every way:
-  the transfer's waiting period is skipped (`awards-and-office.md`). The crew's promotions and medals follow the patrol's renown and tonnage
+  the transfer's waiting period is skipped (`awards-and-office.md`). The crew's promotions
+  and medals follow the patrol's renown and tonnage
   ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
   scores the captain's decorations. The
   next date is the return day plus the stay (`dockyard.md`, "Time in base": the larger of

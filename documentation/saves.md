@@ -320,8 +320,8 @@ selection, the waiting crew reports; `tdc_panel::tests` for the notepad with its
 they are saved as they are.
 
 **Game-side parts** (map marks, message log, notepad and TDC selection, view, crew
-reaction clocks, waiting crew reports, campaign streaming, the career run) derive their save, or have a saved
-mirror type, the same way and are written in the game's patrol save
+reaction clocks, waiting crew reports, campaign streaming, the career run) derive their
+save, or have a saved mirror type, the same way and are written in the game's patrol save
 (`opensh/src/saves.rs`, one member each; the window's parts through
 `Game::save_parts` / `load_parts` in `window/lifecycle/parts.rs`, the waiting crew reports
 through the game's sound, `GameAudio::speech_snapshot` / `restore_speech`; the simulation

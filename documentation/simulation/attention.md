@@ -69,7 +69,7 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 ×1, the later ship dialogs within the reset time cap compression at OAE's ×128 (mod-pack
 documentation) or, in GWX (`DialogLaterCap=none`, `opensh::profile::NO_CAP`, 6 hours;
 *guess*: the pack's documents do not state the rule's form), keep it; aircraft dialogs
-always drop to ×1, and in stock every dialog does; and the GWX fatigue rule
+always drop to ×1, and in stock every dialog does; and the fatigue rule of every set
 (`FatigueUpTo3DRender`: above the data's `3DRender`, ×32, the thread orders
 `Command::HoldFatigue` when the compression crosses it, which sets the saved
 `CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule

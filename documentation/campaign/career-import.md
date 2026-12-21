@@ -76,7 +76,8 @@ tanker day and no reply state, as a new one).
 ## Report (`ImportReport`)
 
 Lines `not carried over: …` name what the career cannot hold: the unfinished patrol (sailed
-again), a `PlayerRank` that is no rank level (a new captain's 10) and `Experience`, external and extra torpedo places, the stale
+again), a `PlayerRank` that is no rank level (a new captain's 10) and `Experience`, external
+and extra torpedo places, the stale
 `AftTubes<i>` places, clamped kill counts, a pack's crew record 1, a next departure after the
 war's end, non-zero planes
 downed, crew lost and wounded, medals and promotions of a patrol, systems' damage (repaired

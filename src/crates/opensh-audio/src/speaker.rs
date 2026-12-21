@@ -30,8 +30,8 @@
 //! waiting, first among its speaker's reports of its priority, and is said from its start
 //! after the load, its age counted from the save (*ours*).
 //!
-//! Voices heard from another compartment are played as recorded by default (the observer:
-//! no intercom sound in the original); [`SpeechSettings::filter_intercom`] band-limits them
+//! Voices heard from another compartment are played as recorded by default (the observer
+//! heard no intercom sound in play); [`SpeechSettings::filter_intercom`] band-limits them
 //! ([`intercom_filter`]). The queue ([`SpeechQueue`]) is pure and runs on a caller-given
 //! clock; [`SpeechPlayer`] plays its decisions on an [`Audio`].
 
@@ -452,7 +452,7 @@ pub struct SpeechSettings {
     /// Volume of every utterance (linear; the Speech bus has its own volume on top).
     pub volume: f32,
     /// Band-limit voices from another compartment ([`intercom_filter`]; default off: the
-    /// observer heard no intercom sound in the original).
+    /// observer heard no intercom sound in play).
     pub filter_intercom: bool,
     /// Extra gain of intercom voices (1: as recorded; our choice).
     pub intercom_gain: f32,

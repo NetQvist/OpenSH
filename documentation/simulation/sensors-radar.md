@@ -29,7 +29,8 @@ across north are written as two, GEMA's 0–20 and 340–360), so this serves mo
 The acoustic sets' and the AI eyes' limits are written either side of the bow
 (`MinBearing`..`MaxBearing`, the boats' acoustic sets their first `Bearing` window); that form
 does not run across north, and a minimum above the maximum is logged and read as 0..maximum,
-the arc over the bow (`acoustic::bow_arc`, *ours*; no set's data has one). Decoys: `Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
+the arc over the bow (`acoustic::bow_arc`, *ours*; no set's data has one). Decoys:
+`Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
 (`life_time` in minutes, 5 / 7.5 / 10 / 12.5 / 15 *(data: matches the menu descriptions'
 "3–5 .. 12–15 minutes")*, `surface` 250–350 m², `noise` 0) with a `wpn_BoldsLauncher`
 (`bolds_count` 10, `eject_speed` 5 m/s). Names the tables use but `Sensors.dat` lacks are
