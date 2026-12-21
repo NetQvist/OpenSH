@@ -177,3 +177,239 @@ fn random_options_scale_per_patrol_and_only_the_enemy() {
     assert_eq!(SensorFactors::default().enemy_acoustic_scale(3), (1.0, 1.0));
     assert_eq!(SensorFactors::default().thermocline_scale(3), 1.0);
 }
+
+/// OAE's night light keys (*data*: the global tuning file's night block).
+fn oae_night_light() -> NightLight {
+    NightLight {
+        night: [1.4; 4],
+        threshold_tan: -0.25,
+        full_moon_impact: 0.6,
+        cloudy_share: 0.6,
+        fade_elevation_deg: 50.0,
+    }
+}
+
+const CLEAR: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
+
+#[test]
+fn the_night_light_ramps_in_the_suns_tangent_to_the_weathers_reciprocal() {
+    let n = oae_night_light();
+    let night = n.night_value(&CLEAR, 1.3);
+    assert!((night - 1.0 / 1.4).abs() < 1e-12);
+    // Sun at the horizon: the day's value; halfway down the tangent: halfway; at the
+    // threshold and below: the night's.
+    assert_eq!(n.ramp(1.3, night, 0.0), 1.3);
+    let half = n.ramp(1.3, night, -0.125);
+    assert!((half - 0.5 * (1.3 + 1.0 / 1.4)).abs() < 1e-12, "{half}");
+    assert!((n.ramp(1.3, night, -0.25) - night).abs() < 1e-12);
+    assert!((n.ramp(1.3, night, -0.6) - night).abs() < 1e-12);
+    // A plain linear ramp: the same tangent gives the same value every time, it does not
+    // drift back towards the day's.
+    assert_eq!(n.ramp(1.3, night, -0.2), n.ramp(1.3, night, -0.2));
+    // The sun up keeps the day's value whatever the moon.
+    let day_sky = NightSky {
+        sun_elevation_deg: 10.0,
+        classes: CLEAR,
+        moon_brightness: 1.0,
+        moon_elevation_deg: 60.0,
+        northern_lights: 0.0,
+    };
+    assert_eq!(n.value(1.3, &day_sky, MOON_ALBEDO), 1.3);
+    // The weather's factors blend by the classes' shares (their reciprocals); a class at 0
+    // keeps the day's value.
+    let mixed = NightLight {
+        night: [2.0, 4.0, 0.0, 1.0],
+        ..n
+    };
+    let v = mixed.night_value(&[0.5, 0.5, 0.0, 0.0], 1.3);
+    assert!((v - (0.25 + 0.125)).abs() < 1e-12);
+    assert!((mixed.night_value(&[0.0, 0.0, 1.0, 0.0], 1.3) - 1.3).abs() < 1e-12);
+}
+
+#[test]
+fn the_moon_share_is_the_cube_of_the_phase_faded_low_and_clouded() {
+    let n = oae_night_light();
+    // Full, half and new moon high in a clear sky.
+    assert!((n.moon_share(1.0, 60.0, &CLEAR, MOON_ALBEDO) - 1.0).abs() < 1e-12);
+    assert!((n.moon_share(0.5, 60.0, &CLEAR, MOON_ALBEDO) - 0.125).abs() < 1e-12);
+    assert_eq!(n.moon_share(0.0, 60.0, &CLEAR, MOON_ALBEDO), 0.0);
+    // At 25 degrees, half its height's fade; below the horizon none.
+    assert!((n.moon_share(1.0, 25.0, &CLEAR, MOON_ALBEDO) - 0.5).abs() < 1e-12);
+    assert_eq!(n.moon_share(1.0, -1.0, &CLEAR, MOON_ALBEDO), 0.0);
+    // Cloudy passes the cloudy share, overcast and rain none.
+    assert!((n.moon_share(1.0, 60.0, &[0.0, 1.0, 0.0, 0.0], MOON_ALBEDO) - 0.6).abs() < 1e-12);
+    assert_eq!(
+        n.moon_share(1.0, 60.0, &[0.0, 0.0, 1.0, 0.0], MOON_ALBEDO),
+        0.0
+    );
+    assert_eq!(
+        n.moon_share(1.0, 60.0, &[0.0, 0.0, 0.0, 1.0], MOON_ALBEDO),
+        0.0
+    );
+    // The multiplier is capped at 1 after it.
+    assert!((n.moon_share(1.0, 60.0, &CLEAR, 3.0) - 1.0).abs() < 1e-12);
+    // The phase's brightness from the illuminated fraction: linear in the phase angle.
+    assert!((phase_brightness(1.0) - 1.0).abs() < 1e-12);
+    assert!((phase_brightness(0.5) - 0.5).abs() < 1e-12);
+    assert!(phase_brightness(0.0).abs() < 1e-12);
+    // A clear full moon high at full dark: 0.714 / 0.4 = 1.79.
+    let sky = NightSky {
+        sun_elevation_deg: -30.0,
+        classes: CLEAR,
+        moon_brightness: 1.0,
+        moon_elevation_deg: 60.0,
+        northern_lights: 0.0,
+    };
+    let v = n.value(1.3, &sky, MOON_ALBEDO);
+    assert!((v - 1.0 / 1.4 / 0.4).abs() < 1e-9, "{v}");
+    // The northern lights' term is added after the moon's.
+    let lit = NightSky {
+        northern_lights: 0.1,
+        ..sky
+    };
+    assert!((n.value(1.3, &lit, MOON_ALBEDO) - v - 0.1).abs() < 1e-12);
+    assert_eq!(eye_light_factor(v), v);
+}
+
+#[test]
+fn the_moon_divisor_falls_back_to_one_when_not_positive() {
+    let n = oae_night_light();
+    assert!((n.moon_divisor(1.0) - 0.4).abs() < 1e-12);
+    assert_eq!(n.moon_divisor(0.0), 1.0);
+    let whole = NightLight {
+        full_moon_impact: 1.0,
+        ..n
+    };
+    assert_eq!(whole.moon_divisor(1.0), 1.0);
+    let over = NightLight {
+        full_moon_impact: 1.5,
+        ..n
+    };
+    assert_eq!(over.moon_divisor(0.8), 1.0);
+}
+
+#[test]
+fn the_sky_classes_sum_to_one_and_rain_takes_its_share() {
+    for i in 0..=100 {
+        let c = f64::from(i) / 100.0;
+        for r in [0.0, 0.3, 1.0] {
+            let w = sky_classes(c, r);
+            assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+            assert!((w[3] - r).abs() < 1e-12);
+        }
+    }
+    assert_eq!(sky_classes(0.0, 0.0), [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(sky_classes(1.0, 0.0), [0.0, 0.0, 1.0, 0.0]);
+    assert_eq!(rain_share(0.0), 0.0);
+    assert_eq!(rain_share(0.25), 0.5);
+    assert_eq!(rain_share(1.0), 1.0);
+}
+
+#[test]
+fn the_night_light_reads_its_keys_outside_the_crew_visuals_switch() {
+    let keys = |k: &str| -> Option<f64> {
+        match k {
+            "Night light factor clear"
+            | "Night light factor cloudy"
+            | "Night light factor overcast"
+            | "Night light factor overcast rain mist" => Some(1.4),
+            "Night light threshold sun under horizon" => Some(-0.25),
+            "Impact full moon on light factor" => Some(0.6),
+            "Moon light intensity cloudy as % from clear wheather" => Some(0.6),
+            "Start fading Moonlight degree above horizon" => Some(50.0),
+            "Moon light multiplier" => Some(3.2),
+            _ => None,
+        }
+    };
+    let mut f = SensorFactors::default();
+    f.read_night(&keys, false);
+    assert_eq!(f.night_light, Some(oae_night_light()));
+    // Without the switch the player's moon keeps only its drawn light.
+    assert_eq!(f.moonlight.map(|m| m.full_moon_impact), Some(0.0));
+    assert!(f.night_fog.is_none());
+    let mut on = SensorFactors::default();
+    on.read_night(&keys, true);
+    assert_eq!(on.moonlight.map(|m| m.full_moon_impact), Some(0.6));
+    assert_eq!(on.night_light, f.night_light);
+    // No night light keys: none.
+    let mut none = SensorFactors::default();
+    none.read_night(&|_| None, true);
+    assert!(none.night_light.is_none() && none.is_empty());
+}
+
+/// A state at full dark (sun 30 degrees down) under a full moon 60 degrees up in a clear
+/// sky, with `factors`.
+fn moonlit_night(factors: SensorFactors) -> crate::state::SimState {
+    use crate::sensors::daylight::{Light, SkyClock};
+    let mut state = crate::state::SimState::new(1);
+    state.tuning.sensor_factors = factors;
+    let mut clock = SkyClock::new(day(1941, 1, 15), Default::default(), 0.0);
+    clock.light = Some(Light {
+        sun_elevation_deg: -30.0,
+        moon_elevation_deg: 60.0,
+        moon_illuminated: 1.0,
+        lux: 0.25,
+        daylight: 0.2,
+    });
+    state.sensors.sky = Some(clock);
+    state.sensors.environment.daylight = 0.2;
+    state
+}
+
+fn oae_moonlight() -> Moonlight {
+    Moonlight {
+        full_moon_impact: 0.6,
+        cloudy_share: 0.6,
+        fade_elevation_deg: 50.0,
+        light_multiplier: 3.2,
+    }
+}
+
+#[test]
+fn the_enemys_factor_moves_at_night_while_stock_and_the_player_side_stay() {
+    use crate::sensors::{TargetLight, pass};
+    // Stock: no night light; the day's factor stands and the enemy's eyes see what they
+    // saw before.
+    let stock = moonlit_night(SensorFactors::default());
+    assert_eq!(enemy_light_factor(&stock, 1.0), None);
+    let (env, cfg, _) = pass::light(&stock);
+    assert_eq!(cfg.light_factor, stock.sensors.visual.light_factor);
+    assert_eq!(env.daylight, 0.2);
+    // OAE: the enemy's factor follows the night light (a clear full moon high: 1.79).
+    let oae = moonlit_night(SensorFactors {
+        moonlight: Some(oae_moonlight()),
+        night_light: Some(oae_night_light()),
+        ..SensorFactors::default()
+    });
+    let f = enemy_light_factor(&oae, 1.3).expect("night light");
+    assert!((f - 1.0 / 1.4 / 0.4).abs() < 1e-9, "{f}");
+    let mut oae_day = oae.clone();
+    oae_day.sensors.visual.light_factor = 1.3;
+    let (env, cfg, _) = pass::light(&oae_day);
+    assert!((cfg.light_factor - f).abs() < 1e-12);
+    // The environment's daylight stays the sky's: the moon acts by who looks.
+    assert_eq!(env.daylight, 0.2);
+    // The light on a target: the player's side keeps the moon's darkness scaling, the
+    // enemy's eyes see the sky's light where the night light carries the moon, and every
+    // eye keeps it in a set without the night light.
+    let m = oae_moonlight();
+    let target = |moon_for_enemy: bool| TargetLight {
+        ambient: 0.2,
+        sun: 0.0,
+        sun_azimuth: 0.0,
+        sun_altitude: 0.0,
+        moonlit: Some((m, 1.0)),
+        moon_for_enemy,
+        lamp: 0.0,
+        beams: Default::default(),
+        flash: 0.0,
+    };
+    let lit = m.lit(0.2, 1.0);
+    assert!(lit > 0.2);
+    assert_eq!(target(false).towards(90.0, false), lit);
+    assert_eq!(target(true).towards(90.0, false), lit);
+    assert_eq!(target(false).towards(90.0, true), 0.2);
+    assert_eq!(target(true).towards(90.0, true), lit);
+    assert!(!pass::moon_reaches_enemy(&oae));
+    assert!(pass::moon_reaches_enemy(&stock));
+}

@@ -17,9 +17,7 @@ use opensh_app::profile::{
 };
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
-use opensh_sim::sensors::factors::{
-    DepthEffect, Moonlight, SensorFactors, ThermalLayers, ThermalRegion,
-};
+use opensh_sim::sensors::factors::{DepthEffect, SensorFactors, ThermalLayers, ThermalRegion};
 use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{DieselOverload, FailurePeriod, SnorkelWind, StormReload, Tuning};
 use opensh_sim::weapons::KNOT;

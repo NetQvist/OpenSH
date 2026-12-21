@@ -102,6 +102,9 @@ tunables! {
     /// The wind at which the enemy impairment's near-surface hydrophone share is full (calm: none).
     NearSurfaceMaxWind = "sensors.near_surface_max_wind",
         crate::sensors::impairment::NEAR_SURFACE_MAX_WIND, 1.0, 50.0, "m/s", Reference;
+    /// The multiplier on the cube of the moon's phase in the enemy's night light factor (a half moon an eighth of a full one).
+    MoonAlbedo = "sensors.moon_albedo",
+        crate::sensors::factors::MOON_ALBEDO, 0.0, 10.0, "x", Reference;
     /// With the extra deck_work_enemy_watch: how near an enemy the boat holds stops her deck transfer.
     DeckWorkEnemyRange = "weapons.deck_work_enemy_range",
         crate::weapons::DECK_WORK_ENEMY_RANGE, 0.0, 100_000.0, "m", Guess;

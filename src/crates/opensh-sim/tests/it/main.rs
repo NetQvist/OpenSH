@@ -56,6 +56,7 @@ mod real_load_profile;
 mod real_merchants;
 mod real_missions;
 mod real_missions_multiplayer;
+mod real_night_light;
 mod real_save;
 mod real_sea;
 mod real_sensor_flags;

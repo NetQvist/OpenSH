@@ -301,7 +301,10 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     // enemy's eyes take all of it: their rule divides it by the data's light factor before
     // holding it to 1, so a bright sun, a lamp or a gun flash still counts above full light
     // where that factor is over 1. The player's crew reads at most full light.
-    let seen = s.light.towards(d.x.atan2(-d.z).to_degrees()).max(0.0);
+    let seen = s
+        .light
+        .towards(d.x.atan2(-d.z).to_degrees(), ob.ai_observer)
+        .max(0.0);
     let light = if ob.ai_observer { seen } else { seen.min(1.0) };
     let sight = Sighting {
         distance,

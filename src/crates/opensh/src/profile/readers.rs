@@ -113,47 +113,11 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
             });
         }
     }
-    // The crew visuals switch: the moon on detection, the night's fog factors and fog
-    // distances. The moon light multiplier (what is drawn, "not so much detection") stands
-    // outside the switch in the file.
-    let visuals = on("Switch crew visuals correction on or off");
-    let impact = num("Impact full moon on light factor").filter(|_| visuals);
-    let multiplier = num("Moon light multiplier");
-    if impact.is_some() || multiplier.is_some() {
-        f.moonlight = Some(Moonlight {
-            full_moon_impact: impact.unwrap_or(0.0),
-            cloudy_share: num("Moon light intensity cloudy as % from clear wheather")
-                .unwrap_or(0.0),
-            fade_elevation_deg: num("Start fading Moonlight degree above horizon").unwrap_or(0.0),
-            light_multiplier: multiplier.unwrap_or(1.0),
-        });
-    }
-    if impact.is_some() {
-        let by_level = |key: &str, moon: &str| -> Vec<f64> {
-            (0..4)
-                .map_while(|i| num(&format!("{key} {moon} {i}")))
-                .collect()
-        };
-        let fog = "Night visual fog factor";
-        let (full_moon, new_moon) = (by_level(fog, "FM"), by_level(fog, "NM"));
-        if !(full_moon.is_empty() && new_moon.is_empty()) {
-            f.night_fog = Some(opensh_sim::sensors::factors::NightFog {
-                full_moon,
-                new_moon,
-            });
-        }
-        let zmax = "Night ObjectsRelativeZMax";
-        let (full_moon, new_moon) = (by_level(zmax, "FM"), by_level(zmax, "NM"));
-        if !(full_moon.is_empty() && new_moon.is_empty()) {
-            f.night_fog_distance = Some(opensh_sim::sensors::factors::NightFogDistance {
-                full_moon,
-                new_moon,
-                new_moon_impact: num("Impact new moon on ObjectsRelativeZMax").unwrap_or(1.0),
-                // The day's values come from the sky scene (`day_fog_distances`).
-                day: Vec::new(),
-            });
-        }
-    }
+    // The night's groups (`SensorFactors::read_night`): under the crew visuals switch the
+    // moon on the player's side and the night's fog factors and fog distances; outside it
+    // the moon light multiplier (what is drawn, "not so much detection") and the enemy's
+    // night light factor.
+    f.read_night(&num, on("Switch crew visuals correction on or off"));
     tracing::info!(?f, "sensor factors from the data's global tuning file");
     f
 }

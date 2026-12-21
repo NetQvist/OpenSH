@@ -375,24 +375,29 @@ fn visual_passes(
 }
 
 /// The sensors' light and visual constants this tick (as the visual pass uses them): the
-/// environment with the sea's state and the night's moonlight and fog distance, the visual
-/// constants with the night's fog factor, and the night's visibility scale.
+/// environment with the sea's state and the night's fog distance, the visual constants
+/// with the night's fog factor and the enemy's night light factor, and the night's
+/// visibility scale. The environment's daylight is the sky's: the data set's moonlight
+/// acts on the light on each target by who looks ([`as_seen`]).
 pub(super) fn light(state: &SimState) -> (SensorEnvironment, VisualConfig, f64) {
     let mut env = state.sensors.environment;
     if let Some(s) = state.sea.douglas_sea_state() {
         env.sea_state = s;
     }
     let mut cfg = state.sensors.visual;
-    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light),
-    // the night's visual fog factor by fog level and moon (`factors::NightFog`) and the
-    // night's fog distance (`factors::NightFogDistance`, the drawn fog's too:
-    // `factors::night_look`).
+    // The night's visual fog factor by fog level and moon (`factors::NightFog`, the
+    // crew's) and the night's fog distance (`factors::NightFogDistance`, the drawn fog's
+    // too: `factors::night_look`).
     let night = factors::night_look(state);
-    if let Some((m, moon)) = moonlit(state) {
-        if let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref() {
-            cfg.family_fog = fog.factor(night.fog_level, moon, env.daylight, cfg.family_fog);
-        }
-        env.daylight = m.lit(env.daylight, moon);
+    if let Some((_, moon)) = moonlit(state)
+        && let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref()
+    {
+        cfg.family_fog = fog.factor(night.fog_level, moon, env.daylight, cfg.family_fog);
+    }
+    // The enemy's light factor by the sun, the weather and the moon (`factors::NightLight`;
+    // the day's `Sim.cfg` value without it).
+    if let Some(f) = factors::enemy_light_factor(state, cfg.light_factor) {
+        cfg.light_factor = f;
     }
     env.visibility *= night.visibility_scale;
     (env, cfg, night.visibility_scale)
@@ -407,6 +412,12 @@ pub(super) fn moonlit(state: &SimState) -> Option<(factors::Moonlight, f64)> {
         .sky
         .is_some_and(|c| c.light.is_some())
         .then(|| (m, factors::night_look(state).moon))
+}
+
+/// Whether the data set's moonlight ([`moonlit`]) acts on the light the enemy's eyes see:
+/// not where the set's night light factor carries the moon for them (`factors::NightLight`).
+pub(super) fn moon_reaches_enemy(state: &SimState) -> bool {
+    state.tuning.sensor_factors.night_light.is_none()
 }
 
 /// Daylight `raw` as the visual model reads it under the data set's moonlight `moonlit`.
@@ -479,13 +490,13 @@ pub(super) fn shown_target(
         sun: 0.0,
         sun_azimuth: 0.0,
         sun_altitude: 0.0,
-        moonlit: None,
+        moonlit: lit.moonlit,
+        moon_for_enemy: moon_reaches_enemy(state),
         lamp,
         beams: lit.beams,
         flash: lit.flash,
     };
     if let Some(p) = place {
-        light.moonlit = lit.moonlit;
         let table = state.sensors.env_light.as_ref().and_then(|t| {
             t.sample(
                 daylight::envlight::weather_type(p.cover),

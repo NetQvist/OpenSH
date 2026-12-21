@@ -579,7 +579,8 @@ struct Shown {
 
 /// The light on a target for the detection rules (`daylight::envlight`): the ambient
 /// light plus the sun's light weighted by the line of sight, then the data set's moonlight
-/// factor, plus the light of a fire, star shell or searchlight on it
+/// factor (not for the enemy's eyes where the set's night light factor carries the moon),
+/// plus the light of a fire, star shell or searchlight on it
 /// (twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A): each other light
 /// adds its own luminance × intensity).
 #[derive(Debug, Clone, Copy)]
@@ -593,6 +594,8 @@ struct TargetLight {
     sun_altitude: f64,
     /// The data set's moonlight factor (`pass::as_seen`).
     moonlit: Option<(factors::Moonlight, f64)>,
+    /// Whether the moonlight factor acts on the enemy's eyes too (`pass::moon_reaches_enemy`).
+    moon_for_enemy: bool,
     /// The fires' and star shells' light on the target (luminance × intensity × the
     /// distance term, before [`LAMP_WEIGHT`]).
     lamp: f64,
@@ -609,14 +612,16 @@ struct TargetLight {
 const LAMP_WEIGHT: f64 = 0.5;
 
 impl TargetLight {
-    /// The light on the target seen along compass bearing `bearing_deg`.
-    fn towards(&self, bearing_deg: f64) -> f64 {
+    /// The light on the target seen along compass bearing `bearing_deg` by an enemy eye
+    /// (`ai_eye`) or the player's side.
+    fn towards(&self, bearing_deg: f64, ai_eye: bool) -> f64 {
         let w = if self.sun > 0.0 {
             daylight::envlight::sun_weight(bearing_deg, self.sun_azimuth, self.sun_altitude)
         } else {
             0.0
         };
-        pass::as_seen(self.ambient + self.sun * w, self.moonlit)
+        let moonlit = self.moonlit.filter(|_| !ai_eye || self.moon_for_enemy);
+        pass::as_seen(self.ambient + self.sun * w, moonlit)
             + self.lamp * LAMP_WEIGHT
             + self.beams.towards(bearing_deg)
             + self.flash
