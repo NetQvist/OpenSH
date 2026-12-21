@@ -52,10 +52,30 @@ where their boxes are; farther off, and for a class without boxes, an oriented b
 reference point (waterline centre): ±length/2, ±beam/2, from `draught` below to `draught`
 above *(guess)*; target pitch and roll are ignored. The angle off square (below) is taken to
 the face of the box struck. A torpedo set deeper than the hull passes under the impact
-pistol (see "Pistols and failures" for the magnetic pistol). Not built: the hit's shove on
-the struck hull (the torpedo's `impulse` at the point, again about 1 s later, and a
-vertical kick at 0.3 s; the ship's body has no sway state, and the later pushes' sizes are
-*guesses*).
+pistol (see "Pistols and failures" for the magnetic pistol).
+**The shove on the struck hull** (`physics::impulse`, given where the weapons step resolves a
+`TorpedoHit`, contact or under the keel; a dud shoves nothing). The torpedo's impulse (*data*: its
+`Detonating.impulse`; read, *ours*, as the speed change it gives a hull of one long ton, as a depth
+charge's `explosion_impulse`: 2000 moves a hull of 14 000 long tons 0.14 m/s) pushes the struck
+hull at the hit point, horizontally along the torpedo's path; the same push again 1 s
+later; and a kick upward at the hit point 0.3 s after the first (*reference*: the three
+pushes and their times; the second shove's size, the first's, and the kick's, half the
+impulse, are *guesses*, tunables `physics.hit_second_shove` and `physics.hit_kick`). The
+first acts at the hit; the later ones wait in the physics table (saved with it) and act at
+the start of the physics step of their tick, counted from the step the first one first
+moves her, at the hit point in her own frame. A push changes her rates as her mass and
+inertia give: her sway and turn rate (her `.sim` mass, yaw inertia `m·(L² + B²)/12`, as
+her steering), her heave, pitch and roll rates on her buoyant body (its mass with the water
+in her; roll inertia `M·(0.4B)²` about her centre of gravity, pitch inertia as the body's;
+`../damage-ships.md`, "Buoyant body"). Her way ahead stays the engines' (*ours*). A push
+below her centre of gravity rolls her keel away from the hit (the struck side down), the
+kick lifts the struck side; a push off amidships turns her. A small ship moves more than a
+large one. A struck boat takes the same pushes (her dived mass as a charge's jolt counts
+it): sway, turn, heave and pitch; her cosmetic roll moves by the rate the push gives × the
+4 s roll lag, at most 10° (*ours*). A lost ship still on her body is pushed too; a lost
+boat or a broken ship is not.
+Tests: `physics::impulse` unit tests (sense, times, save, mass);
+`a_hit_shoves_the_struck_ship_along_the_path_and_a_dud_does_not`.
 The earliest contact counts. Before the dated arming distance ("Pistols and failures": 150–400 m by type and date)
 the shooter cannot be hit and any other contact is a `TorpedoDud`, except a soft graze, which
 runs on ("Pistols and failures"). An armed

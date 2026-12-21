@@ -12,12 +12,15 @@
 //! sections against the water the damage puts in her, to the end of a lost ship's way
 //! down); then the wave motion of the hull ([`waves`]: heave, pitch and roll from the sea,
 //! an offset on the calm-water pose). Then the ships' shafts ([`shafts`]: the revolutions
-//! law, a second behind). Plain `f64` arithmetic in unit order: deterministic.
+//! law, a second behind). Before the step, the pushes of torpedo hits that are due
+//! ([`impulse`]: the shove on a struck hull, again a second later, and a kick upward).
+//! Plain `f64` arithmetic in unit order: deterministic.
 
 pub mod dive;
 mod engine;
 pub mod handling;
 pub mod heavy_weather;
+pub mod impulse;
 pub mod kinematic;
 pub mod model;
 pub mod orders;
@@ -36,9 +39,11 @@ pub mod waves;
 pub use tick::*;
 use wave_ride::*;
 
-/// Integrates one tick of motion ([`tick::update`]: every live ship and submarine, and
-/// every lost ship still on her way down), then the ships' shafts ([`shafts::update`]).
+/// Applies the hits' pushes that are due ([`impulse::update`]), integrates one tick of
+/// motion ([`tick::update`]: every live ship and submarine, and every lost ship still on her
+/// way down), then the ships' shafts ([`shafts::update`]).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    impulse::update(state);
     tick::update(state, events);
     shafts::update(state);
 }
@@ -362,6 +367,8 @@ pub struct PhysicsState {
     /// `None` (or past the end) until her first step: she starts at her target, as does
     /// every ship of a save without them.
     ship_shafts: Vec<Option<f64>>,
+    /// The pushes of torpedo hits still to come ([`impulse`]), in the order queued.
+    shoves: Vec<impulse::Shove>,
 }
 
 impl Default for PhysicsState {
@@ -371,6 +378,7 @@ impl Default for PhysicsState {
             pending: Vec::new(),
             crew_orders: true,
             ship_shafts: Vec::new(),
+            shoves: Vec::new(),
         }
     }
 }

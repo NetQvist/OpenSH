@@ -129,6 +129,12 @@ tunables! {
     /// Rigged for silent running, the crew pumps its trim water anyway this far past the ordered depth (extra `crew_trim_compensation`).
     CrewTrimSilentSlip = "physics.crew_trim_silent_slip",
         crate::physics::vertical::SILENT_PUMP_SLIP, 0.0, 200.0, "m", Guess;
+    /// A torpedo hit's second shove on the struck hull, a second after the first, as a share of the first.
+    HitSecondShove = "physics.hit_second_shove",
+        crate::physics::impulse::SECOND_SHOVE_SHARE, 0.0, 3.0, "x", Guess;
+    /// A torpedo hit's vertical kick upward at the hit point, 0.3 s after the first shove, as a share of the torpedo's impulse.
+    HitKick = "physics.hit_kick",
+        crate::physics::impulse::KICK_SHARE, 0.0, 3.0, "x", Guess;
     /// HP air a torpedo launch takes, as a share of the bank (extra `air_costs`).
     TorpedoAir = "supplies.torpedo_air",
         crate::supplies::TORPEDO_AIR, 0.0, 0.1, "x", Guess;

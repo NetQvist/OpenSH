@@ -79,6 +79,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `physics.crew_trim_capacity` | 0.015 | 0–0.1 | × | *guess* | the crew's trim water against flood water, a share of the submerged mass, with the extra `crew_trim_compensation` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim; `physics::vertical::TRIM_CAPACITY`) |
 | `physics.crew_trim_flood_rate` | 100 | 0–1000 | kg/s | *guess* | how fast that trim water floods in (`physics::vertical::TRIM_FLOOD_RATE`) |
 | `physics.crew_trim_silent_slip` | 20 | 0–200 | m | *guess* | rigged for silent running, the crew pumps its trim water anyway this far past the ordered depth (`physics::vertical::SILENT_PUMP_SLIP`) |
+| `physics.hit_second_shove` | 1 | 0–3 | × | *guess* | a torpedo hit's second shove on the struck hull, a second after the first, as a share of the first (`weapons/firing-and-runs.md`, Hits; `physics::impulse::SECOND_SHOVE_SHARE` is the default) |
+| `physics.hit_kick` | 0.5 | 0–3 | × | *guess* | a torpedo hit's vertical kick upward at the hit point, 0.3 s after the first shove, as a share of the torpedo's impulse (`physics::impulse::KICK_SHARE` is the default) |
 | `supplies.torpedo_air` | 0.01 | 0–0.1 | × | *guess* | HP air a torpedo launch takes, a share of the bank, with the extra `air_costs` (`supplies.md`, Compressed air; `supplies::TORPEDO_AIR`) |
 | `supplies.diesel_start_air` | 0.005 | 0–0.1 | × | *guess* | HP air a diesel start takes, with the extra `air_costs` (`supplies::DIESEL_START_AIR`) |
 | `supplies.compressor_leak` | 0.02 | 0–0.5 | ×/h | *guess* | HP air a wrecked compressor loses per hour × its damage, with the extra `air_costs` (`supplies::AIR_LEAK_RATE`) |

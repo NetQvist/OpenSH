@@ -333,6 +333,7 @@ fn resolve(
         run::Outcome::UnderKeel { target, position } => {
             state.units[i].alive = false;
             state.bodies[i].speed = 0.0;
+            crate::physics::impulse::torpedo_hit(state, target, position, heading, params.impulse);
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::TorpedoHit {
@@ -409,6 +410,13 @@ fn resolve(
                     },
                 });
             } else {
+                crate::physics::impulse::torpedo_hit(
+                    state,
+                    target,
+                    position,
+                    heading,
+                    params.impulse,
+                );
                 events.push(SimEvent {
                     tick,
                     kind: SimEventKind::TorpedoHit {

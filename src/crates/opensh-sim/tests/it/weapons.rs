@@ -411,6 +411,79 @@ fn hit_on_stationary_broadside_target() {
     assert!(!state.units[t.index()].alive);
 }
 
+/// A hit shoves the struck ship along the torpedo's path by its impulse over her mass in
+/// long tons, again a second later, with a kick upward between; a dud shoves nothing.
+#[test]
+fn a_hit_shoves_the_struck_ship_along_the_path_and_a_dud_does_not() {
+    const IMPULSE: f64 = 2000.0;
+    const MASS: f64 = 5.0e6;
+    let mut f = fit();
+    if let ClassParams::Torpedo(t) = &mut f.kinds[0].params {
+        t.impulse = IMPULSE;
+    }
+    let shot = |dud: bool| {
+        let (mut state, boat, _) = scenario_with(f.clone(), None);
+        state.weapons.config.dud_chance = if dud { 1.0 } else { 0.0 };
+        let class = state.add_class(UnitClass {
+            name: "Ship".into(),
+            model: "ship.dat".into(),
+            params: ClassParams::Ship(ShipParams {
+                hull: MERCHANT,
+                mass: MASS,
+                ..ShipParams::default()
+            }),
+        });
+        // 1000 m north, heading east: the torpedo, running north, pushes her north.
+        let ship = state.spawn(
+            "ship",
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body {
+                position: DVec3::new(0.0, 0.0, -1000.0),
+                heading: PI / 2.0,
+                ..Body::default()
+            },
+        );
+        let events = run(&mut state, &[fire(boat, 0, 0.0, 4.0, 1)], 10_000);
+        (state, ship, events)
+    };
+    let (mut state, ship, events) = shot(false);
+    assert!(has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoHit { .. }
+    )));
+    // Her starboard is south: a push north is a sway to port.
+    let first = IMPULSE / (MASS / opensh_sim::physics::params::LONG_TON);
+    let sway = state.physics.sway(ship);
+    assert!(
+        sway < -0.9 * first && sway > -1.01 * first,
+        "{sway} vs {first}"
+    );
+    assert_eq!(state.physics.pending_shoves(ship), 2);
+    run_ticks(&mut state, 22);
+    assert_eq!(state.physics.pending_shoves(ship), 0);
+    assert!(
+        state.bodies[ship.index()].position.z < -1000.0,
+        "pushed north"
+    );
+    let (state, ship, events) = shot(true);
+    assert!(has(&events, |k| matches!(
+        k,
+        SimEventKind::TorpedoDud { .. }
+    )));
+    assert_eq!(state.physics.sway(ship), 0.0);
+    assert_eq!(state.physics.pending_shoves(ship), 0);
+}
+
+fn run_ticks(state: &mut SimState, ticks: usize) {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        step(state, &[], &mut events);
+    }
+}
+
 #[test]
 fn miss_when_passing_astern() {
     // Ship heading east with its stern 10 m east of the torpedo track.

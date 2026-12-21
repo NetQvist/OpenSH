@@ -1,17 +1,32 @@
 //! Save of the physics table (`sim.physics`): per unit the helm, rudder, throttle,
 //! battery, ballast and trim state, HP air, snorkel and wave motion (`WaveRow`), the
-//! player's pending crew orders, the crew-orders switch and each ship's shaft revolutions
-//! (`PhysicsState::ship_shafts`; all derived; this file holds what a derive cannot say). A
-//! save without the ships' shafts loads with none, so every ship's start at their target
-//! on her first step (`shafts::update`).
+//! player's pending crew orders, the crew-orders switch, each ship's shaft revolutions
+//! (`PhysicsState::ship_shafts`) and the pushes of torpedo hits still to come
+//! (`PhysicsState::shoves`, [`super::impulse`]: a save between a hit and its second shove
+//! keeps it); all derived; this file holds what a derive cannot say. A save without the
+//! ships' shafts loads with none, so every ship's start at their target on her first step
+//! (`shafts::update`); one without the pushes loads with none to come.
 //!
 //! Left out: the hull's wave response (`WaveRow::response`), set from the class when the
 //! unit spawns. Pending orders other than physics commands never occur (`Station::of` is
 //! `None` for them) and are refused on load.
 
+use super::impulse::Shove;
 use super::orders::{PendingOrder, Shown, Station};
 use crate::command::{Command, EngineOrder};
 use crate::state::UnitId;
+use crate::time::Tick;
+
+impl Default for Shove {
+    fn default() -> Self {
+        Self {
+            at: Tick(0),
+            unit: UnitId(0),
+            point: [0.0; 3],
+            impulse: [0.0; 3],
+        }
+    }
+}
 
 impl Default for PendingOrder {
     fn default() -> Self {
@@ -125,11 +140,18 @@ mod tests {
             ..PendingOrder::default()
         });
         a.ship_shafts = vec![None, Some(-61.25)];
+        a.shoves.push(Shove {
+            at: Tick(27),
+            unit: UnitId(1),
+            point: [12.5, -9.75, -4.0],
+            impulse: [0.1, 0.2, -2.032_1e6],
+        });
         let mut b = class_less(2);
         assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(a.pending, b.pending);
         assert_eq!(a.rows, b.rows);
         assert_eq!(a.ship_shafts, b.ship_shafts);
+        assert_eq!(a.shoves, b.shoves);
     }
 
     /// A save written before the ships' shafts were kept loads with none, and each ship's
