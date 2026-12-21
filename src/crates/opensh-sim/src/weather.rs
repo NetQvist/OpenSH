@@ -7,7 +7,8 @@
 //!   changes in every mission and patrol whatever the mission file says
 //!   (twoteam/behaviour_spec_two_team.md 5.1 (A)), at intervals by the season and the
 //!   latitude ([`interval_hours`]; OAE every 19 hours, `Tuning::weather`), re-read all the
-//!   time. Each change walks from the levels before: the wind by up to 15 m/s either way, the
+//!   time. With the extra `mission_weather_as_written` a single mission follows its own
+//!   interval and drift limits instead ([`Variation`]). Each change walks from the levels before: the wind by up to 15 m/s either way, the
 //!   heading by up to 180°, the cloud and weather levels by whole steps; rain only under
 //!   overcast, which also adds wind; the packs' own storm rules (5.1, 5.2 (A)).
 //! - **Conditions** ([`Conditions`]: fog visibility, cloud cover, deck, rain, wind, and the
@@ -119,6 +120,10 @@ pub const SEA_FOLLOW_S: f64 = 60.0;
 pub const SEA_STEP: f64 = 0.25;
 /// ... or its heading this far (degrees).
 pub const SEA_HEADING_STEP: f64 = 2.0;
+/// With the extra `mission_weather_as_written`: the wind (m/s) one step of the mission's
+/// `WindRand` lets it drift from the start (the file gives steps, not m/s). *Ours* (A?);
+/// tunable `weather.wind_rand_step`.
+pub const WIND_RAND_STEP: f64 = 5.0;
 /// Severity change from which the navigator reports the weather improving or worsening.
 /// *Our choice.*
 pub const REPORT_SEVERITY: f64 = 0.5;
@@ -129,7 +134,9 @@ pub enum Drift {
     /// No natural change (tools, tests and the museum; forced changes still work).
     #[default]
     Fixed,
-    /// A mission: free changes at the seasonal intervals, whatever the mission file says.
+    /// A mission: free changes at the seasonal intervals, whatever the mission file says
+    /// (with the extra `mission_weather_as_written`, at the file's own interval and within
+    /// its drift limits, [`Variation`]).
     Mission,
     /// A campaign patrol: the same free changes (the patrol's region and month set the
     /// season and the polar wind floor).
@@ -142,14 +149,38 @@ pub enum Drift {
 pub struct WeatherRules {
     /// Fixed, mission or patrol.
     pub drift: Drift,
+    /// A single mission's own variation as its file writes it (`None` for patrols, tools
+    /// and saves without it: the seasonal rule in every setting). Used only with the extra
+    /// `mission_weather_as_written` ([`WeatherRules::as_written`]).
+    pub written: Option<Variation>,
+}
+
+/// What a mission file writes about its weather's changes (`[Mission]` `WeatherRndInterval`
+/// and `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand`, *data*), with the start levels
+/// the drift is bounded around. The seasonal rule ignores it; with the extra
+/// `mission_weather_as_written` a single mission changes at [`Variation::interval_h`] (0:
+/// never by itself) and each change stays within [`Variation::bound`].
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Variation {
+    /// `WeatherRndInterval`: hours between changes as written (0..96; 0 no change by itself).
+    pub interval_h: f64,
+    /// `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand`: how many steps each item may drift
+    /// from the start either way (0..2; 0 fixed).
+    pub rand: [i64; 4],
+    /// The mission's start levels.
+    pub start: Levels,
 }
 
 impl WeatherRules {
-    /// The rules of a mission: it changes whatever its header says (`WeatherRndInterval` and
-    /// the `*Rand` keys are not used; twoteam/behaviour_spec_two_team.md 5.1 (A)).
-    pub fn from_header(_h: &MisHeader) -> Self {
+    /// The rules of a mission: it changes at the seasonal intervals whatever its header says
+    /// (twoteam/behaviour_spec_two_team.md 5.1 (A)); the header's `WeatherRndInterval`, the
+    /// `*Rand` keys and the start levels are kept for the extra `mission_weather_as_written`
+    /// ([`Variation`]).
+    pub fn from_header(h: &MisHeader) -> Self {
         Self {
             drift: Drift::Mission,
+            written: Some(Variation::from_header(h)),
         }
     }
 
@@ -157,12 +188,22 @@ impl WeatherRules {
     pub fn patrol() -> Self {
         Self {
             drift: Drift::Patrol,
+            written: None,
         }
     }
 
     /// True if the weather can change at all.
     pub fn changes(&self) -> bool {
         self.drift != Drift::Fixed
+    }
+
+    /// The mission's own variation when it is in force: with the extra
+    /// `mission_weather_as_written` on (`as_written`), in a single mission
+    /// ([`Drift::Mission`]) whose file was read. `None`: the seasonal rule.
+    pub fn as_written(&self, as_written: bool) -> Option<&Variation> {
+        self.written
+            .as_ref()
+            .filter(|_| as_written && self.drift == Drift::Mission)
     }
 }
 

@@ -716,3 +716,218 @@ fn stock_and_gwx_have_no_change_at_the_start() {
     );
     assert!(firsts.iter().any(|&h| h < first - 1.0), "{firsts:?}");
 }
+
+/// A single mission (1 January, the stock rule) whose file writes `interval_h` and `rand`
+/// (fog, clouds, precipitation, wind steps) from `start`, the extra
+/// `mission_weather_as_written` set `on`.
+fn written_mission(
+    seed: u64,
+    start: Levels,
+    interval_h: f64,
+    rand: [i64; 4],
+    on: bool,
+) -> SimState {
+    let h = MisHeader {
+        month: 1,
+        fog: start.fog,
+        clouds: start.clouds,
+        precip: start.precip,
+        wind_speed: start.wind_speed,
+        wind_heading_deg: start.wind_heading_deg,
+        weather_interval_h: interval_h,
+        weather_rand: rand,
+        ..MisHeader::default()
+    };
+    let w = DynamicWeather::new(start, WeatherRules::from_header(&h)).with_region(Some(0), Some(1));
+    let mut s = state_no_sea(seed, w);
+    s.fidelity
+        .set(crate::fidelity::Switch::MissionWeatherAsWritten, on);
+    s
+}
+
+/// The hours of every change while running `s` for `hours`, a minute at a time.
+fn hours_of_changes(s: &mut SimState, hours: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    run(s, hours, 60, |s, _| {
+        let n = s.weather.as_ref().unwrap().changes() as usize;
+        while out.len() < n {
+            out.push(s.tick.seconds() / 3600.0);
+        }
+    });
+    out
+}
+
+#[test]
+fn the_mission_file_s_variation_is_kept_in_the_rules() {
+    let start = levels(1, 2, 1, 7.5);
+    let h = MisHeader {
+        fog: 1,
+        clouds: 2,
+        precip: 1,
+        wind_speed: 7.5,
+        wind_heading_deg: 90.0,
+        weather_interval_h: 5.0,
+        weather_rand: [1, 0, 2, 1],
+        ..MisHeader::default()
+    };
+    let r = WeatherRules::from_header(&h);
+    let v = r.written.expect("the header's variation");
+    assert_eq!((v.interval_h, v.rand, v.start), (5.0, [1, 0, 2, 1], start));
+    // In force only with the switch, and only in a single mission.
+    assert_eq!(r.as_written(true), Some(&v));
+    assert_eq!(r.as_written(false), None);
+    assert_eq!(WeatherRules::patrol().as_written(true), None);
+    assert_eq!(WeatherRules::default().as_written(true), None);
+    // The extra is off in Faithful and on in OpenSH+.
+    use crate::fidelity::{Fidelity, Profile, Switch};
+    assert!(!Fidelity::default().on(Switch::MissionWeatherAsWritten));
+    assert!(Fidelity::new(Profile::OpenShPlus).on(Switch::MissionWeatherAsWritten));
+    // An unreadable or negative interval is 0: no change by itself.
+    for bad in [-3.0, f64::NAN, f64::INFINITY] {
+        let v = Variation {
+            interval_h: bad,
+            ..v
+        };
+        assert!(v.still() && v.interval_h() == 0.0, "{bad}");
+    }
+}
+
+#[test]
+fn switched_off_a_written_mission_keeps_the_seasonal_interval() {
+    // The file's 5 h is ignored: the first change after January's seasonal interval (no
+    // sky clock: the middle of January, 82 h).
+    let mut s = written_mission(31, levels(0, 1, 0, 8.0), 5.0, [1, 1, 1, 1], false);
+    let hours = hours_of_changes(&mut s, 24.0 * 8.0);
+    let first = interval_hours(season_day(1, 15, 0.0), None);
+    assert_eq!(hours.len(), 2, "{hours:?}");
+    assert!((hours[0] - first).abs() < 0.02, "{hours:?} {first}");
+}
+
+#[test]
+fn as_written_a_mission_changes_at_its_own_interval() {
+    let mut s = written_mission(32, levels(0, 1, 0, 8.0), 5.0, [1, 1, 1, 1], true);
+    let hours = hours_of_changes(&mut s, 24.0);
+    assert_eq!(hours.len(), 4, "{hours:?}");
+    for (k, h) in hours.iter().enumerate() {
+        let due = 5.0 * (k + 1) as f64;
+        assert!((h - due).abs() < 0.02, "{hours:?}");
+    }
+    // The file's interval also stands in for a set's fixed one (OAE's 19 h).
+    let mut s = written_mission(33, levels(0, 1, 0, 8.0), 5.0, [1, 1, 1, 1], true);
+    s.tuning.weather = oae_rule();
+    let hours = hours_of_changes(&mut s, 24.0);
+    // The change at the start, then every 5 h (the first interval cut short).
+    assert!((5..=6).contains(&hours.len()), "{hours:?}");
+    assert!(
+        hours
+            .windows(2)
+            .skip(1)
+            .all(|p| (p[1] - p[0] - 5.0).abs() < 0.02)
+    );
+}
+
+#[test]
+fn a_written_interval_of_zero_never_changes_by_itself() {
+    let start = levels(0, 1, 0, 8.0);
+    for rule in [WeatherRule::default(), oae_rule()] {
+        let mut s = written_mission(34, start, 0.0, [2, 2, 2, 2], true);
+        s.tuning.weather = rule;
+        let fog = levels(2, 2, 0, 4.0);
+        s.weather
+            .as_mut()
+            .unwrap()
+            .force(Tick::from_seconds(2.0 * 3600.0), fog);
+        let hours = hours_of_changes(&mut s, 24.0 * 10.0);
+        let w = s.weather.as_ref().unwrap();
+        assert!(hours.is_empty(), "{hours:?}");
+        assert_eq!(w.next_change(), None);
+        // The forced change still came.
+        assert_eq!(*w.levels(), fog);
+    }
+    // The debug hold still works.
+    let mut s = written_mission(35, start, 0.0, [0, 0, 0, 0], true);
+    let held = HeldWeather {
+        fog: 3,
+        clouds: 2,
+        wind_speed: 12.0,
+        ..HeldWeather::default()
+    };
+    s.weather.as_mut().unwrap().hold(Some(held));
+    run(&mut s, 1.0, 60, |_, _| {});
+    let w = s.weather.as_ref().unwrap();
+    assert_eq!(w.here(), held.clean().conditions());
+    assert_eq!(w.changes(), 0);
+}
+
+#[test]
+fn as_written_levels_stay_inside_the_rand_band() {
+    // Overcast held, the weather level ±1, rain ±1, the wind ±1 step (5 m/s).
+    let mut s = written_mission(36, levels(1, 2, 0, 8.0), 1.0, [1, 0, 1, 1], true);
+    let mut seen = Vec::new();
+    run(&mut s, 205.0, 60, |s, _| {
+        let w = s.weather.as_ref().unwrap();
+        if seen.len() < w.changes() as usize {
+            seen.push(*w.levels());
+        }
+    });
+    assert!(seen.len() >= 200, "{}", seen.len());
+    for l in &seen {
+        assert!((0..=2).contains(&l.fog), "{l:?}");
+        assert_eq!(l.clouds, 2, "{l:?}");
+        assert!((0..=1).contains(&l.precip), "{l:?}");
+        assert!((3.0..=13.0).contains(&l.wind_speed), "{l:?}");
+    }
+    // The band is used, not a fixed weather.
+    let any = |f: &dyn Fn(&Levels) -> bool| seen.iter().any(f);
+    assert!(any(&|l| l.fog == 1) && any(&|l| l.fog == 2));
+    assert!(any(&|l| l.precip == 0) && any(&|l| l.precip == 1));
+    assert!(any(&|l| l.wind_speed > 12.9) && any(&|l| l.wind_speed < 11.0));
+    // Rand 0 everywhere: the levels and the wind stay the start's.
+    let start = levels(1, 1, 0, 8.0);
+    let mut s = written_mission(37, start, 1.0, [0, 0, 0, 0], true);
+    run(&mut s, 30.0, 60, |s, _| {
+        let w = s.weather.as_ref().unwrap();
+        let l = w.levels();
+        assert_eq!((l.fog, l.clouds, l.precip, l.wind_speed), (1, 1, 0, 8.0));
+    });
+    assert!(s.weather.as_ref().unwrap().changes() >= 29);
+    // The tunable step widens the wind's band.
+    let mut s = written_mission(38, start, 1.0, [0, 0, 0, 1], true);
+    s.tunables
+        .set(crate::tunables::Tunable::WeatherWindRandStep, 2.0)
+        .unwrap();
+    run(&mut s, 60.0, 60, |s, _| {
+        let wind = s.weather.as_ref().unwrap().levels().wind_speed;
+        assert!((6.0..=10.0).contains(&wind), "{wind}");
+    });
+}
+
+#[test]
+fn a_written_mission_s_save_resumes_the_same_sequence() {
+    let mut s = written_mission(39, levels(1, 1, 0, 8.0), 3.0, [1, 1, 1, 1], true);
+    run(&mut s, 20.0, 60, |_, _| {});
+    let w = s.weather.clone().unwrap();
+    assert!(w.rules().written.is_some() && w.changes() >= 6);
+    let mut back = DynamicWeather::default();
+    assert_eq!(crate::save::round_trip(&w, &mut back).unwrap(), None);
+    assert_eq!(back, w);
+    // Resumed, the same changes follow.
+    let mut resumed = written_mission(39, levels(1, 1, 0, 8.0), 3.0, [1, 1, 1, 1], true);
+    resumed.tick = s.tick;
+    resumed.set_weather(Some(back));
+    resumed.sea = crate::sea::Sea::default();
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    run(&mut s, 30.0, 60, |s, _| {
+        a.push(*s.weather.as_ref().unwrap().levels())
+    });
+    run(&mut resumed, 30.0, 60, |s, _| {
+        b.push(*s.weather.as_ref().unwrap().levels())
+    });
+    assert_eq!(a, b);
+    // A save without the mission's variation loads as the seasonal rule.
+    let mut value = opensh_save::to_value(&w);
+    value["rules"].as_object_mut().unwrap().remove("written");
+    let old: DynamicWeather = opensh_save::from_value(&value).unwrap();
+    assert_eq!(old.rules().written, None);
+    assert_eq!(old.rules().as_written(true), None);
+}

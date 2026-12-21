@@ -193,6 +193,9 @@ tunables! {
     StreamStraggleDistance = "stream.straggle_distance", 5000.0, 500.0, 100_000.0, "m", Ours;
     /// A unit of a campaign group in play slower than this while its formation sails on has stopped and streams as a group of its own.
     StreamStoppedSpeed = "stream.stopped_speed", 0.25, 0.0, 5.0, "m/s", Ours;
+    /// With the extra `mission_weather_as_written`: the wind one step of a mission's `WindRand` lets it drift from the start wind.
+    WeatherWindRandStep = "weather.wind_rand_step",
+        crate::weather::WIND_RAND_STEP, 0.0, 15.0, "m/s", Ours;
 }
 
 impl Tunable {

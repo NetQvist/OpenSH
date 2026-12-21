@@ -215,3 +215,64 @@ pub(super) fn sea_step(built: f64, now: f64) -> f64 {
         built
     }
 }
+
+impl Variation {
+    /// The variation a mission header writes (*data*: `WeatherRndInterval`, the `*Rand`
+    /// keys and the start levels of `[Mission]`).
+    pub fn from_header(h: &MisHeader) -> Self {
+        Self {
+            interval_h: h.weather_interval_h,
+            rand: h.weather_rand,
+            start: Levels {
+                fog: h.fog,
+                clouds: h.clouds,
+                precip: h.precip,
+                wind_speed: clean_wind(h.wind_speed),
+                wind_heading_deg: clean_heading(h.wind_heading_deg),
+            },
+        }
+    }
+
+    /// Hours between the mission's own changes: `WeatherRndInterval` as written; 0 (also
+    /// for a negative or unreadable value) means the weather never changes by itself.
+    pub fn interval_h(&self) -> f64 {
+        if self.interval_h.is_finite() {
+            self.interval_h.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// True if the mission's weather never changes by itself (interval 0).
+    pub fn still(&self) -> bool {
+        self.interval_h() <= 0.0
+    }
+
+    /// `levels` held within the mission's drift limits: the weather level (`Fog`), the
+    /// clouds and the precipitation each within their `*Rand` steps of the start (0: the
+    /// start's), the wind speed within `WindRand` × `wind_step` m/s of the start wind, each
+    /// still in its own range. The heading is not limited.
+    pub fn bound(&self, levels: Levels, wind_step: f64) -> Levels {
+        let s = &self.start;
+        let [fog, clouds, precip, wind] = self.rand.map(|r| r.max(0));
+        let near = |v: i64, start: i64, r: i64, max: i64| {
+            v.clamp(start.saturating_sub(r), start.saturating_add(r))
+                .clamp(0, max)
+        };
+        let reach = wind as f64 * wind_step.max(0.0);
+        let wind_speed = if levels.wind_speed.is_finite() {
+            levels
+                .wind_speed
+                .clamp(s.wind_speed - reach, s.wind_speed + reach)
+        } else {
+            s.wind_speed
+        };
+        Levels {
+            fog: near(levels.fog, s.fog, fog, 3),
+            clouds: near(levels.clouds, s.clouds, clouds, 2),
+            precip: near(levels.precip, s.precip, precip, 2),
+            wind_speed: clean_wind(wind_speed),
+            wind_heading_deg: levels.wind_heading_deg,
+        }
+    }
+}

@@ -1,6 +1,8 @@
 //! The weather's tick and what the rest of the simulation reads of it by position.
 
 use super::*;
+use crate::fidelity::Switch;
+use crate::tunables::Tunable;
 
 /// One tick of the weather: forced and scheduled changes, then (once per simulated second)
 /// the conditions and what follows them (sensors' visibility, the sky's cover, the sea).
@@ -10,14 +12,23 @@ use super::*;
 /// change. With `WeatherRule::change_at_start` (OAE) the first change comes at the first
 /// update, before the first interval; none while the weather is held or a forced change is
 /// due then.
+///
+/// With the extra `mission_weather_as_written` (read from `state.fidelity` at every check,
+/// so a resumed save draws the same sequence) a single mission changes at its file's own
+/// interval instead (0: never by itself; forced changes and the debug hold still work) and
+/// every change is held within its drift limits ([`Variation`]).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let seed = state.seed;
     let rule = state.tuning.weather;
     let random_start = state.tuning.random_start_weather;
     let polar_wind_floor = state.tuning.polar_wind_floor;
+    let as_written = state.fidelity.on(Switch::MissionWeatherAsWritten);
+    let wind_step = state.tunables.get(Tunable::WeatherWindRandStep);
     let second = tick.0.is_multiple_of(u64::from(TICKS_PER_SECOND));
     let place = match state.weather.as_ref() {
+        // A mission that never changes by itself has nothing to schedule.
+        Some(w) if w.rules.as_written(as_written).is_some_and(Variation::still) => None,
         Some(w) if second || w.next_change.is_none() => Some(season_place(state, w.month)),
         Some(_) => None,
         None => return,
@@ -25,6 +36,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let Some(w) = state.weather.as_mut() else {
         return;
     };
+    let written = w.rules.as_written(as_written).copied();
+    if written.is_some_and(|v| v.still()) {
+        w.next_change = None;
+    }
+    let bound = written.map(|v| (v, wind_step));
     let forced_now = w.forced.first().is_some_and(|&(at, _)| at <= tick);
     if w.next_change.is_none()
         && w.rules.drift == Drift::Patrol
@@ -41,10 +57,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if let Some((day, lat)) = place
         && w.rules.changes()
     {
-        let hours = match rule.fixed_interval_h {
+        let hours = match (written, rule.fixed_interval_h) {
+            // The mission's own interval (`mission_weather_as_written`).
+            (Some(v), _) => v.interval_h(),
             // OAE: as soon as the clock is more than that many whole hours past the change.
-            Some(h) => h.max(0.0).floor() + 1.0,
-            None => interval_hours(day, lat),
+            (None, Some(h)) => h.max(0.0).floor() + 1.0,
+            (None, None) => interval_hours(day, lat),
         };
         let interval = Tick::from_seconds(hours * 3600.0).0.max(1);
         if w.last_change.is_none() {
@@ -52,7 +70,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             // the weather is held or a forced change is due then.
             if rule.change_at_start && w.changes == 0 && w.held.is_none() && !forced_now {
                 let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
-                change_now(w, seed, &rule, floor, tick, events);
+                change_now(w, seed, &rule, floor, tick, bound, events);
             }
             // OAE and GWX start the first interval's clock at a random point of it; stock
             // at its beginning. It counts from the start (and its change).
@@ -86,7 +104,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         let lat = place.and_then(|p| p.1);
         let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
-        change_now(w, seed, &rule, floor, tick, events);
+        change_now(w, seed, &rule, floor, tick, bound, events);
         w.walk.first_cut = 0;
         w.last_change = Some(tick);
         w.next_change = None;
@@ -145,17 +163,23 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 }
 
 /// One weather change at `tick`: the next change's walk ([`DynamicWeather::draw`]) under
-/// `rule` with the place's least wind `floor`, taken as the new target.
+/// `rule` with the place's least wind `floor`, held within a mission's own drift limits
+/// (`bound`: the variation and the wind's m/s a step, [`Variation::bound`]), taken as the
+/// new target.
 fn change_now(
     w: &mut DynamicWeather,
     seed: u64,
     rule: &WeatherRule,
     floor: f64,
     tick: Tick,
+    bound: Option<(Variation, f64)>,
     events: &mut Vec<SimEvent>,
 ) {
     w.changes += 1;
-    let (levels, walk) = w.draw(seed, w.changes, rule, floor, tick);
+    let (mut levels, walk) = w.draw(seed, w.changes, rule, floor, tick);
+    if let Some((v, wind_step)) = bound {
+        levels = v.bound(levels, wind_step);
+    }
     w.walk = walk;
     w.retarget(levels, tick, events);
 }

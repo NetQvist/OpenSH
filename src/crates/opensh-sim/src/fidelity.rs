@@ -213,6 +213,8 @@ switches! {
     TwoPingersHeard = "two_pingers_heard", Extra;
     /// Generated battles take OpenSH's own composition: a template's leg in six months, the seats in a line at the chosen range.
     GeneratedMissionPreset = "generated_mission_preset", Extra;
+    /// A single mission's weather follows its own change interval and drift limits instead of the seasonal rule.
+    MissionWeatherAsWritten = "mission_weather_as_written", Extra;
 }
 
 impl Switch {
@@ -422,6 +424,10 @@ mod tests {
             ("crew_life", Switch::CrewLife),
             ("two_pingers_heard", Switch::TwoPingersHeard),
             ("generated_mission_preset", Switch::GeneratedMissionPreset),
+            (
+                "mission_weather_as_written",
+                Switch::MissionWeatherAsWritten,
+            ),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);
