@@ -253,13 +253,13 @@ impl Crew {
         health * fatigue * morale
     }
 
-    /// A man's share of a compartment's sum: his [`Crew::worth`], times his rank's
-    /// `QualEffect` when he is a petty officer holding the compartment's qualification
-    /// (`documentation/simulation/crew.md`); a sailor's `QualEffect` is 1, and an officer
-    /// counts his plain worth: a qualified officer in a leader seat multiplies the whole
-    /// room instead ([`Crew::seat_multiplier`], 3.3). A petty officer's multiplier looks at
-    /// the first qualification of his own list as stored, not the lowest id (a petty
-    /// officer with two counts double only in the station of his first).
+    /// A man's share of a compartment's sum: his [`Crew::worth`], times his rank's `QualEffect`
+    /// when he is a petty officer holding the compartment's qualification
+    /// (`documentation/simulation/crew.md`); a sailor's `QualEffect` is 1, and an officer counts
+    /// his plain worth: a qualified officer in a leader seat multiplies the whole room instead
+    /// ([`Crew::seat_multiplier`]). A petty officer's multiplier looks at the first qualification
+    /// of his own list as stored, not the lowest id (a petty officer with two counts double only in
+    /// the station of his first).
     pub fn effect(&self, m: &CrewMember, c: Compartment) -> f64 {
         let worth = self.worth(m);
         if m.crew_type == CrewType::PettyOfficer

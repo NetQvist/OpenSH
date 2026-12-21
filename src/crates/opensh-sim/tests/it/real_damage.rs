@@ -132,13 +132,12 @@ fn real_damage_stock_sinking_times() {
         results.push(o);
     }
     println!("real_damage stock: {:.1} s", start.elapsed().as_secs_f64());
-    // Dense cargo under within 3 min; general cargo survives at least 10 min; the tanker
-    // floats for hours; the liner lasts hours on one hit and goes by the bow on two; small
-    // escorts break and are gone within 5 min; the battleship capsizes in minutes.
-    // A hit that sets off her own bunker or tanks breaks a merchant: the blast
-    // (half the volume of one data box, about one torpedo's effect for a merchant's bunker)
-    // falls whole on her hull, which one torpedo has already taken to two thirds. Then she
-    // is lost by the break within minutes (open, B 6.8).
+    // Dense cargo under within 3 min; general cargo survives at least 10 min; the tanker floats for
+    // hours; the liner lasts hours on one hit and goes by the bow on two; small escorts break and
+    // are gone within 5 min; the battleship capsizes in minutes. A hit that sets off her own bunker
+    // or tanks breaks a merchant: the blast (half the volume of one data box, about one torpedo's
+    // effect for a merchant's bunker) falls whole on her hull, which one torpedo has already taken
+    // to two thirds. Then she is lost by the break within minutes (open).
     let afloat = |o: &Outcome, t: f64, what: &str| {
         if o.blasts.is_empty() {
             assert!(o.lost.is_none_or(|l| l > t), "{what}: {o:?}");

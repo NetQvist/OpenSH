@@ -29,7 +29,7 @@ pub enum AiKind {
 }
 
 impl AiKind {
-    /// The kind of `UnitType` `t` (1.1).
+    /// The kind of `UnitType` `t`.
     pub fn of_type(t: i32) -> Self {
         match t {
             0..=4 => Self::Escort,

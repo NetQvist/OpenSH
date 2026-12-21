@@ -270,9 +270,9 @@ fn mission_group_conversion() {
 
 #[test]
 fn endless_routes_stack_up_from_the_head_start() {
-    // A route that never ends (a 100 % jump back to the start), a roll every 24 h at
-    // 100 %: every roll keeps its instance (9.1), the head start counts one route pass back
-    // from the patrol's start and later rolls add instances.
+    // A route that never ends (a 100 % jump back to the start), a roll every 24 h at 100 %: every
+    // roll keeps its instance, the head start counts one route pass back from the patrol's start
+    // and later rolls add instances.
     let start = CampaignTime::from_codes(19410120, 0).unwrap();
     let c = campaign_with(|g| {
         g.waypoints[1].loop_to = Some(0);

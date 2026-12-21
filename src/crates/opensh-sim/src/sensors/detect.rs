@@ -38,19 +38,18 @@ pub const FAST_ROUND: (f64, f64) = (0.7, 1.3);
 pub const SLOW_ROUND: (f64, f64) = (7.0, 13.0);
 /// The crew's wave height (m) is at least this.
 pub const MIN_WAVE_HEIGHT: f64 = 0.0001;
-/// A boat's raised mast or periscope counts this share of its height in the aspect term's
-/// seen area when the hull's top reaches the set's band (2.5, the player's crew (A?)).
+/// A boat's raised mast or periscope counts this share of its height in the aspect term's seen area
+/// when the hull's top reaches the set's band (the player's crew, A?).
 pub const MAST_AREA_SHARE: f64 = 0.2;
 /// The width (m) of a mast seen alone, the hull below the band (A?).
 pub const MAST_WIDTH: f64 = 0.1;
 
 /// The sea figure (m): the drawn sea's mean rise or fall, `H_s / 4 × √(2/π)` for a sea of
-/// significant wave height `significant_height` (m; the mean absolute elevation of a
-/// Gaussian surface). One figure for every rule that feels the sea's roughness (*rule*):
-/// the enemy's waves term (2.4), the crew's wave height (2.5), the lookouts' torpedo-track
-/// sighting (`weapons::wake`) and the magnetic pistol's prematures
-/// (`weapons::reliability::Reliability::premature_hazard`). `[Mech]` `Waves amplitude`
-/// plays no part: it only scales the sea the hulls ride.
+/// significant wave height `significant_height` (m; the mean absolute elevation of a Gaussian
+/// surface). One figure for every rule that feels the sea's roughness (*rule*): the enemy's waves
+/// term, the crew's wave height, the lookouts' torpedo-track sighting (`weapons::wake`) and the
+/// magnetic pistol's prematures (`weapons::reliability::Reliability::premature_hazard`). `[Mech]`
+/// `Waves amplitude` plays no part: it only scales the sea the hulls ride.
 pub fn wave_figure(significant_height: f64) -> f64 {
     significant_height.max(0.0) / 4.0 * (2.0 / std::f64::consts::PI).sqrt()
 }
@@ -102,7 +101,7 @@ impl AiKeys {
     }
 }
 
-/// What one enemy sensor sees of one target this round (2.3, 2.4).
+/// What one enemy sensor sees of one target this round.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AiLook {
     /// Distance to the target (m).
@@ -124,12 +123,12 @@ pub struct AiLook {
     pub target_speed: f64,
     /// The observer's own speed (m/s).
     pub own_speed: f64,
-    /// The target's noise (hydrophone; the cube law of 2.10).
+    /// The target's noise (hydrophone; its cube law).
     pub noise: f64,
 }
 
-/// The distance fall-off of 2.3: `1 / (1 + (1/S − 1)·r²)`, `r` from 0 at the band's
-/// minimum to 1 at its maximum; 0 outside the band.
+/// The distance fall-off: `1 / (1 + (1/S − 1)·r²)`, `r` from 0 at the band's minimum to 1 at its
+/// maximum; 0 outside the band.
 pub fn falloff(distance: f64, band: (f64, f64), s: f64) -> f64 {
     let (lo, hi) = band;
     if !(distance >= lo && distance <= hi) || hi <= lo || s <= 0.0 {
@@ -139,9 +138,9 @@ pub fn falloff(distance: f64, band: (f64, f64), s: f64) -> f64 {
     1.0 / (1.0 + (1.0 / s.min(1.0) - 1.0) * r * r)
 }
 
-/// The enemy sensor's strength (2.3, 2.4): the fall-off times every modifier switched on,
-/// capped at 1. `s` is the sensitivity ([`AiKeys::sensitivity_for`]). The fog term counts
-/// the plain distance from the ship, from 0 m (`documentation/simulation/sensor-factors.md`).
+/// The enemy sensor's strength: the fall-off times every modifier switched on, capped at 1. `s` is
+/// the sensitivity ([`AiKeys::sensitivity_for`]). The fog term counts the plain distance from the
+/// ship, from 0 m (`documentation/simulation/sensor-factors.md`).
 pub fn ai_strength(k: &AiKeys, s: f64, look: &AiLook) -> f64 {
     let mut x = falloff(look.distance, look.band, s);
     let range = look.band.1;
@@ -178,8 +177,8 @@ pub fn ai_strength(k: &AiKeys, s: f64, look: &AiLook) -> f64 {
     x.min(1.0)
 }
 
-/// The rate per second of a strength (2.5): none at or below `s`, otherwise rescaled so
-/// that `s` counts as 0 and 1 stays 1, over the detection time.
+/// The rate per second of a strength: none at or below `s`, otherwise rescaled so that `s` counts
+/// as 0 and 1 stays 1, over the detection time.
 pub fn ai_rate(strength: f64, s: f64, detection_time: f64) -> f64 {
     if strength.is_nan() || strength <= s || detection_time <= 0.0 || s >= 1.0 {
         return 0.0;
@@ -212,7 +211,7 @@ pub fn ai_known_rate(rate: f64, known: Known) -> f64 {
     }
 }
 
-/// The chance of a detection in a round of `length` seconds at `rate` (2.5).
+/// The chance of a detection in a round of `length` seconds at `rate`.
 pub fn round_chance(rate: f64, length: f64) -> f64 {
     if rate > 0.0 && length > 0.0 {
         1.0 - (-rate * length).exp()
@@ -786,8 +785,8 @@ impl Rounds {
 mod tests {
     use super::*;
 
-    /// 2.3's worked numbers: with S = 0.01 the strength has halved by about a tenth of
-    /// the range, is about 0.14 at a quarter and 0.04 at half of it.
+    /// Worked numbers: with S = 0.01 the strength has halved by about a tenth of the range, is
+    /// about 0.14 at a quarter and 0.04 at half of it.
     #[test]
     fn falloff_matches_the_worked_numbers() {
         let band = (0.0, 10_000.0);
@@ -799,7 +798,7 @@ mod tests {
         assert!((falloff(5000.0, band, 0.03) - 0.11).abs() < 0.005);
     }
 
-    /// 2.3: with the rescaling the detection time doubles at about √S of the range.
+    /// With the rescaling the detection time doubles at about √S of the range.
     #[test]
     fn rate_halves_near_root_s_of_the_range() {
         let band = (0.0, 10_000.0);

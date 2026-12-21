@@ -18,11 +18,10 @@ pub(super) fn manned(state: &SimState, id: UnitId, station: GunStation) -> bool 
 }
 
 /// The crew factor of each of a crewed boat's flak mounts (`documentation/open-values/sensors.md`;
-/// each flak gun works by its own mount's level, from its own men only, without
-/// the bridge officer; A?: an unmanned mount, at None, does not fire): 0 at None, else the
-/// level's value, at least `crew::SENSOR_FLOOR` (7.4). `None` for other mounts and for
-/// units without a crew model. Fills `out` with one entry per mount of `id` (the levels
-/// worked out once for all its flak mounts).
+/// each flak gun works by its own mount's level, from its own men only, without the bridge officer;
+/// A?: an unmanned mount, at None, does not fire): 0 at None, else the level's value, at least
+/// `crew::SENSOR_FLOOR`. `None` for other mounts and for units without a crew model. Fills `out`
+/// with one entry per mount of `id` (the levels worked out once for all its flak mounts).
 pub(super) fn flak_mount_crews(state: &SimState, id: UnitId, out: &mut Vec<Option<f64>>) {
     let row = &state.guns.rows[id.index()];
     out.clear();

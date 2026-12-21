@@ -303,8 +303,8 @@ fn fully_qualified_by_rank() {
     assert_eq!(man(3, 0, 0.0, 6).max_qualifications(), 0);
 }
 
-/// Whole points only (4.9): aircraft in threes rounded down, tonnage strictly above 10 000 t
-/// and rounded down.
+/// Whole points only: aircraft in threes rounded down, tonnage strictly above 10 000 t and rounded
+/// down.
 #[test]
 fn patrol_experience_is_whole_points() {
     let t = |tonnage, ships, aircraft| {
@@ -317,7 +317,7 @@ fn patrol_experience_is_whole_points() {
         })
     };
     assert_eq!(t(0.0, 0, 0), 1.0);
-    // The patrol's own point needs a patrol ended at "Dock at" (4.9).
+    // The patrol's own point needs a patrol ended at "Dock at".
     let left = PatrolTally {
         ships: 1,
         ..PatrolTally::default()

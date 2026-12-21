@@ -10,8 +10,8 @@ use super::*;
 struct Candidate {
     ship: UnitId,
     boat: UnitId,
-    /// The sonar has her: caught her in its last round, or within the 3 s grace of 2.8
-    /// while no other sensor of the ship has her.
+    /// The sonar has her: caught her in its last round, or within the 3 s grace while no other
+    /// sensor of the ship has her.
     caught: bool,
     strength: f64,
     range: f64,
@@ -19,22 +19,21 @@ struct Candidate {
 }
 
 /// The pings the player boats hear this tick, after every sensor has looked:
-/// - a ship's ping is heard only while its chosen target is the boat, she lies within its
-///   sonar's maximum range, and its sonar either has her or gave her a strength above S in
-///   its last round. The chosen target is always one of the ship's contacts (3.2): a ship
-///   with no contact of the boat ([`crate::asw::escort::has_contact`]: none of its sensors
-///   holds her, it neither remembers her nor took her from another unit) never pings her,
-///   however strong its sonar's reading; a ship hunting another boat does not ping this one;
-/// - the sonar has her while its contact is held: in its last round, or in the 3 s grace
-///   after it (2.8) while none of the ship's other sensors (eyes, radar, hydrophone) has her;
-///   so a boat that rises out of the set's height band stops the pinging at once when the
-///   ship sees her, else after the grace at most, and it stays stopped while the ship keeps
-///   her by eye or radar;
+/// - a ship's ping is heard only while its chosen target is the boat, she lies within its sonar's
+///   maximum range, and its sonar either has her or gave her a strength above S in its last round.
+///   The chosen target is always one of the ship's contacts: a ship with no contact of the boat
+///   ([`crate::asw::escort::has_contact`]: none of its sensors holds her, it neither remembers her
+///   nor took her from another unit) never pings her, however strong its sonar's reading; a ship
+///   hunting another boat does not ping this one;
+/// - the sonar has her while its contact is held: in its last round, or in the 3 s grace after it
+///   while none of the ship's other sensors (eyes, radar, hydrophone) has her; so a boat that rises
+///   out of the set's height band stops the pinging at once when the ship sees her, else after the
+///   grace at most, and it stays stopped while the ship keeps her by eye or radar;
 /// - the player hears the pings of one ship per boat ([`PINGING_SHIPS`]; two,
-///   [`PINGING_SHIPS_EXTRA`], with the extra `two_pingers_heard`): the one whose sonar has
-///   her first, then the higher strength, then the nearer (a ship that stopped keeps no
-///   standing: the A? of 2.2 on a stopped ship's place is not built). A ship left out holds
-///   no countdown: when she becomes the one heard, her first ping comes one interval later;
+///   [`PINGING_SHIPS_EXTRA`], with the extra `two_pingers_heard`): the one whose sonar has her
+///   first, then the higher strength, then the nearer (a ship that stopped keeps no standing; A?:
+///   keeping a stopped ship's place is not built). A ship left out holds no countdown: when she
+///   becomes the one heard, her first ping comes one interval later;
 /// - a ship starting to ping, the first time or after any stop, is heard one
 ///   [`ping_interval`] later (at that moment's range and catch), then every interval; a ship
 ///   that stopped for want of any contact of the boat holds her countdown where it stood

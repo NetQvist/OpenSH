@@ -275,8 +275,8 @@ pub struct PatrolTracker {
     /// Aircraft shot down (they count for `CompletedPatrol`, crew experience and, by
     /// [`PatrolTracker::aircraft_awards`], renown).
     pub aircraft_kills: u32,
-    /// The aircraft shot down with what each pays (4.22; a patrol saved before the key
-    /// existed has none, its aircraft pay nothing).
+    /// The aircraft shot down with what each pays (a patrol saved before the key existed has none,
+    /// its aircraft pay nothing).
     pub aircraft_awards: Vec<AircraftKill>,
     /// Radio messages received (time, sender, text), including headquarters' orders.
     pub radio_log: Vec<(CampaignTime, String)>,
@@ -443,7 +443,7 @@ impl PatrolTracker {
         self.kills.push(kill);
     }
 
-    /// Records an aircraft shot down (4.22).
+    /// Records an aircraft shot down.
     pub fn add_aircraft(&mut self, kill: AircraftKill) {
         self.aircraft_kills += 1;
         self.aircraft_awards.push(kill);
@@ -499,8 +499,8 @@ pub struct RenownAccount {
     /// Own-side ships sunk: count and the deduction (the `AXIS` multiplier), already in the
     /// lines above.
     pub wrong: (usize, f64),
-    /// Aircraft shot down: count and renown (4.22: paid like a ship, by its own
-    /// `RenownAwarded` and the side's factor; see [`RenownAccount::with_aircraft`]).
+    /// Aircraft shot down: count and renown (paid like a ship, by its own `RenownAwarded` and the
+    /// side's factor; see [`RenownAccount::with_aircraft`]).
     pub aircraft: (usize, f64),
     /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
     pub orders: f64,
@@ -582,7 +582,7 @@ impl RenownAccount {
     /// The account with the aircraft shot down paid in
     /// (`documentation/campaign/careers/getting-home-and-renown.md`): each its `RenownAwarded`
     /// times the side's factor; a positive payment counts towards the positive items (the
-    /// decorations' score, 4.10) like a ship's.
+    /// decorations' score) like a ship's.
     pub fn with_aircraft(mut self, rules: &CareerRules, aircraft: &[AircraftKill]) -> Self {
         for k in aircraft {
             let r = k.renown(rules);

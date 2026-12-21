@@ -95,18 +95,17 @@ fn load_boat_crew_with(
 
 /// Efficiency of the unit's crew for a system; 1.0 for a unit without a crew (or a boat
 /// without the system's compartment), 0 = the system does not work. By system:
-/// - propulsion (the diesel room surfaced, the electric room submerged) and each engine
-///   room: on or off, 0 at level None, else 1 (7.2);
-/// - the torpedo rooms: the level's value (7.1; the reload pace is [`reload_speed`]);
-/// - the lookouts: the largest of the command room's bar × 0.5 and the bridge's, deck
-///   gun's and flak's bars; the hydrophone and sonar: the radio room's sound man's level
-///   value, the radio sets (radar, warning receiver): the radioman's (each rated alone
-///   against the one-place row, 3.5); a factor above 0 is raised to at least
-///   [`SENSOR_FLOOR`]; where `Sensors.cfg` switches the sense's crew efficiency off the
-///   factor is 1 unless it is 0 (7.3; the radar's and the receiver's switches are the
-///   sensors' own);
-/// - the deck gun and the flak: the station's bar, at least [`SENSOR_FLOOR`] (7.4); 0
-///   without a man at its own places (observed);
+/// - propulsion (the diesel room surfaced, the electric room submerged) and each engine room: on or
+///   off, 0 at level None, else 1;
+/// - the torpedo rooms: the level's value (the reload pace is [`reload_speed`]);
+/// - the lookouts: the largest of the command room's bar × 0.5 and the bridge's, deck gun's and
+///   flak's bars; the hydrophone and sonar: the radio room's sound man's level value, the radio
+///   sets (radar, warning receiver): the radioman's (each rated alone against the one-place row); a
+///   factor above 0 is raised to at least [`SENSOR_FLOOR`]; where `Sensors.cfg` switches the
+///   sense's crew efficiency off the factor is 1 unless it is 0 (the radar's and the receiver's
+///   switches are the sensors' own);
+/// - the deck gun and the flak: the station's bar, at least [`SENSOR_FLOOR`]; 0 without a man at
+///   its own places (observed);
 /// - diving and steering (command room): 1, the command room's crew does not scale them
 ///   (no command-room effect is known, A?); with the extra
 ///   `crew_efficiency_diving_steering` the older [`EfficiencyLevel::factor`] (*guess*);

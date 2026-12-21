@@ -155,8 +155,8 @@ pub(super) fn random_instances(
     let mut out = Vec::new();
     match e.lifetime {
         None => {
-            // Every successful roll adds an instance, none goes (9.1): from the head
-            // start before the patrol's start to `t`.
+            // Every successful roll adds an instance, none goes: from the head start before the
+            // patrol's start to `t`.
             let k_lo = if interval > 0 {
                 ((origin.0 as f64 - e.head_min - first as f64) / interval as f64)
                     .ceil()

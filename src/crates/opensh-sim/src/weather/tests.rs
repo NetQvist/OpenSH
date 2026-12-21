@@ -121,7 +121,7 @@ fn changes_walk_and_rain_needs_overcast() {
         let r = |salt: u64| roll(3, n, salt);
         let (l, w) = change::walk_step(&from, walk, &rule, WIND_FLOOR, Tick(n), &r);
         assert!((WIND_FLOOR..=MAX_WIND).contains(&l.wind_speed), "{l:?}");
-        // Rain only under overcast; the weather level by the sky (5.2).
+        // Rain only under overcast; the weather level by the sky.
         match (l.precip, l.clouds) {
             (p, c) if p > 0 => assert!(c == 2 && l.fog == 3, "{l:?}"),
             (_, 2) => assert!((1..=2).contains(&l.fog), "{l:?}"),

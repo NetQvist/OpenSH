@@ -344,8 +344,8 @@ impl CareerData {
     ) -> PatrolRecord {
         let r = &self.rules;
         let done = (tracker.reached.is_some(), tracker.station_done.is_some());
-        // `CompletedPatrol` is paid only for a patrol that ended docked at a friendly base
-        // (4.3): one left at sea is not.
+        // `CompletedPatrol` is paid only for a patrol that ended docked at a friendly base: one
+        // left at sea is not.
         let account = RenownAccount::of(
             r,
             &tracker.kills,
@@ -371,9 +371,9 @@ impl CareerData {
             completed: completed && !lost,
         };
         career.renown += renown;
-        // The decorations' score: the positive items only (4.10); the rank goes by the
-        // renown earned (or the balance while the starting renown lifts it higher), never
-        // falls, and a patrol across several bands promotes to the highest one reached.
+        // The decorations' score: the positive items only; the rank goes by the renown earned (or
+        // the balance while the starting renown lifts it higher), never falls, and a patrol across
+        // several bands promotes to the highest one reached.
         career.renown_earned += account.positive;
         let rank = r.rank_after(career.rank, career.rank_renown());
         career.patrols.push(record.clone());
@@ -409,7 +409,7 @@ impl CareerData {
             career.orders = None;
             return record;
         }
-        // A single patrol scoring below `EndCampaign` ends the career (4.2).
+        // A single patrol scoring below `EndCampaign` ends the career.
         if renown < r.end_campaign {
             career.ended = Some(CareerEnd::Dismissed);
             career.orders = None;

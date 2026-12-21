@@ -100,7 +100,7 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
 /// (`documentation/simulation/collisions.md`; "The armour against a collision's blow"): its zone
 /// type's `Armor Level` less the piercing, × the `Armor Level Factor` `factor`; none for an armour
 /// of 0 or less (rooms and magazines carry -1) or once the piercing reaches it. (The `.zon` boxes'
-/// own armour, which 6.5 puts first, is not read.)
+/// own armour is not read.)
 pub(crate) fn zone_bar(
     table: Option<&ZoneTable>,
     zone: Option<u32>,

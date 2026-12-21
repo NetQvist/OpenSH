@@ -2,14 +2,12 @@
 //! guess: `documentation/simulation/sensors.md`, section "Sensors"; data: `notes/content/rules/sim.md`
 //! (`Sim.cfg` `[Visual]`, `Contacts.cfg`), `notes/content/rules/sensors.md` (`Sensors.cfg`).
 //!
-//! Every live ship, submarine and aircraft observes the units in its eye's band. The
-//! detection follows one of two rules (`detect`; `documentation/simulation/sensors.md`,
-//! "Detection rule"): the enemy's eyes look once per detection round with a chance from
-//! the `Sim.cfg` strength, the
-//! player's watch each tick with a chance from the `Sensors.cfg` straight-line rate (2.5,
-//! the player's crew). A held contact is kept while it is renewed and lost after the
-//! precise-contact decay time (`Contacts.cfg`) without a renewal. Hydrophone and active
-//! sonar: [`acoustic`]; radar: [`radar`].
+//! Every live ship, submarine and aircraft observes the units in its eye's band. The detection
+//! follows one of two rules (`detect`; `documentation/simulation/sensors.md`, "Detection rule"):
+//! the enemy's eyes look once per detection round with a chance from the `Sim.cfg` strength, the
+//! player's watch each tick with a chance from the `Sensors.cfg` straight-line rate (the player's
+//! crew). A held contact is kept while it is renewed and lost after the precise-contact decay time
+//! (`Contacts.cfg`) without a renewal. Hydrophone and active sonar: [`acoustic`]; radar: [`radar`].
 //!
 //! With a modelled sea (`SimState::sea`) the sea state comes from the waves, a periscope
 //! is blind while a wave covers its head, a boat below the surface is seen while its

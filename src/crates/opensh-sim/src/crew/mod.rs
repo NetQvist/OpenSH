@@ -375,7 +375,7 @@ pub enum EfficiencyLevel {
 
 impl EfficiencyLevel {
     /// The level's value in play: None 0, Minimal 0.33, Normal 0.66, High 1.0; the torpedo rooms'
-    /// reload pace (7.1) and the radio room's single men's sensor factors (7.3).
+    /// reload pace and the radio room's single men's sensor factors.
     pub fn value(self) -> f64 {
         match self {
             EfficiencyLevel::None => 0.0,

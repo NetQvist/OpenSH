@@ -1090,8 +1090,8 @@ fn silent_running_stops_the_trim_pumps_and_the_constant_noise() {
     eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} (old model {quiet:.3})");
     let loud = noise;
     assert!(pumping && loud > 0.01, "{noise}");
-    // The pumps move ballast and trim water, not flood water: the room's men clear it
-    // (5.5), so it only goes down.
+    // The pumps move ballast and trim water, not flood water: the room's men clear it, so it only
+    // goes down.
     assert!(late <= early + 1e-9, "{early} {late}");
     let (early, late, pumping, noise, quiet) = flood(true);
     eprintln!("silent: flooding {early:.4} -> {late:.4}, noise {noise:.3} (old model {quiet:.3})");

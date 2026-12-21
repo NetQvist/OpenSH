@@ -39,8 +39,8 @@ pub(crate) struct Memory {
     /// The remembered depth (m; `None`: unknown, the distance taken level).
     depth: Option<f64>,
     since: f64,
-    /// One of the ship's sensors holds the hunted boat (within the 3 s grace of 2.8): no
-    /// regain, the held rates apply.
+    /// One of the ship's sensors holds the hunted boat (within the 3 s grace): no regain, the held
+    /// rates apply.
     held: bool,
 }
 
@@ -103,9 +103,9 @@ pub(crate) fn regain_factor(state: &SimState, observer: UnitId, target: UnitId) 
 
 /// Whether unit `id` has a contact of boat `boat`
 /// (`documentation/simulation/sensors-periscopes-acoustic.md`): one of its own sensors holds her,
-/// or it remembers her (2.9) or took her from another unit (2.11): its hunt's contact (a hunt of an
-/// alarm's datum, which names no boat, counts for any hostile boat: the alarm's contact is its
-/// attacker, *our reading*), or the boat its row last knew, within the data's lost-contact time.
+/// or it remembers her or took her from another unit: its hunt's contact (a hunt of an alarm's
+/// datum, which names no boat, counts for any hostile boat: the alarm's contact is its attacker,
+/// *our reading*), or the boat its row last knew, within the data's lost-contact time.
 pub(crate) fn has_contact(state: &SimState, id: UnitId, boat: UnitId) -> bool {
     if holds_any(state, id, boat) || state.sensors.intercept.fix(id, boat).is_some() {
         return true;

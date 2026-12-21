@@ -541,11 +541,10 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
         );
         moment += sec.height * ahead;
     }
-    // The planes: each pair along its own normal, the cross-flow at its place; the stern
-    // planes add both screws' push × `prop_fact` × sin δ; × their health; the lift a small
-    // share out of the water, the wash not. They push at the centre of
-    // gravity's height (no moment of their height); the part along her axis is their drag
-    // (9.3).
+    // The planes: each pair along its own normal, the cross-flow at its place; the stern planes add
+    // both screws' push × `prop_fact` × sin δ; × their health; the lift a small share out of the
+    // water, the wash not. They push at the centre of gravity's height (no moment of their height);
+    // the part along her axis is their drag.
     let mut axial = 0.0;
     for k in 0..2 {
         // The planes' angles are + = rise; the stern planes rise by pushing the stern down

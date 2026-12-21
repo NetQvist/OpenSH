@@ -72,8 +72,8 @@ pub(super) fn level_step(u: f64) -> i64 {
 ///   the rain before plus its own step, clamped to none, half, full; and every change that
 ///   ends overcast adds [`OVERCAST_WIND`] to the floored wind, up to [`MAX_WIND`], whatever
 ///   the reset. Not overcast means no rain.
-/// - The weather level (`fog`, 0..2 here) steps by its own draw, clamped to 0..2, then
-///   within the sky's range (5.2); with any rain it is the rain level, 3.
+/// - The weather level (`fog`, 0..2 here) steps by its own draw, clamped to 0..2, then within the
+///   sky's range; with any rain it is the rain level, 3.
 pub(super) fn walk_step(
     from: &Levels,
     mut walk: Walk,

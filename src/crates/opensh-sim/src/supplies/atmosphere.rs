@@ -103,9 +103,9 @@ impl AirModel {
     }
 }
 
-/// The table row of boat type `t` (0..3), the VII for any other: a boat in no family (the
-/// packs' XXIII, a career boat in no set) takes the VII's row (*ours*; 7.7 A? for a single
-/// mission's boat outside the families).
+/// The table row of boat type `t` (0..3), the VII for any other: a boat in no family (the packs'
+/// XXIII, a career boat in no set) takes the VII's row (*ours*; A? for a single mission's boat
+/// outside the families).
 fn type_row(t: usize) -> usize {
     if t < 4 { t } else { 1 }
 }

@@ -22,7 +22,7 @@ fn rules() -> CrewRules {
         // Morale keeps the full worth (the worth's morale factor is
         // `(1 − CoefMorale)·morale + CoefMorale`).
         coef_morale: 1.0,
-        // Resting in the quarters recovers one `FatigueStep` per 10 min (4.4).
+        // Resting in the quarters recovers one `FatigueStep` per 10 min.
         fatigue_step: 0.5,
         morale_min: 0.2,
         morale_max: 0.8,
@@ -237,9 +237,9 @@ fn a_decorated_man_keeps_fatigue_zero_and_full_morale() {
 #[test]
 fn efficiency_for_systems() {
     let w = world();
-    // Diesel: 2 × 2 + 5 = 9 vs the 9-place row's 4.5 / 6.3 / 11.7 → Normal, so it works
-    // (on or off, 7.2); electric empty → None, off; the lookouts: the bridge's bar, 4 men
-    // over the 5-place row's `Interval3` 6.5 (7.3).
+    // Diesel: 2 × 2 + 5 = 9 vs the 9-place row's 4.5 / 6.3 / 11.7 → Normal, so it works (on or
+    // off); electric empty → None, off; the lookouts: the bridge's bar, 4 men over the 5-place
+    // row's `Interval3` 6.5.
     assert_eq!(crew::efficiency(&w.state, w.boat, System::Propulsion), 1.0);
     assert_eq!(
         crew::efficiency(&w.state, w.boat, System::ElectricEngines),

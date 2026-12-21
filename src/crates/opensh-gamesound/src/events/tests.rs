@@ -207,7 +207,7 @@ fn mod_added_lines_have_their_situations() {
     let mut packs = test_log();
     packs.set_rules(rules);
     assert_eq!(smoke(&mut packs, &far, 2), 0, "a lone ship");
-    // A group known by radio counts in the plot, whichever ship is new (10.1).
+    // A group known by radio counts in the plot, whichever ship is new.
     let mut radio = packs.clone();
     radio.set_radio_groups(vec![1]);
     assert_eq!(smoke(&mut radio, &far, 2), 0, "too small a group");

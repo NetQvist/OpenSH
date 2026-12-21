@@ -687,10 +687,10 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                                 .collect::<Vec<_>>(),
                         );
                         let case = format!("{label} {ship} {at} {how} {kt} kt");
-                        // The rammer's zones take each blow at its own contact point, against
-                        // their own bars: a cargo zone brought to whole explodes, any zone's
-                        // damage may start its fire ("The rammer's
-                        // magazines"; 6.6, 6.8). So a blast needs a cargo zone gone whole.
+                        // The rammer's zones take each blow at its own contact point, against their
+                        // own bars: a cargo zone brought to whole explodes, any zone's damage may
+                        // start its fire ("The rammer's magazines"). So a blast needs a cargo zone
+                        // gone whole.
                         let whole_cargo = r
                             .zones
                             .iter()

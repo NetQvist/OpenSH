@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(d.transfer_targets(&c), vec![1]);
         assert_eq!(d.check_transfer(&c, 1), Ok(()));
         assert_eq!(d.check_transfer(&c, 0), Err(TransferRefusal::NotPossible));
-        // No renown test (4.11): the new flotilla's entry starts a richer captain.
+        // No renown test: the new flotilla's entry starts a richer captain.
         let mut rich = d.clone();
         for e in &mut rich.flotillas.flotillas[1].entries {
             e.renown = c.renown + 1.0;

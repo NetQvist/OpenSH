@@ -165,9 +165,9 @@ pub(super) fn follow_route(c: &mut Convoy, seed: u64, tick: Tick) {
     }
 }
 
-/// The share of the convoy's speed of advance its ships keep in the wind: the smallest of
-/// their wind cuts (`physics::heavy_weather`, GWX only; `documentation/simulation/convoys.md`), 1
-/// without one. No sea slows a convoy otherwise (1.12).
+/// The share of the convoy's speed of advance its ships keep in the wind: the smallest of their
+/// wind cuts (`physics::heavy_weather`, GWX only; `documentation/simulation/convoys.md`), 1 without
+/// one. No sea slows a convoy otherwise.
 pub(super) fn storm_limit(state: &SimState, live: &[(usize, UnitId, bool)]) -> f64 {
     live.iter()
         .filter_map(|&(_, u, _)| state.physics.storm_cap(u))

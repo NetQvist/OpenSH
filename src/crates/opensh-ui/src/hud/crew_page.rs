@@ -175,9 +175,9 @@ impl Hud {
         }
     }
 
-    /// A right click on the crew page (8.13, A): on a room's name its men go to the
-    /// quarters, or, with another room selected, to that room; on a man he goes to the
-    /// selected room. True when it hit a name or a man.
+    /// A right click on the crew page: on a room's name its men go to the quarters, or, with
+    /// another room selected, to that room; on a man he goes to the selected room. True when it hit
+    /// a name or a man.
     pub(super) fn crew_secondary(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
         let Some(crew) = self.model.crew.as_ref() else {
             return false;

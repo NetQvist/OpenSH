@@ -414,8 +414,8 @@ pub(crate) mod tests {
             vec!["AN47", "AN56"],
             "both values of the Type II row, never the next row's"
         );
-        // Every later patrol draws from the boat's row too, not from the patrol's number
-        // (4.13); a Type VII boat takes the second row.
+        // Every later patrol draws from the boat's row too, not from the patrol's number; a Type
+        // VII boat takes the second row.
         let laters: std::collections::BTreeSet<String> = (0..40)
             .filter_map(|seed| f.patrol_grid(sept, 3, seed, 0))
             .collect();

@@ -294,7 +294,7 @@ fn a_new_shell_type_costs_one_reload_cycle() {
             .map(|e| e.tick.seconds())
             .collect()
     };
-    // The first target founders after a few hits (6.8); the second one takes the rest.
+    // The first target founders after a few hits; the second one takes the rest.
     w.run_until(14.0, |_| false);
     let before = times(&w);
     assert!(before.len() >= 3, "{before:?}");

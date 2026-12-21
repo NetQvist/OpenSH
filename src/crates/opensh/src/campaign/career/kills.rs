@@ -39,10 +39,9 @@ impl CareerRun {
                 continue;
             }
             self.counted.insert(id);
-            // An aircraft the player shot down counts for `CompletedPatrol` and crew
-            // experience, and pays its own `RenownAwarded` times its side's factor like a
-            // ship, but adds no tonnage and is not listed (`documentation/open-values/career.md`;
-            // 4.3, 4.9).
+            // An aircraft the player shot down counts for `CompletedPatrol` and crew experience,
+            // and pays its own `RenownAwarded` times its side's factor like a ship, but adds no
+            // tonnage and is not listed (`documentation/open-values/career.md`).
             if u.kind == UnitKind::Aircraft {
                 if self.credit.hit(id) {
                     let class = state.class_of(id);
