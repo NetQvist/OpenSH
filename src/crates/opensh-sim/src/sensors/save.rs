@@ -4,8 +4,9 @@
 //! and the light by place of its last update (`daylight/save.rs`), every observer's visual tracks and last positions, and the
 //! hydrophone/sonar, periscope, radar, warning, decoy and radar-intercept tables (each in
 //! its module), the enemy's detection rounds (`detect::Rounds`: each unit's next round
-//! and its length) and the watches' sweeping beams (re-made by a load, kept by a load in step,
-//! `crate::save::restore_in_step`).
+//! and its length), the watches' sweeping beams (re-made by a load, kept by a load in step,
+//! `crate::save::restore_in_step`) and the gun flashes still fading (a game saved within
+//! 10 s of a round loads with its light; older saves load with none).
 //!
 //! Left out: the visual constants (`visual`: read from the data) and the shared libraries
 //! (`electronics`, `equipment`: `Arc` data tables).
@@ -36,6 +37,7 @@ pub struct SavedSensors {
     round_next: Vec<Tick>,
     round_length: Vec<f64>,
     watch_beams: Vec<detect::Beam>,
+    flashes: Vec<(UnitId, Tick)>,
 }
 
 impl opensh_save::Mirror for SensorState {
@@ -58,6 +60,7 @@ impl opensh_save::Mirror for SensorState {
             round_next: self.rounds.next.clone(),
             round_length: self.rounds.length.clone(),
             watch_beams: self.watch_beams.clone(),
+            flashes: self.flashes.clone(),
         }
     }
 
@@ -84,6 +87,7 @@ impl opensh_save::Mirror for SensorState {
         if s.watch_beams.len() == self.watch_beams.len() {
             self.watch_beams = s.watch_beams;
         }
+        self.flashes = s.flashes;
         Ok(())
     }
 
@@ -133,5 +137,21 @@ mod tests {
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.rounds, a.rounds);
         assert!(b.rounds.due(UnitId(1), Tick(41)));
+    }
+
+    /// The gun flashes: a flash still fading comes back with its unit and tick, and lights
+    /// its ship as before the save.
+    #[test]
+    fn gun_flashes_round_trip() {
+        let mut a = SensorState::default();
+        a.flashes = vec![(UnitId(3), Tick(120)), (UnitId(1), Tick(95))];
+        let mut b = SensorState::default();
+        assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+        assert_eq!(b.flashes, a.flashes);
+        assert_eq!(
+            b.gun_flash(UnitId(3), Tick(150)),
+            a.gun_flash(UnitId(3), Tick(150))
+        );
+        assert!(b.gun_flash(UnitId(3), Tick(150)) > 0.0);
     }
 }

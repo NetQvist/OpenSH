@@ -22,7 +22,7 @@ const L: &str = "[Main groups and pages]\r\nGroupsNo=5\r\n1=1F;Page SelMission\r
     [G1B I3]\r\nType=1037\r\nItemID=0x1B000004\r\nParentID=0x1B000000\r\nPos=622,622,294,399\r\nVisibleItems=12\r\n\
     [G1B I4]\r\nType=1032\r\nItemID=0x1B000001\r\nParentID=0x1B000000\r\nPos=693,79,80,43\r\nText=1971\r\n\
     [G1B I5]\r\nType=1032\r\nItemID=0x1B000002\r\nParentID=0x1B000000\r\nPos=851,80,80,43\r\nText=4010\r\n\
-    [G1B I6]\r\nType=1029\r\nItemID=0x1B000006\r\nParentID=0x1B000000\r\nPos=5,763,300,20\r\nText=0\r\n\
+    [G1B I6]\r\nType=1029\r\nItemID=0x1B000008\r\nParentID=0x1B000000\r\nPos=782,755,300,32\r\nText=1452\r\n\
     [G1D I1]\r\nType=1027\r\nItemID=0x1D000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
     [G1D I2]\r\nType=1034\r\nItemID=0x1D000009\r\nParentID=0x1D000000\r\nPos=100,400,200,16\r\nSliderNumSteps=100\r\n\
     [G1A I1]\r\nType=1027\r\nItemID=0x1A000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
@@ -231,7 +231,8 @@ fn the_seek_bar_chooses_where_the_playback_begins() {
             .unwrap_or_default()
             .to_string()
     };
-    // Under the list, as wide as it; the line under the bar.
+    // Under the list, as wide as it; the line under the bar (a copy of the page's title, the
+    // page having no empty text line, as the data's pages have none).
     let list = s.item_rect(ItemId(0x1B00_0004), &ui).expect("the list");
     let bar = s.item_rect(ItemId(ids::SEEK), &ui).expect("the seek bar");
     let text = s.item_rect(ItemId(ids::SEEK_TIME), &ui).expect("its line");

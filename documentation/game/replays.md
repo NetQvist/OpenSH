@@ -149,8 +149,9 @@ replays (`opensh_ui::screens::replays`):
   rebuilds its start on the loader thread behind the loading screen (`menu::Launch::Replay`)
   and plays it as `--replay` does. Delete asks "Delete replay?" (1972), then removes the file.
 - **The seek bar** (*ours*): under the list, as wide as it, a copy of the video settings
-  page's slider, with a copy of the page's top-left text line under it reading where the
-  playback begins ("From 0:12:00 of 1:30:00", own line 91900). Dragging the bar, Left/Right
+  page's slider, with a copy of a text line of the page under it reading where the
+  playback begins (an empty line if the pages have one, otherwise the page's title "REPLAY",
+  1452, as on stock's and OAE's page: its font and colour) ("From 0:12:00 of 1:30:00", own line 91900). Dragging the bar, Left/Right
   (a minute) and Shift+Left/Shift+Right (ten minutes) move it within the chosen replay; a
   new choice puts it back at the start. Start plays from there (`Action::PlayReplay`'s
   `from`, seconds after the start; the window seeks, above). The replay's length is the

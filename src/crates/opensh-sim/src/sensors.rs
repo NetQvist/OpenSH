@@ -312,7 +312,8 @@ pub struct SensorState {
     /// in step only, `save::restore_in_step`).
     watch_beams: Vec<detect::Beam>,
     /// The ships and boats whose gun last fired a round with a firing effect, and when (the
-    /// gun flash, [`GUN_FLASH_FADE`]; not saved: gone within 10 s).
+    /// gun flash, [`GUN_FLASH_FADE`]; saved, so a game saved within 10 s of a round loads
+    /// with its light).
     flashes: Vec<(UnitId, Tick)>,
     /// The data set's fire lights (`firelight`; read with the equipping, not saved).
     pub fire_lights: firelight::FireLights,

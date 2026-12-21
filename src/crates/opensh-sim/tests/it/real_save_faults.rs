@@ -359,13 +359,21 @@ fn aircraft(vfs: &Vfs, catalog: &UnitCatalog) -> Vec<(String, AircraftParams)> {
 /// The date of the air scenario: mid-1942.
 const AIR_DATE: u32 = 19420701;
 
+/// The boat's order on the air scenario's first tick: hold 10 kn.
+const AIR_SPEED: [Order; 1] = [Order {
+    unit: UnitId(0),
+    command: Command::Speed(10.0 * KNOT),
+}];
+
 /// A surfaced data Type VIIC (the player, crew-less, fitted for [`AIR_DATE`]) at the origin
-/// heading east at 10 kn, and an aircraft of `class` (Allies) 12 km south flying north.
+/// heading east at 10 kn, and an aircraft of `class` (Allies) 12 km south flying north; at
+/// tick 0 (a load rebuilds the scenario before it runs), the boat's 10 kn order is the
+/// caller's first tick ([`AIR_SPEED`]).
 fn air_scenario(vfs: &Vfs, catalog: &UnitCatalog, seed: u64, class: &str) -> SimState {
     let mut state = SimState::new(seed);
     let b = state.add_class(catalog.load(vfs, SLICE_PLAYER_CLASS).expect("VIIC"));
     let o = state.add_class(catalog.load(vfs, class).expect("class"));
-    let boat = state.spawn(
+    state.spawn(
         "boat",
         UnitKind::Submarine,
         Side::Axis,
@@ -392,15 +400,6 @@ fn air_scenario(vfs: &Vfs, catalog: &UnitCatalog, seed: u64, class: &str) -> Sim
     );
     guns::equip(vfs, &mut state, AIR_DATE);
     air::equip(vfs, &mut state, AIR_DATE);
-    let mut events = Vec::new();
-    step(
-        &mut state,
-        &[Order {
-            unit: boat,
-            command: Command::Speed(10.0 * KNOT),
-        }],
-        &mut events,
-    );
     state
 }
 
@@ -431,8 +430,8 @@ fn real_save_faults_a_bomber_mid_stick_counts_its_bombs_once() {
         let found = (0..20u64).find_map(|seed| {
             let mut a = air_scenario(vfs, &catalog, seed, &class);
             let held = a.air.view(plane)?.stores;
-            for _ in 0..1200 * TPS {
-                let ev = tick(&mut a, Script::None, &[]);
+            for i in 0..1200 * TPS {
+                let ev = tick(&mut a, Script::None, if i == 0 { &AIR_SPEED } else { &[] });
                 if ev.iter().any(|e| {
                     matches!(e.kind, SimEventKind::StoreReleased { aircraft, .. } if aircraft == plane)
                 }) {

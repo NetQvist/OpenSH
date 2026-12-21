@@ -194,9 +194,10 @@ pub(super) fn add_save_button(cx: &mut ScreenCtx<'_>, (continue_text, exit_text)
 }
 
 /// Adds the replay list's seek bar and its text line (once per interface): copies of the
-/// video settings page's slider and of the page's top-left text line, under the list box,
-/// as wide as it. Without a slider to copy there is no bar (the replays play from their
-/// start).
+/// video settings page's slider and of a text line of the pages shown (an empty one if
+/// there is one, otherwise the replay page's own, its title "REPLAY" on the data's pages:
+/// its font and colour), under the list box, as wide as it. Without a slider to copy there is no bar
+/// (the replays play from their start); without a text line, no line.
 fn add_seek_bar(cx: &mut ScreenCtx<'_>) {
     if cx.ui.tree.node(ItemId(ids::SEEK)).is_some() {
         return;
@@ -219,13 +220,20 @@ fn add_seek_bar(cx: &mut ScreenCtx<'_>) {
     let Some(mut bar) = slider else {
         return;
     };
-    let line = cx
+    // The pages top first, so the replay page's own line comes before the background's.
+    let texts: Vec<_> = cx
         .pages
         .iter()
+        .rev()
         .flat_map(|&p| tree.subtree(p))
         .map(|n| &tree.layout.items[n])
-        .find(|i| i.kind == ItemKind::StaticText && i.text == Some(0) && i.pos.is_some())
-        .cloned();
+        .filter(|i| i.kind == ItemKind::StaticText && i.pos.is_some())
+        .collect();
+    let line = texts
+        .iter()
+        .find(|i| i.text == Some(0))
+        .or(texts.first())
+        .map(|&i| i.clone());
     let bar_h = bar.pos.map_or(16.0, |p| p.h);
     let bar_y = lp.y - lp.h - SEEK_GAP;
     bar.id = ItemId(ids::SEEK);
