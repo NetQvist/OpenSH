@@ -5,9 +5,11 @@
 //! - never before 20 August 1940 or from 30 September 1943, and only half as likely before
 //!   14 July 1942 and from 30 April 1943 (steps, not a fade);
 //! - never when the convoy speed the player estimated and reported is above 13 kt (the
-//!   boat's own speed does not count), within three days of the end of the last episode, or in
-//!   a storm (the wind of [`super::PackRules::storm_wind`]);
-//! - at most four boats, which appear about 25 km from the convoy.
+//!   boat's own speed does not count) or within three days of the end of the last episode;
+//!   the wind never refuses a report (it only raises the call-off chance, [`call_off_chance`]);
+//! - at most four boats, which appear about 25 km from the convoy, placed only at night and
+//!   outside the heaviest fog ([`may_place`]) unless the episode has run
+//!   [`FORCED_LAUNCH_REPORTS`] reports.
 //!
 //! The chance by sea area, in steps: 80 % in about 42 to 67 degrees north and 12 to 50 degrees
 //! west, 40 % in about 27 to 42 degrees north at the same longitudes, none elsewhere, so a
@@ -21,6 +23,7 @@
 
 use opensh_core::coords::{GeoPos, WorldPos};
 
+use crate::air::is_night;
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
 
@@ -62,13 +65,31 @@ pub const ZONE_NORTH: ((f64, f64), f64) = ((42.0, 67.0), 0.8);
 /// behaviour_spec_two_team.md 4.14 (A)).
 pub const ZONE_SOUTH: ((f64, f64), f64) = ((27.0, 42.0), 0.4);
 
+/// The weather level from which a pack is not placed: the heaviest fog
+/// (`opensh_sim::attention::HEAVIEST_FOG_LEVEL`, *data*: the fog table's shortest fog).
+pub const PLACE_FOG_LEVEL: i64 = opensh_sim::attention::HEAVIEST_FOG_LEVEL;
+/// An episode that has reached its number of reports places its pack at this report however
+/// light it is and whatever the fog (*reference*), so endless daylight or a lasting heavy fog
+/// cannot hold it open for ever.
+pub const FORCED_LAUNCH_REPORTS: u32 = 50;
+
 /// What the gate reads at the player's boat.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PackConditions {
     /// Wind speed (m/s).
     pub wind: f64,
-    /// Where the boat is: the sea area's chance reads it.
+    /// Where the boat is: the sea area's chance and the night read it.
     pub at: GeoPos,
+    /// The weather level at the boat (0 none .. 3 the heaviest fog; the mission fog level of
+    /// the weather there).
+    pub fog: i64,
+}
+
+/// Whether the pack may be placed at `t` under `now`: at night at the player's boat
+/// (`crate::air::is_night`: the sun more than 6° below the horizon, *ours*) and below
+/// [`PLACE_FOG_LEVEL`]. Otherwise the episode goes on, report by report.
+pub fn may_place(t: CampaignTime, now: PackConditions) -> bool {
+    now.fog < PLACE_FOG_LEVEL && is_night(t, now.at)
 }
 
 /// The chance (0..=1) of the sea area `at`: [`ZONE_NORTH`], [`ZONE_SOUTH`] or none (a step
@@ -115,19 +136,11 @@ pub fn window_chance(t: CampaignTime) -> f64 {
 }
 
 /// Whether one of the never-rules refuses a pack at the report at `t`: the convoy speed the
-/// player estimated and reported above [`MAX_SPEED_KN`], a storm at the boat, or the last
-/// episode ended less than [`COOLDOWN_MIN`] ago (`last_end`; twoteam/
-/// behaviour_spec_two_team.md 4.14 (A)). Such a report starts nothing, and does not start the
-/// wait.
-pub fn refused(
-    t: CampaignTime,
-    last_end: Option<CampaignTime>,
-    now: PackConditions,
-    storm_wind: f64,
-    estimated_kn: f64,
-) -> bool {
+/// player estimated and reported above [`MAX_SPEED_KN`], or the last episode ended less than
+/// [`COOLDOWN_MIN`] ago (`last_end`; twoteam/behaviour_spec_two_team.md 4.14 (A)). Such a
+/// report starts nothing, and does not start the wait. The wind refuses nothing.
+pub fn refused(t: CampaignTime, last_end: Option<CampaignTime>, estimated_kn: f64) -> bool {
     estimated_kn.trunc() > MAX_SPEED_KN
-        || now.wind >= storm_wind
         || last_end.is_some_and(|p| (t.minutes_since(p) as f64) < COOLDOWN_MIN)
 }
 
@@ -137,10 +150,31 @@ pub fn opens(seed: u64, roll_id: u64, t: CampaignTime, at: GeoPos) -> bool {
     Roll::new(seed, Purpose::PackWindow, &[roll_id]).unit(0) < window_chance(t) * zone_chance(at)
 }
 
-/// The fewest and the most reports an episode takes before the pack is placed (twoteam/
-/// behaviour_spec_two_team.md 4.14 (A): 2 to 24; the packs' "less contact reports" option, 2 to
-/// 12, is not known to be on in either pack, A?).
-pub const REPORTS: (u32, u32) = (2, 24);
+/// The fewest and the most reports an episode takes before the pack is placed, the opening
+/// report counted as the first, where the profile sets none (2 to 24, *reference*). The packs'
+/// "fewer contact reports" option, on in both packs, makes it 2 to 12: their profiles'
+/// `[CAMPAIGN WORLD] PackReports` ([`super::PackRules::reports`]).
+pub const DEFAULT_REPORTS: (u32, u32) = (2, 24);
+
+/// The profile's `PackReports` value (`"fewest,most"`): two whole numbers with
+/// `2 <= fewest <= most`; `None` for anything else (the default then stands).
+pub fn parse_reports(items: &[String]) -> Option<(u32, u32)> {
+    let [lo, hi] = items else {
+        return None;
+    };
+    let (lo, hi) = (
+        lo.trim().parse::<u32>().ok()?,
+        hi.trim().parse::<u32>().ok()?,
+    );
+    (2 <= lo && lo <= hi).then_some((lo, hi))
+}
+
+/// The number of reports an episode takes, drawn evenly from `range` (both ends included) by
+/// the 64-bit draw `draw`.
+pub fn draw_reports((lo, hi): (u32, u32), draw: u64) -> u32 {
+    let hi = hi.max(lo);
+    lo + (draw % u64::from(hi - lo + 1)) as u32
+}
 /// A report later than this after the previous one opens a new episode (minutes).
 pub const NEW_EPISODE_AFTER_MIN: f64 = 24.0 * 60.0;
 
@@ -158,13 +192,17 @@ pub fn will_fail_chance(t: CampaignTime) -> f64 {
 
 /// The chance (0..=1) that the pack is called off at a report: 2 % plus 1 point for each of
 /// the wind values above 9, 12 and 14 (m/s), plus 20 points for each gap since the previous
-/// report longer than 3, 5, 8 and 12 hours (twoteam/behaviour_spec_two_team.md 4.14 (A)).
-pub fn call_off_chance(wind: f64, gap_min: f64) -> f64 {
+/// report of the episode longer than 3, 5, 8 and 12 hours (twoteam/behaviour_spec_two_team.md
+/// 4.14 (A)). `gap_min` is `None` for an episode's opening report: it has no previous report
+/// in the episode and takes no gap points, however long ago the last episode's was.
+pub fn call_off_chance(wind: f64, gap_min: Option<f64>) -> f64 {
     let wind_points = [9.0, 12.0, 14.0].iter().filter(|&&w| wind > w).count() as f64;
-    let gap_points = [3.0, 5.0, 8.0, 12.0]
-        .iter()
-        .filter(|&&h| gap_min > h * 60.0)
-        .count() as f64;
+    let gap_points = gap_min.map_or(0, |gap| {
+        [3.0, 5.0, 8.0, 12.0]
+            .iter()
+            .filter(|&&h| gap > h * 60.0)
+            .count()
+    }) as f64;
     (2.0 + wind_points + 20.0 * gap_points) / 100.0
 }
 
@@ -185,19 +223,56 @@ mod tests {
         assert_eq!(window_chance(day(1942, 12, 1)), 1.0);
         assert_eq!(window_chance(day(1943, 5, 1)), HALVED);
         assert_eq!(window_chance(day(1943, 9, 30)), 0.0);
-        let calm = PackConditions {
-            wind: 5.0,
-            at: GeoPos::new(-30.0, 50.0, 0.0),
-        };
         let t = day(1942, 12, 1);
-        assert!(!refused(t, None, calm, 13.9, 9.0));
-        assert!(!refused(t, None, calm, 13.9, 13.9), "13 kt as sent");
-        assert!(refused(t, None, calm, 13.9, 14.0));
-        let storm = PackConditions { wind: 20.0, ..calm };
-        assert!(refused(t, None, storm, 13.9, 9.0));
-        assert!(refused(t, Some(day(1942, 11, 29)), calm, 13.9, 9.0));
-        assert!(!refused(t, Some(day(1942, 11, 27)), calm, 13.9, 9.0));
+        assert!(!refused(t, None, 9.0));
+        assert!(!refused(t, None, 13.9), "13 kt as sent");
+        assert!(refused(t, None, 14.0));
+        assert!(refused(t, Some(day(1942, 11, 29)), 9.0));
+        assert!(!refused(t, Some(day(1942, 11, 27)), 9.0));
         assert_eq!(MAX_BOATS, 4);
+    }
+
+    #[test]
+    fn placement_waits_for_the_night_outside_the_heaviest_fog() {
+        // 30 W keeps about two hours behind UTC: 14:00 UTC is noon, 23:00 UTC 21:00 there.
+        let at = GeoPos::new(-30.0, 50.0, 0.0);
+        let clear = PackConditions {
+            wind: 5.0,
+            at,
+            fog: 0,
+        };
+        let noon = CampaignTime::from_ymd_hm(1942, 12, 1, 14, 0).unwrap();
+        let night = CampaignTime::from_ymd_hm(1942, 12, 1, 23, 0).unwrap();
+        assert!(!may_place(noon, clear), "by day");
+        assert!(may_place(night, clear));
+        let medium = PackConditions { fog: 2, ..clear };
+        assert!(may_place(night, medium), "below the heaviest fog");
+        let heaviest = PackConditions {
+            fog: PLACE_FOG_LEVEL,
+            ..clear
+        };
+        assert!(!may_place(night, heaviest), "the heaviest fog");
+        assert_eq!(FORCED_LAUNCH_REPORTS, 50);
+    }
+
+    #[test]
+    fn the_report_count_is_drawn_within_the_range() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_reports(&s(&["2", " 12"])), Some((2, 12)));
+        assert_eq!(parse_reports(&s(&["2", "24"])), Some(DEFAULT_REPORTS));
+        assert_eq!(parse_reports(&s(&["1", "12"])), None, "the opening is one");
+        assert_eq!(parse_reports(&s(&["12", "2"])), None);
+        assert_eq!(parse_reports(&s(&["2"])), None);
+        assert_eq!(parse_reports(&s(&["2", "x"])), None);
+        for range in [(2, 12), DEFAULT_REPORTS] {
+            let drawn: Vec<u32> = (0..2000u64)
+                .map(|n| draw_reports(range, Roll::new(7, Purpose::PackEpisode, &[n]).u64(0)))
+                .collect();
+            assert!(drawn.iter().all(|&k| (range.0..=range.1).contains(&k)));
+            for k in range.0..=range.1 {
+                assert!(drawn.contains(&k), "{range:?}: {k} never drawn");
+            }
+        }
     }
 
     #[test]
@@ -205,16 +280,20 @@ mod tests {
         assert_eq!(will_fail_chance(day(1942, 6, 1)), 0.05);
         assert_eq!(will_fail_chance(day(1943, 3, 1)), 0.40);
         assert_eq!(will_fail_chance(day(1943, 7, 1)), 0.80);
-        assert!((call_off_chance(5.0, 30.0) - 0.02).abs() < 1e-12);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        assert!(near(call_off_chance(5.0, Some(30.0)), 0.02));
         assert!(
-            (call_off_chance(13.0, 30.0) - 0.04).abs() < 1e-12,
+            near(call_off_chance(13.0, Some(30.0)), 0.04),
             "9 and 12 passed"
         );
         assert!(
-            (call_off_chance(15.0, 4.0 * 60.0) - 0.25).abs() < 1e-12,
+            near(call_off_chance(15.0, Some(4.0 * 60.0)), 0.25),
             "3 wind, 1 gap"
         );
-        assert!((call_off_chance(5.0, 13.0 * 60.0) - 0.82).abs() < 1e-12);
+        assert!(near(call_off_chance(5.0, Some(13.0 * 60.0)), 0.82));
+        // An episode's opening report takes the wind's points only, a day after the last.
+        assert!(near(call_off_chance(5.0, None), 0.02));
+        assert!(near(call_off_chance(15.0, None), 0.05));
     }
 
     #[test]
@@ -230,6 +309,7 @@ mod tests {
         let baltic = PackConditions {
             wind: 5.0,
             at: at(18.0, 58.0),
+            fog: 0,
         };
         let t = day(1942, 12, 1);
         assert!((0..50).all(|n| !opens(1, n, t, baltic.at)));

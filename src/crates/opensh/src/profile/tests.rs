@@ -90,6 +90,12 @@ fn tuning_from_the_built_in_profiles() {
     assert_eq!(g.contact_report_interval_min, Some(55.0));
     assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
     assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
+    // The packs' fewer-contact-reports option: 2 to 12 reports to a pack (stock's default 2 to
+    // 24, no key).
+    assert_eq!(
+        (o.pack_reports, g.pack_reports),
+        (Some((2, 12)), Some((2, 12)))
+    );
     // The packs' U-tanker values (`[RESUPPLY]`).
     let tanker = |r: &opensh_campaign::world::WorldRules| {
         let t = r.tanker;

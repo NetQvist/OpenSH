@@ -56,6 +56,9 @@ and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, 
 U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
 air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`) and
 the CAM ships' one flight per mission (`CamOneFlight=true`, `campaign/air-patrols.md`); no set
+and the wolfpack (`InterceptOrders`, `Wolfpacks`, `PackReports=2,12`), the contact-report
+interval, the U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
+air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`); no set
 radios the other boats' sinkings (`BoatKillReports=false`: no data line).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
@@ -105,9 +108,9 @@ numbers are *guess*es, `open-values/audio-ui-campaign/campaign.md`; the data
 carries none). It forms whole or fails whole: there is no roll per boat
 and no boat lost on the way.
 - *Never* (the report starts nothing, no answer of the packs, no wait): the convoy speed the
-  player's report carries (the estimate sent, whole knots) above 13 kt; wind of
-  `PackRules::storm_wind` at the boat; less than three days since an episode ended, a failed
-  opening roll included (`WorldOrders::episode_end`). `pack_gate::refused`.
+  player's report carries (the estimate sent, whole knots) above 13 kt; less than three days
+  since an episode ended, a failed opening roll included (`WorldOrders::episode_end`).
+  `pack_gate::refused`. The wind refuses no report; it only raises the call-off chance.
 - *Opening roll* (a report with no episode running, or more than a day after the previous
   report): 80 % in 42 to 67° N and 40 % in 27 to 42° N, both 12 to 50° W, none elsewhere
   (`zone_chance`, the player boat's position, *guess*), times the window's: none before 20 August
@@ -123,38 +126,48 @@ and no boat lost on the way.
   (the list is made once per run of the game), and a load leaves out the boats a saved pack
   already took (`WorldOrders::drop_placed_from_reserve`; whether they should be put back on
   the spot is *guess*). Each pack moves up to four, last listed first, so with twelve listed three
-  packs form before none is left. Two reports are rare: the report count is drawn evenly from 2 to
-  24 (1 in 23, about 1 in 25 before 1943 with the fail mark and the first call-off roll;
-  the packs' fewer-reports option makes it 1 in 11), the usual wait about a dozen reports.
+  packs form before none is left. Two reports are rare: the report count is drawn evenly
+  from 2 to 12 in the packs (1 in 11, the usual wait about seven reports; 2 to 24 where the
+  profile sets no range: 1 in 23), and the placement waits for the night.
   The pack's line comes with headquarters' ordinary reply to the report (below, "The player's
   contact report"), at least 10 game minutes later; a pack that forms within a few minutes fits
   only as real time at a raised time compression (*guess*).
-- *The episode*: a success draws the number of reports it takes (2 to 24, the first
-  included; the packs' fewer-reports option, 2 to 12, not built, *guess*) and whether the pack will
-  fail at the end (5 % before 15 January 1943, 40 % to 15 June 1943, 80 % after;
-  `Episode`, saved with the orders). The opening answer is a "keep shadowing" line
-  (4867–4870), each later report one of 4871–4878. At each later report the pack may be
-  called off: 2 % plus 1 point for each wind value above 9, 12 and 14 m/s plus 20 for each
-  gap since the previous report longer than 3, 5, 8 and 12 h (`call_off_chance`): the answer
-  is one of 4885–4888 ("low on fuel", "local fog", ...) and the episode ends.
+- *The episode*: a success draws the number of reports it takes, evenly, the opening one
+  counted as the first (`PackRules::reports`: the profile's `[CAMPAIGN WORLD] PackReports`,
+  2,12 in OAE and GWX, the packs' fewer-contact-reports option, *reference*; without the key
+  2 to 24, *reference*) and whether the pack will fail at the end (5 % before 15 January
+  1943, 40 % to 15 June 1943, 80 % after; `Episode`, saved with the orders). The opening
+  answer is a "keep shadowing" line (4867–4870), each later report one of 4871–4878. At
+  every report, the opening one included, the pack may be called off: 2 % plus 1 point for
+  each wind value above 9, 12 and 14 m/s plus 20 for each gap since the episode's previous
+  report longer than 3, 5, 8 and 12 h (`call_off_chance`). The opening report has no
+  previous report in its episode, so it takes the wind's points only, however long ago the
+  last episode's last report was. A call-off is answered with one of 4885–4888 ("low on
+  fuel", "local fog", ...) and the episode ends. The player's reports go out at most every
+  55 minutes in the packs (`[REPORTS] ContactReportInterval`, below).
 - *The end*: at the last report a pack marked to fail ends with one of 4889–4892 ("enemy
   reinforcements will join convoy tomorrow", "pack has disbanded", "strong enemy activity",
-  "contact to pack lost") and places nothing. Otherwise, below a storm, the waiting boats
+  "contact to pack lost") and places nothing. Otherwise, at night at the player's boat (the
+  sun more than 6° below the horizon, `air::is_night`, *ours*) and below the heaviest fog (weather level
+  3, `pack_gate::may_place`), the waiting boats
   (the reserve list, below: up to 4, the last listed first, whatever their distance from the
   contact) are set straight to their places 25 km from the player's boat on the course the player
   entered (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`,
   `PackBoat::place`; *guess*) with no travel and no later arrival (`PackBoat::arrives` is the
   report's time; only the position changes, afterwards the boat follows its own unit
   entry's orders, *guess*), headquarters says "Pack has assembled" (4881–4884) and the boats
-  attack ("Other boats attacking"). In a storm the episode goes on, report by report, with
-  the call-off roll each time. With no waiting boat left the opening roll answers "attack alone" (a failed roll). Every end
-  starts the three-day wait. The pack is attached to the open order of the reported group.
-  The wind and the boat's place are set by the game each update (`WorldOrders::conditions`,
-  not saved). The `Wolfpacks` switch is off in stock.
+  attack ("Other boats attacking"). By day or in the heaviest fog the episode goes on,
+  report by report, with the call-off roll each time, until a report may place the pack; the
+  fiftieth report of an episode places it whatever the light and the fog
+  (`FORCED_LAUNCH_REPORTS`, *reference*), so endless daylight or a lasting heavy fog cannot
+  hold an episode open for ever. With no waiting boat left the opening roll answers "attack
+  alone" (a failed roll). Every end starts the three-day wait. The pack is attached to the open order of the reported group.
+  The wind, the boat's place and the weather level are set by the game each update
+  (`WorldOrders::conditions`, not saved). The `Wolfpacks` switch is off in stock.
 
-**The packs' other wolfpack rules** (`world::PackRules`; the
-numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackEpisode` /
-`PackCallOff`, and saved with the orders):
+**The packs' other wolfpack rules** (`world::PackRules`: the report range above and the open
+sea; the open-sea numbers are ours, `open-values.md`; deterministic from the seed,
+`Purpose::PackEpisode` / `PackCallOff`, and saved with the orders):
 - *Open sea*: see above (`open_sea_m`, read from the set's `Map1` relief,
   `world::OpenSea`, loaded only where the profile switches packs on).
 - *Reports arrive*: the player's contact reports are never lost, and headquarters' pack
@@ -164,9 +177,8 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackE
   `WorldOrders::pending` only delivers lines a save of an earlier version queued.
 - Dropped: the per-boat loss roll
   (5 / 25 / 40 %), the pack losing the convoy after 3 h, the 48 h wait, the half-lost
-  "strong enemy activity" and the "tomorrow" reinforcements triggers, the wait for the dark
-  and for no fog, and no pack boats in 1939 (the window starts on 20 August 1940). The
-  contact lapsing while a pack is placed does not disband it.
+  "strong enemy activity" and the "tomorrow" reinforcements triggers, and no pack boats in
+  1939 (the window starts on 20 August 1940). The contact lapsing while a pack is placed does not disband it.
 - The data's lines speak of no meeting grid, so the pack stands at its places, not at a
   grid.
 
@@ -197,7 +209,7 @@ name, "Could not send report!" (4812). Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
-(a pack can assemble 4 min after the second message; the episode's two to 24 reports and the call-off do not reproduce this for every run, as two reports are a rare draw, about 1 in 25; open).
+(a pack can assemble 4 min after the second message; the episode's two to 12 reports, the call-off and the night placement do not reproduce this for every run, as two reports are a rare draw, about 1 in 11; open).
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio

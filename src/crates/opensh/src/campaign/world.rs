@@ -364,6 +364,9 @@ impl WorldRun {
         orders.contacts = contacts;
         orders.intercept = rules.intercept_orders;
         orders.packs = rules.wolfpacks;
+        if let Some(range) = rules.pack_reports {
+            orders.rules.reports = range;
+        }
         if rules.wolfpacks {
             // The open-sea rule of the packs' wolfpacks (`Map1`'s land mask).
             orders.sea = world::OpenSea::load(vfs);
@@ -598,6 +601,7 @@ impl WorldRun {
         self.orders.conditions = world::PackConditions {
             wind: self.wind,
             at: centre,
+            fog: self.fog,
         };
         self.air_weather = air_weather(state);
         // The enemy detecting the boat raises its air strike probability (*data*:

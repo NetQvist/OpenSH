@@ -62,6 +62,9 @@ pub struct WorldRules {
     /// A pack gathers on an order's contact with headquarters' pack lines
     /// ([`WorldOrders::packs`]; the packs' lines 4863–4892).
     pub wolfpacks: bool,
+    /// The fewest and the most reports a pack episode takes (`PackReports`,
+    /// [`PackRules::reports`]); `None`: [`pack_gate::DEFAULT_REPORTS`].
+    pub pack_reports: Option<(u32, u32)>,
     /// The other boats' sinkings are radioed (ours: the data has no line for them).
     pub boat_kill_reports: bool,
     /// Least minutes between two of the player's contact reports (the packs' wolfpack

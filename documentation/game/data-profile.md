@@ -59,6 +59,10 @@ file next to the settings file. From the data set:
   `BoatKillReports`, `GroundingFogLevel`, `CamOneFlight` (GWX), `[REPORTS]
   ContactReportInterval`, `[RESUPPLY]
   PackTanker` and the U-tanker's values `TankerMinDays`, `TankerFuelShare`,
+  `PackReports` (the fewest and most contact reports to a wolfpack, 2,12 in both packs,
+  *reference*; default 2,24; `world::PackRules::reports`), `BoatKillReports`,
+  `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and the
+  U-tanker's values `TankerMinDays`, `TankerFuelShare`,
   `TankerMaxTorpedoes`, `TankerMaxWind`, `TankerHull` (`tanker_rules` →
   `world::ResupplyRules`: 14 days, 0.3 of the tanks, 4, 10 m/s, 5,20 % in both packs,
   *reference*); `campaign/living-world.md`; and `[HQ REPLIES] AcknowledgementOneIn`,

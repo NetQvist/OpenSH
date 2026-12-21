@@ -220,9 +220,10 @@ pub fn report_rules(
 }
 
 /// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
-/// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `BoatKillReports`,
+/// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `PackReports`, `BoatKillReports`,
 /// `GroundingFogLevel`, `CamOneFlight`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]`
-/// `PackTanker` and the U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]` ([`hq_reply_rules`]) (missing
+/// `PackTanker` and the U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]`
+/// ([`hq_reply_rules`]) (missing
 /// keys: stock's, off).
 pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
     let flag = |section: &str, key: &str| {
@@ -235,6 +236,11 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
     opensh_campaign::world::WorldRules {
         intercept_orders: flag(WORLD, "InterceptOrders"),
         wolfpacks: flag(WORLD, "Wolfpacks"),
+        pack_reports: settings.get_list(WORLD, "PackReports").and_then(|r| {
+            let range = opensh_campaign::world::pack_gate::parse_reports(&r.value)?;
+            log_value("PackReports", &r);
+            Some(range)
+        }),
         boat_kill_reports: flag(WORLD, "BoatKillReports"),
         contact_report_interval_min: settings
             .get_f64("REPORTS", "ContactReportInterval")

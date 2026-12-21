@@ -150,7 +150,8 @@ fn switched_off_there_are_no_orders_or_pack_lines() {
 
 #[test]
 fn a_pack_forms_whole_over_several_reports_and_takes_up_to_four_reserve_boats_last_listed_first() {
-    let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
+    // Midnight UTC, night in the boat's sea area at 30 W (packs are placed only at night).
+    let t0 = CampaignTime::from_codes(19420301, 0).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
@@ -197,8 +198,8 @@ fn a_pack_forms_whole_over_several_reports_and_takes_up_to_four_reserve_boats_la
         super::super::attacks::pack_at(&c, t0.plus_minutes(120.0)).len(),
         4
     );
-    // In a storm the episode goes on instead.
-    o2.conditions.wind = 20.0;
+    // In the heaviest fog the episode goes on instead.
+    o2.conditions.fog = super::super::pack_gate::PLACE_FOG_LEVEL;
     let ev = calm(&mut o2);
     assert!(o2.orders[0].pack.boats.is_empty());
     assert!(pack_lines(&ev).iter().all(|l| l != "Gathered."));
@@ -264,12 +265,12 @@ fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
     let ev = o.on_player_report(&fast, boat, &texts);
     assert!(pack_lines(&ev).is_empty() && !answered(&ev));
     assert!(o.episode.is_none() && o.episode_end.is_none());
-    // A storm at the boat: the same.
+    // A storm at the boat refuses nothing: the report is answered.
     let r = report(t0, 10.0, ContactKind::Convoy);
     let mut o = open_sea_orders();
     o.conditions.wind = 20.0;
     let ev = o.on_player_report(&r, boat, &texts);
-    assert!(!answered(&ev) && o.episode_end.is_none());
+    assert!(answered(&ev));
     // Before the window opens the roll cannot be won: the "attack alone" line, and the
     // three-day wait starts; a report inside it starts nothing.
     let early = CampaignTime::from_codes(19400101, 1200).unwrap();

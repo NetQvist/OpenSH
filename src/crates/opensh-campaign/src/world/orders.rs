@@ -15,8 +15,9 @@
 //!   fails when it runs out or the group is gone;
 //! - the pack is a shadowing episode of the player's own contact reports (`pack_episode`,
 //!   twoteam/behaviour_spec_two_team.md 4.14 (A)): an opening roll by sea area and date, a
-//!   number of reports to draw (2 to 24) with a will-fail roll by date, a call-off roll at
-//!   each report; when the number is reached up to four boats of the reserve list (the
+//!   number of reports to draw ([`PackRules::reports`]) with a will-fail roll by date, a
+//!   call-off roll at each report; when the number is reached, at night outside the heaviest
+//!   fog (or at the fiftieth report), up to four boats of the reserve list (the
 //!   data's units parked at [`RESERVE_SPOT_M`], up to twelve listed when the world is built,
 //!   the last listed first; none left: the opening roll answers "attack alone") are set
 //!   straight to their places 25 km from the player's boat, with no travel, no later arrival
@@ -57,9 +58,10 @@ pub const RESERVE_LISTED: usize = 12;
 /// give none (`open-values.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PackRules {
-    /// From this wind at the boat (m/s) it is a storm: no episode opens and a pack ready to
-    /// be placed waits (twoteam/behaviour_spec_two_team.md 4.14 (A)). *Guess*: Beaufort 7.
-    pub storm_wind: f64,
+    /// The fewest and the most reports an episode takes, the opening one included (the
+    /// profile's `[CAMPAIGN WORLD] PackReports`: 2,12 in both packs, *reference*; else
+    /// [`super::pack_gate::DEFAULT_REPORTS`]).
+    pub reports: (u32, u32),
     /// Packs gather only on contacts with no land this close (map metres). *Guess*;
     /// documents: "only in the open Atlantic, not near land".
     pub open_sea_m: f64,
@@ -68,7 +70,7 @@ pub struct PackRules {
 impl Default for PackRules {
     fn default() -> Self {
         PackRules {
-            storm_wind: 13.9,
+            reports: super::pack_gate::DEFAULT_REPORTS,
             open_sea_m: 150_000.0,
         }
     }
@@ -280,13 +282,14 @@ pub struct WorldOrders {
     pub episode_end: Option<CampaignTime>,
     /// Episodes opened so far (the rolls' identity).
     pub episodes: u64,
-    /// The pack rules (not saved: constants).
+    /// The pack rules (not saved: the profile's, set when the world is built).
     #[serde(skip)]
     pub rules: PackRules,
     /// The open-sea mask (not saved: read with the data).
     #[serde(skip)]
     pub sea: OpenSea,
-    /// The boat's wind and speed for the pack gate (not saved: set by the game each update).
+    /// The boat's wind, place and weather level for the pack gate (not saved: set by the game
+    /// each update).
     #[serde(skip)]
     pub conditions: super::pack_gate::PackConditions,
 }

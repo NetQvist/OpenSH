@@ -655,13 +655,30 @@ fn real_world_stock_tanker_refill() {
     });
 }
 
-/// The packs' wolfpack lines are each pack's (stock has none), and the open-sea rule reads
-/// the set's world relief: the open Atlantic is open, the Bay of Biscay coast is not.
+/// The packs' wolfpack lines are each pack's (stock has none), the open-sea rule reads
+/// the set's world relief: the open Atlantic is open, the Bay of Biscay coast is not; and the
+/// set's profile gives the packs' 2 to 12 reports to a pack (stock: the default 2 to 24).
 #[test]
 #[ignore]
 fn real_world_pack_rules() {
-    use opensh_campaign::world::{OpenSea, PackRules, text_ids};
+    use opensh_campaign::world::{OpenSea, PackRules, pack_gate, text_ids};
+    use opensh_formats::ini::{Comments, Ini, split_list};
     for (label, vfs) in opensh_testkit::data_sets() {
+        let profile = match label {
+            "stock" => include_str!("../../../opensh-app/profiles/stock.ini"),
+            "oae" => include_str!("../../../opensh-app/profiles/oae.ini"),
+            _ => include_str!("../../../opensh-app/profiles/gwx.ini"),
+        };
+        let reports = Ini::parse_str(profile, Comments::Inline)
+            .get("CAMPAIGN WORLD", "PackReports")
+            .and_then(|v| {
+                let items: Vec<String> = split_list(v).iter().map(|s| s.to_string()).collect();
+                pack_gate::parse_reports(&items)
+            })
+            .unwrap_or(pack_gate::DEFAULT_REPORTS);
+        let want = if label == "stock" { (2, 24) } else { (2, 12) };
+        assert_eq!(reports, want, "{label}: PackReports");
+        assert_eq!(PackRules::default().reports, pack_gate::DEFAULT_REPORTS);
         let texts = WorldTexts::load(&vfs, "en");
         let ids = [
             text_ids::PACK_LOW_FUEL,
