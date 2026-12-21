@@ -134,6 +134,7 @@ pub(in crate::window) mod mission_reset_tests {
             perf: crate::perf::Perf::new(false, None).unwrap(),
             source: None,
             pending_game: None,
+            save_load: None,
             modes: crate::modes::Modes::default(),
             key_aliases: Default::default(),
             modifiers: (false, false),

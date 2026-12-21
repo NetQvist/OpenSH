@@ -133,8 +133,15 @@ pub enum Action {
         /// Leave the game after saving.
         exit: bool,
     },
-    /// Load a patrol save (SAVED MISSIONS' Load Save).
-    LoadGame(std::path::PathBuf),
+    /// Load a patrol save (SAVED MISSIONS' Load Save). The game removes the `discard`
+    /// files (the later saves of the run, after the load question's yes) only once the
+    /// loaded game runs; a refused load keeps every save and says why.
+    LoadGame {
+        /// The save to load.
+        path: std::path::PathBuf,
+        /// The later saves of its run to discard after a successful load.
+        discard: Vec<std::path::PathBuf>,
+    },
     /// Keep the running game's recording as a replay of this name (the pause menu's
     /// "Save Replay"; [`replays`]); the game goes on.
     SaveReplay {
@@ -197,10 +204,11 @@ pub struct FrontEndData {
     pub careers_dir: Option<std::path::PathBuf>,
     /// The folder of patrol saves (`None`: nothing to load or save).
     pub saves_dir: Option<std::path::PathBuf>,
-    /// Names the run a patrol save belongs to (the host reads the file): saves of one run
-    /// are the ones the load and delete questions (menu strings 94 and 1778) take along
-    /// when they are later than the chosen one. `None`: no relation known.
-    pub save_run: Option<fn(&std::path::Path) -> Option<String>>,
+    /// Reads the run a patrol save belongs to and when it was written (the host reads the
+    /// file, [`saves::SaveMark`]): saves of one run are the ones the load and delete
+    /// questions (menu strings 94 and 1778) take along when they were written after the
+    /// chosen one. `None`: no relation known.
+    pub save_run: Option<fn(&std::path::Path) -> Option<saves::SaveMark>>,
     /// The folder of replays (`None`: none listed, none saved; [`replays`]).
     pub replays_dir: Option<std::path::PathBuf>,
     /// The running game has a recording to keep (it is recorded, `[Replays] Record`, or is
@@ -261,6 +269,28 @@ pub struct Dialog {
     pub text: String,
     /// Button labels, left to right (1 to 4).
     pub buttons: Vec<String>,
+}
+
+/// The tag of a message box the game shows over the menus ([`ScreenStack::tell`]); the
+/// screens leave its answer alone.
+pub const NOTICE: &str = "notice";
+
+impl ScreenStack {
+    /// Shows the game's message over the current screen (a message box with `title`,
+    /// `text` and OK; a refused load's reason), in place of any open one. Its answer goes
+    /// to the top screen under the tag [`NOTICE`].
+    pub fn tell(&mut self, ui: &Ui, title: String, text: String) {
+        let ok = ui.menu_string(frontend::strings::OK);
+        self.open_dialog(
+            ui,
+            Dialog {
+                tag: NOTICE,
+                title,
+                text,
+                buttons: vec![ok],
+            },
+        );
+    }
 }
 
 /// What a screen wants after an event.

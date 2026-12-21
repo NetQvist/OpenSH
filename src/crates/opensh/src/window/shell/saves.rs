@@ -154,25 +154,23 @@ impl Shell {
         self.replay = Some(Box::new(playback));
     }
 
-    /// Loads a patrol save: its header is read here (a broken file is reported in the
-    /// game's log and the game goes on), the scenario on the loader thread.
-    pub(in crate::window) fn load_saved(&mut self, path: &std::path::Path) {
-        /// The load error (menu string).
-        const LOAD_ERROR: u32 = 3026;
+    /// Loads a patrol save: its header and check value are read here (a refused file, of a
+    /// newer format, other data or damaged, gives the reason, and the running game goes
+    /// on), the scenario on the loader thread. The later saves of its run in `discard` wait
+    /// in `save_load` until the loaded game runs (`menu.rs`).
+    pub(in crate::window) fn load_saved(
+        &mut self,
+        path: &std::path::Path,
+        discard: Vec<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        self.save_load = None;
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let file =
             match crate::bench::timed("save file read", || crate::saves::read(path, &profile)) {
                 Ok(f) => f,
                 Err(e) => {
                     tracing::warn!("{e:#}");
-                    let text = format!("{} {e:#}", self.menu_string(LOAD_ERROR));
-                    if let Some(g) = self.game.as_mut()
-                        && let Some(tick) = g.link.latest().map(|s| s.tick)
-                    {
-                        g.log.push(tick, text);
-                        g.hud.dirty = true;
-                    }
-                    return;
+                    return Err(format!("{e:#}"));
                 }
             };
         // The window's parts (`Game::load_parts`).
@@ -188,8 +186,13 @@ impl Shell {
             tracing::error!("{e:#}");
             self.load = None;
             let _ = self.open_menu();
-            return;
+            return Err(format!("{e:#}"));
         }
         self.pending_game = Some(parts);
+        self.save_load = Some(crate::saves::PendingLoad {
+            path: path.to_path_buf(),
+            discard,
+        });
+        Ok(())
     }
 }

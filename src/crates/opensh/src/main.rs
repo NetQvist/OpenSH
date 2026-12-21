@@ -11,31 +11,33 @@ use opensh::cli::Args;
 #[global_allocator]
 static ALLOC: opensh_memtrack::Tracking = opensh_memtrack::Tracking;
 
+/// The log filter: `RUST_LOG`, else info with the GPU crates' warnings.
+fn log_filter() -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into())
+}
+
 fn main() -> Result<()> {
-    // Logs go to stderr: stdout carries the headless state dump.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into());
+    use tracing_subscriber::prelude::*;
+    // Logs go to stderr: stdout carries the headless state dump. The crash reports keep
+    // the last lines (`opensh::crash`).
+    let registry = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(log_filter()),
+        )
+        .with(opensh::crash::RingLayer::new().with_filter(log_filter()));
     #[cfg(not(feature = "spans"))]
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(filter)
-        .init();
+    registry.init();
     // wgpu's spans reach the frame log's counter whatever the log filter says.
     #[cfg(feature = "spans")]
-    {
-        use tracing_subscriber::prelude::*;
-        tracing_subscriber::registry()
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_writer(std::io::stderr)
-                    .with_filter(filter),
-            )
-            .with(
-                opensh::perf::spans::Layer
-                    .with_filter(tracing_subscriber::filter::filter_fn(|m| m.is_span())),
-            )
-            .init();
-    }
+    registry
+        .with(
+            opensh::perf::spans::Layer
+                .with_filter(tracing_subscriber::filter::filter_fn(|m| m.is_span())),
+        )
+        .init();
     let args = Args::from_command_line();
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");
@@ -48,6 +50,14 @@ fn main() -> Result<()> {
     }
     match args.headless_ticks() {
         Some(ticks) => opensh::headless::run(&args, ticks),
-        None => opensh::window::run(&args),
+        None => {
+            // A windowed game writes crash and freeze reports into the settings folder.
+            opensh::crash::set_profile(args.profile.as_deref().unwrap_or("chosen from the data"));
+            opensh::crash::install(opensh::crash::reports_dir(args.config.as_deref()));
+            if let Err(e) = opensh::crash::start_watchdog(opensh::crash::FREEZE_AFTER) {
+                tracing::warn!("the frame watchdog did not start: {e}");
+            }
+            opensh::window::run(&args)
+        }
     }
 }

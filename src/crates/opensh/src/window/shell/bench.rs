@@ -153,8 +153,9 @@ impl Shell {
                         .context("no saves folder")?;
                     let path = crate::saves::save_path(&dir, &name);
                     let t = Instant::now();
-                    self.load_saved(&path);
-                    anyhow::ensure!(self.load.is_some(), "loading {} failed", path.display());
+                    if let Err(e) = self.load_saved(&path, Vec::new()) {
+                        anyhow::bail!("loading {} failed: {e}", path.display());
+                    }
                     crate::bench::time("save read", t.elapsed());
                     b.begun = Some(t);
                 }

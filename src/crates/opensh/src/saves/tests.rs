@@ -164,25 +164,239 @@ fn a_run_ignores_the_title_and_tells_scenarios_and_careers_apart() {
         }
         doc.to_string()
     };
-    let a = run_of_text(&save(7, "first", None));
+    let run = |text: &str| run_of_text(text).map(|m| m.run);
+    let a = run(&save(7, "first", None));
     assert!(a.is_some());
     assert_eq!(
         a,
-        run_of_text(&save(7, "later", None)),
+        run(&save(7, "later", None)),
         "the title is not part of it"
     );
+    assert_ne!(a, run(&save(8, "first", None)), "another seed, another run");
     assert_ne!(
-        a,
-        run_of_text(&save(8, "first", None)),
-        "another seed, another run"
-    );
-    assert_ne!(
-        run_of_text(&save(7, "x", Some("one.career"))),
-        run_of_text(&save(7, "x", Some("two.career")))
+        run(&save(7, "x", Some("one.career"))),
+        run(&save(7, "x", Some("two.career")))
     );
     assert_eq!(
         run_of_text("{ \"sim\": { \"tick\": 1 } }"),
         None,
         "no patrol"
     );
+}
+
+/// The body of a save of an empty simulation (no data needed).
+fn empty_body() -> SaveDoc {
+    capture(&SimState::new(1), None).unwrap()
+}
+
+/// A temporary folder of its own for one test.
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("opensh_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_save_names_its_run_and_when_it_was_written() {
+    let profile = SaveProfile::new("stock");
+    let text = compose(
+        &Source::Builtin("slice".into()),
+        "",
+        &empty_body(),
+        &profile,
+    );
+    let mark = run_of_text(&text).unwrap();
+    let written = SaveDoc::parse(&text).unwrap();
+    let written = written.get("written").and_then(Value::as_str).unwrap();
+    assert_eq!(mark.saved_at, written_seconds(written));
+    assert!(
+        mark.saved_at.is_some_and(|t| t > 1_700_000_000),
+        "{written}"
+    );
+    assert_eq!(written_seconds("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(written_seconds("2000-03-01T12:30:15Z"), Some(951_913_815));
+    for bad in [
+        "",
+        "2000-13-01T00:00:00Z",
+        "2001-02-29T00:00:00Z",
+        "2000-03-01 12:30:15",
+        "x",
+    ] {
+        assert_eq!(written_seconds(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_check_value_guards_a_save_and_one_without_loads_unchecked() {
+    let profile = SaveProfile::new("stock");
+    let text = compose(
+        &Source::Builtin("slice".into()),
+        "t",
+        &empty_body(),
+        &profile,
+    );
+    let file = parse(&text, &profile).unwrap();
+    assert!(file.doc.get(CHECK_MEMBER).is_none(), "taken off on load");
+    assert_eq!(file.title, "t");
+    // The layout does not count: the same values written compactly load.
+    let compact = opensh_save::parse_value(&text).unwrap().to_string();
+    assert!(parse(&compact, &profile).is_ok());
+    // A value changed by hand is refused.
+    let edited = text.replacen("\"title\": \"t\"", "\"title\": \"u\"", 1);
+    assert_ne!(edited, text);
+    let e = parse(&edited, &profile).unwrap_err().to_string();
+    assert!(e.contains("check value"), "{e}");
+    // A save written before saves had the check loads unchecked.
+    let mut top = opensh_save::parse_value(&text).unwrap();
+    top.as_object_mut().unwrap().remove(CHECK_MEMBER);
+    top[PATROL_SECTION]["title"] = Value::from("u");
+    let old = parse(&opensh_save::json::to_text(&top), &profile).unwrap();
+    assert_eq!(old.title, "u");
+}
+
+/// A load refused after the load question's yes (a newer format,
+/// other data, a failed rebuild) leaves the later saves on disk; only a load that runs
+/// discards them, into the discarded folder out of the list.
+#[test]
+fn a_refused_load_after_the_discard_question_leaves_the_later_saves() {
+    use opensh_ui::screens::saves::{later_in_run, list_saves};
+    let dir = temp_dir("refused_load");
+    let running = SaveProfile::new("stock");
+    let source = Source::Builtin("slice".into());
+    let body = empty_body();
+    for name in ["a", "b", "c"] {
+        let text = compose(&source, "", &body, &running);
+        write(&save_path(&dir, name), &text).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    let listed = list_saves(&dir);
+    let names: Vec<&str> = listed.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["c", "b", "a"]);
+    // The question for b: c is later in its run.
+    let discard = later_in_run(&listed, 1, &run_of);
+    assert_eq!(discard, vec![save_path(&dir, "c")]);
+    let b = save_path(&dir, "b");
+    let good = std::fs::read_to_string(&b).unwrap();
+    // A newer format, then other data: refused at the read, with the reason; no load
+    // starts, nothing is discarded.
+    let newer = good.replacen("\"format\": 1", "\"format\": 9", 1);
+    let other = compose(&source, "", &body, &SaveProfile::new("gwx"));
+    for (text, why) in [(&newer, "newer"), (&other, "made with")] {
+        write(&b, text).unwrap();
+        let e = format!("{:#}", read(&b, &running).unwrap_err());
+        assert!(e.contains(why), "{e}");
+        assert_eq!(list_saves(&dir).len(), 3, "{why}: every save stays");
+    }
+    // A load refused later (the rebuild failed): the pending load keeps every save.
+    write(&b, &good).unwrap();
+    assert!(read(&b, &running).is_ok());
+    let pending = PendingLoad { path: b, discard };
+    pending.clone().refused("the mission file is missing");
+    assert_eq!(list_saves(&dir).len(), 3);
+    // The load that runs discards c.
+    let moved = pending.succeeded();
+    assert_eq!(moved, vec![dir.join(DISCARDED_FOLDER).join("c.patrol")]);
+    assert!(moved[0].exists());
+    let names: Vec<String> = list_saves(&dir).into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["b", "a"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn discarded_saves_take_free_names_and_the_oldest_go_past_the_limit() {
+    let dir = temp_dir("discard_bin");
+    let bin = dir.join(DISCARDED_FOLDER);
+    let one = || {
+        let p = save_path(&dir, "x");
+        std::fs::write(&p, "x").unwrap();
+        p
+    };
+    let first = discard_saves(&[one()]);
+    let second = discard_saves(&[one()]);
+    assert_eq!(first, vec![bin.join("x.patrol")]);
+    assert_eq!(second, vec![bin.join("x (2).patrol")]);
+    // A file that is not there stays a warning.
+    assert!(discard_saves(&[dir.join("gone.patrol")]).is_empty());
+    for i in 0..DISCARDED_KEPT {
+        std::fs::write(dir.join(format!("n{i}.patrol")), "n").unwrap();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let paths: Vec<PathBuf> = (0..DISCARDED_KEPT)
+        .map(|i| dir.join(format!("n{i}.patrol")))
+        .collect();
+    discard_saves(&paths);
+    let kept = std::fs::read_dir(&bin).unwrap().count();
+    assert_eq!(kept, DISCARDED_KEPT);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Truncated and bit-flipped patrol saves are refused with a reason,
+/// quickly. A flip that leaves every value as it was (the same number written another
+/// way, the check member's own name) may load, as the same save.
+#[test]
+fn truncated_and_bit_flipped_saves_are_refused_with_a_reason() {
+    let profile = SaveProfile::new("stock");
+    let text = compose(
+        &Source::Builtin("slice".into()),
+        "t",
+        &empty_body(),
+        &profile,
+    );
+    let intact = parse(&text, &profile).unwrap();
+    let check = opensh_save::parse_value(&text).unwrap()[CHECK_MEMBER].clone();
+    let started = std::time::Instant::now();
+    let bytes = text.as_bytes();
+    let trimmed = text.trim_end().len();
+    for len in 0..trimmed {
+        let e = parse(&text[..text.floor_char_boundary(len)], &profile)
+            .expect_err("a cut-off save is refused");
+        assert!(!e.to_string().is_empty());
+    }
+    // Every bit of up to 6000 bytes spread over the file.
+    let step = bytes.len().div_ceil(6000).max(1);
+    let (mut refused, mut same) = (0, 0);
+    for at in (0..bytes.len()).step_by(step) {
+        for bit in 0..8 {
+            let mut flipped = bytes.to_vec();
+            flipped[at] ^= 1 << bit;
+            // As a file is read: invalid UTF-8 is replaced, never a failure to read.
+            let flipped = String::from_utf8_lossy(&flipped);
+            match parse(&flipped, &profile) {
+                Err(e) => {
+                    assert!(!e.to_string().is_empty());
+                    refused += 1;
+                }
+                Ok(f) => {
+                    let what = format!("byte {at} bit {bit}");
+                    for (name, v) in intact.doc.sections() {
+                        assert_eq!(f.doc.get(name), Some(v), "{what}: {name}");
+                    }
+                    // Beside them only the check under another name (loaded unchecked).
+                    for (name, v) in f.doc.sections() {
+                        let known = intact.doc.get(name).is_some();
+                        assert!(known || *v == check, "{what}: {name}");
+                    }
+                    assert_eq!((f.seed, &f.title), (intact.seed, &intact.title), "{what}");
+                    same += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        refused > 0 && same * 100 <= refused,
+        "{refused} refused, {same} same"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "no hang: {:?}",
+        started.elapsed()
+    );
+    // The same through a file: the reason names it.
+    let dir = temp_dir("damaged_save");
+    let path = save_path(&dir, "cut");
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    let e = format!("{:#}", read(&path, &profile).unwrap_err());
+    assert!(e.contains("cut.patrol") && e.contains("cut off"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

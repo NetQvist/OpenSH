@@ -40,7 +40,9 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
   compact JSON text). Hash maps are written in key order, so the same state gives the same
   text.
 - **Damage**: a file cut off or not JSON fails the parse and is refused ("the save file is
-  cut off", "not a save"); there is no checksum.
+  cut off", "not a save"). A patrol save also carries a check value (`check`) over its
+  header and members, so one damaged or edited is refused (`game/saving.md`, "Loading
+  before discarding"); the other kinds have none.
 - **Writing** is atomic: the text goes to `<name>.tmp` in the same folder, is flushed to
   disk and renamed over the file. On an error the temporary file is removed and the old save
   stays as it was.
@@ -164,6 +166,8 @@ sim                 tick, seed, origin (the mission frame, informational), and:
                       with a reason to, the convoys run as a group, the switch
 campaign, map, log, notepad, view, crew, marks
                     one member per game-side part
+check               the check value over the header and the other members (16 hex
+                    digits; missing: a save from before it, loaded unchecked)
 career              a career patrol: the career run, with the career itself under `career`
 ```
 

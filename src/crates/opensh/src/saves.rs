@@ -10,17 +10,26 @@
 //! its source with the save's seed, then restores the simulation and the game parts into
 //! it, so the patrol runs on exactly from the saved moment.
 //!
-//! Files live in the `saves` folder next to the settings file (`<name>.patrol`).
+//! Every save carries a check value over its header and members ([`CHECK_MEMBER`]): a file
+//! damaged on disk (cut off, a flipped bit) or edited by hand is refused with a reason
+//! before anything is rebuilt.
+//!
+//! Files live in the `saves` folder next to the settings file (`<name>.patrol`). The later
+//! saves a load discards ([`PendingLoad`]) move into its `discarded` folder only once the
+//! loaded game runs.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_campaign::CampaignTime;
-use opensh_save::{Kind, SaveDoc, SaveError, SaveProfile, Schema, Value};
+use opensh_save::{Header, Kind, SaveDoc, SaveError, SaveProfile, Schema, Value};
 use opensh_sim::SimState;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::save::RestoreData;
 use opensh_ui::missions::BoatChoice;
+use opensh_ui::screens::saves::SaveMark;
 use opensh_vfs::Vfs;
 
 use crate::campaign::{PatrolStart, PatrolStreamer};
@@ -36,6 +45,11 @@ pub const SCHEMA: Schema = Schema {
     current: PATROL_FORMAT,
     steps: &[],
 };
+
+/// The member holding the save's check value: 64-bit FNV-1a over the header and every
+/// other member ([`check_value`]), as 16 hex digits. A save without it (written before
+/// saves had one) loads unchecked.
+pub const CHECK_MEMBER: &str = "check";
 
 /// File extension of patrol saves.
 pub const EXTENSION: &str = "patrol";
@@ -245,29 +259,62 @@ pub fn saves_dir(config: Option<&Path>) -> Option<PathBuf> {
     Some(dir.join(SAVES_FOLDER))
 }
 
-/// The run a save belongs to, for the load and delete questions that take the later saves
-/// of the same run along (menu strings 94 and 1778): the scenario it is rebuilt from (the
-/// `[patrol]` source and seed, not its title) and a career patrol's career file. Saves
-/// of one game, made one after another, share it; `None` for a file that is not a save.
-pub fn run_of(path: &Path) -> Option<String> {
+/// The run a save belongs to and when it was written, for the load and delete questions
+/// that take the later saves of the same run along (menu strings 94 and 1778). The run is
+/// the scenario the save is rebuilt from (the `[patrol]` source and seed, not its title)
+/// and a career patrol's career file: saves of one game, made one after another, share it.
+/// The time is the header's `written` (UTC, to the second). `None` for a file that is not
+/// a save.
+pub fn run_of(path: &Path) -> Option<SaveMark> {
     let text = opensh_save::read_text(path).ok()?;
     run_of_text(&text)
 }
 
 /// [`run_of`] on the text of a save.
-pub fn run_of_text(text: &str) -> Option<String> {
+pub fn run_of_text(text: &str) -> Option<SaveMark> {
     let doc = SaveDoc::parse(text).ok()?;
     let mut patrol = doc.get(PATROL_SECTION)?.as_object()?.clone();
     patrol.remove("title");
-    let mut key = Value::Object(patrol).to_string();
+    let mut run = Value::Object(patrol).to_string();
     if let Some(file) = doc
         .get(CAREER_SECTION)
         .and_then(|c| c.get("file"))
         .and_then(Value::as_str)
     {
-        key.push_str(&format!(";career={file}"));
+        run.push_str(&format!(";career={file}"));
     }
-    Some(key)
+    let saved_at = doc
+        .get("written")
+        .and_then(Value::as_str)
+        .and_then(written_seconds);
+    Some(SaveMark { run, saved_at })
+}
+
+/// Seconds since 1970-01-01 of a header time `YYYY-MM-DDTHH:MM:SSZ` (`None`: another
+/// form, or empty).
+pub fn written_seconds(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    if b.len() != 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[19] != b'Z' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let s = text.get(r)?;
+        s.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&mo) || d < 1 || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    let month = u32::try_from(mo).ok()?;
+    if d > i64::from(opensh_core::calendar::days_in_month(y, month)) {
+        return None;
+    }
+    let days = opensh_core::calendar::days_from_civil(y, month, u32::try_from(d).ok()?);
+    Some(days * 86_400 + h * 3600 + mi * 60 + sec)
 }
 
 /// The file of save `name` in `dir` (the name made safe for a file name).
@@ -379,7 +426,7 @@ fn career_scenario(
     Ok((scenario, patrol))
 }
 
-/// The text of a save: header, `patrol` (source, seed, title), `body`.
+/// The text of a save: header, `patrol` (source, seed, title), `body` and the check value.
 pub fn compose(source: &Source, title: &str, body: &SaveDoc, profile: &SaveProfile) -> String {
     let mut doc = body.clone();
     let seed = body
@@ -395,7 +442,117 @@ pub fn compose(source: &Source, title: &str, body: &SaveDoc, profile: &SaveProfi
             title: title.to_string(),
         },
     );
-    opensh_save::compose(&SCHEMA, profile, &doc)
+    let header = Header {
+        format: SCHEMA.current,
+        kind: SCHEMA.kind,
+        profile: profile.clone(),
+        build: opensh_save::BUILD.to_string(),
+        written: opensh_save::utc_now(),
+    };
+    doc.put_value(CHECK_MEMBER, Value::from(check_value(&header, &doc)));
+    opensh_save::compose_with(&header, &doc)
+}
+
+/// The check value of a save: 64-bit FNV-1a over the header's members and every member of
+/// `doc` but [`CHECK_MEMBER`], walked as values (members in their order, numbers by kind
+/// and bits, strings by length and bytes), so the layout of the text does not count and
+/// any change to a value does. 16 hex digits.
+pub fn check_value(header: &Header, doc: &SaveDoc) -> String {
+    let mut h = Fnv::default();
+    h.text(header.kind.as_str());
+    h.word(u64::from(header.format));
+    h.text(&header.profile.id);
+    h.word(header.profile.layers.len() as u64);
+    for layer in &header.profile.layers {
+        h.text(layer);
+    }
+    h.text(&header.build);
+    h.text(&header.written);
+    for (name, value) in doc.sections().filter(|(n, _)| *n != CHECK_MEMBER) {
+        h.text(name);
+        h.value(value);
+    }
+    format!("{:016x}", h.0)
+}
+
+/// 64-bit FNV-1a, fed with tagged values ([`check_value`]).
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn word(&mut self, w: u64) {
+        self.bytes(&w.to_le_bytes());
+    }
+
+    fn text(&mut self, s: &str) {
+        self.word(s.len() as u64);
+        self.bytes(s.as_bytes());
+    }
+
+    fn value(&mut self, v: &Value) {
+        match v {
+            Value::Null => self.bytes(b"n"),
+            Value::Bool(b) => self.bytes(if *b { b"t" } else { b"f" }),
+            Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    self.bytes(b"u");
+                    self.word(u);
+                } else if let Some(i) = n.as_i64() {
+                    self.bytes(b"i");
+                    self.word(i.cast_unsigned());
+                } else {
+                    self.bytes(b"d");
+                    self.word(n.as_f64().unwrap_or(f64::NAN).to_bits());
+                }
+            }
+            Value::String(s) => {
+                self.bytes(b"s");
+                self.text(s);
+            }
+            Value::Array(items) => {
+                self.bytes(b"a");
+                self.word(items.len() as u64);
+                for item in items {
+                    self.value(item);
+                }
+            }
+            Value::Object(members) => {
+                self.bytes(b"o");
+                self.word(members.len() as u64);
+                for (k, item) in members {
+                    self.text(k);
+                    self.value(item);
+                }
+            }
+        }
+    }
+}
+
+/// Checks a loaded save's check value, when it has one: it must match. A save without
+/// one (written before saves had it) and one upgraded from an older format (its value was
+/// over the old document) load unchecked.
+fn verify(loaded: &mut opensh_save::Loaded) -> Result<(), SaveError> {
+    let check = loaded.doc.remove(CHECK_MEMBER);
+    let Some(check) = check.filter(|_| loaded.upgraded_from.is_none()) else {
+        return Ok(());
+    };
+    if check.as_str() != Some(check_value(&loaded.header, &loaded.doc).as_str()) {
+        return Err(SaveError::Syntax(
+            "its contents do not match its check value (damaged or edited)".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A save read from a file.
@@ -411,9 +568,11 @@ pub struct PatrolFile {
     pub doc: SaveDoc,
 }
 
-/// Reads save text made with the running `profile`.
+/// Reads save text made with the running `profile`: refused when it is not a patrol save,
+/// of a newer format, made with other data, cut off or damaged (its check value).
 pub fn parse(text: &str, running: &SaveProfile) -> Result<PatrolFile, SaveError> {
-    let loaded = opensh_save::load(text, &SCHEMA, running)?;
+    let mut loaded = opensh_save::load(text, &SCHEMA, running)?;
+    verify(&mut loaded)?;
     let head: SavedHead = loaded.doc.read(PATROL_SECTION)?;
     Ok(PatrolFile {
         source: Source::of_saved(head.source),
@@ -524,10 +683,11 @@ fn rebuild_as(
         scenario.title = file.title.clone();
     }
     tracing::info!(
-        "patrol save restored: {} at {:.0} s, {} units",
+        "patrol save restored: {} at {:.0} s, {} units, fidelity {}",
         file.source.describe(),
         scenario.state.tick.seconds(),
-        scenario.state.units.len()
+        scenario.state.units.len(),
+        scenario.state.fidelity.describe()
     );
     Ok(Loaded {
         scenario,
@@ -546,6 +706,141 @@ pub fn load(
     let profile = crate::campaign::career::save_profile(vfs, rules.profile);
     let file = read(path, &profile)?;
     rebuild(vfs, rules, careers_dir, &file).map_err(|e| anyhow!("{e:#}"))
+}
+
+/// The folder, inside the saves folder, that the later saves a load discards move to.
+pub const DISCARDED_FOLDER: &str = "discarded";
+/// Most saves kept in the discarded folder: past it the oldest written go (*ours*).
+pub const DISCARDED_KEPT: usize = 32;
+/// File stem of the emergency save the crash report writes (`crate::crash`).
+pub const EMERGENCY_SAVE: &str = "emergency";
+/// Longest wait for the simulation's capture in an emergency save (*ours*).
+pub const EMERGENCY_WAIT: Duration = Duration::from_secs(3);
+
+/// A patrol save being loaded with the later saves of its run it discards (the load
+/// question's yes, `opensh_ui::screens::saves`): nothing is removed until the loaded game
+/// runs, and a refused load keeps every save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingLoad {
+    /// The save loaded.
+    pub path: PathBuf,
+    /// The later saves to discard once the game runs.
+    pub discard: Vec<PathBuf>,
+}
+
+impl PendingLoad {
+    /// The loaded game runs: the later saves move into the [`DISCARDED_FOLDER`] next to
+    /// them ([`discard_saves`]). Returns where they went.
+    pub fn succeeded(self) -> Vec<PathBuf> {
+        let moved = discard_saves(&self.discard);
+        if !moved.is_empty() {
+            tracing::info!(
+                "{} later saves of {} moved to the discarded saves",
+                moved.len(),
+                self.path.display()
+            );
+        }
+        moved
+    }
+
+    /// The load was refused for `reason`: every save stays where it is.
+    pub fn refused(self, reason: &str) {
+        tracing::warn!(
+            "loading {} refused, {} later saves kept: {reason}",
+            self.path.display(),
+            self.discard.len()
+        );
+    }
+}
+
+/// Moves `paths` into the [`DISCARDED_FOLDER`] of their folder (a free name there; a file
+/// that cannot be moved stays, with a warning), then keeps the newest [`DISCARDED_KEPT`]
+/// there. Returns the files' new places.
+pub fn discard_saves(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut moved = Vec::new();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        let bin = dir.join(DISCARDED_FOLDER);
+        let target = std::fs::create_dir_all(&bin).map(|()| free_path(&bin, Path::new(name)));
+        match target.and_then(|t| std::fs::rename(path, &t).map(|()| t)) {
+            Ok(t) => {
+                moved.push(t);
+                if !folders.contains(&bin) {
+                    folders.push(bin);
+                }
+            }
+            Err(e) => tracing::warn!("discarding {}: {e}", path.display()),
+        }
+    }
+    for bin in &folders {
+        prune(bin, DISCARDED_KEPT);
+    }
+    moved
+}
+
+/// `name` in `dir`, or `<stem> (n).<ext>` when taken.
+fn free_path(dir: &Path, name: &Path) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = name
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// Removes the oldest (by file date) files of `dir` past the newest `keep`.
+fn prune(dir: &Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, old) in files.into_iter().skip(keep) {
+        if let Err(e) = std::fs::remove_file(&old) {
+            tracing::warn!("removing the discarded save {}: {e}", old.display());
+        }
+    }
+}
+
+/// An emergency save of the running game (the crash report, `crate::crash`): the
+/// simulation thread's capture through `control` (the save path of the pause menu's Save,
+/// without the window's parts, which the failing main thread may hold half changed),
+/// composed and written as [`EMERGENCY_SAVE`] in `dir`. Refused when the thread does not
+/// answer within `wait` (stopped, or the one that failed) or the game cannot be saved.
+pub fn emergency_save(
+    control: &mpsc::Sender<crate::sim_thread::SimControl>,
+    source: &Source,
+    profile: &SaveProfile,
+    dir: &Path,
+    wait: Duration,
+) -> Result<PathBuf, String> {
+    let (reply, answer) = mpsc::channel();
+    control
+        .send(crate::sim_thread::SimControl::Capture { reply })
+        .map_err(|_| "the simulation thread has stopped".to_string())?;
+    let captured = answer
+        .recv_timeout(wait)
+        .map_err(|_| "the simulation thread did not answer".to_string())?
+        .map_err(|e| e.to_string())?;
+    let body = captured.release();
+    let text = compose(source, "", &body, profile);
+    let path = save_path(dir, EMERGENCY_SAVE);
+    write(&path, &text).map_err(|e| format!("{e:#}"))?;
+    Ok(path)
 }
 
 /// The maps' drawings and the plotted course as saved (`map`).

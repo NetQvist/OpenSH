@@ -1,7 +1,8 @@
 //! One game frame ([`Game::redraw`]), stage by stage: the simulation's news, the cameras,
 //! the scene moved to the shown time, the maps' navigator, the original HUD (before the
 //! camera: its optic opening sets the camera's field and aim), the guns and the camera,
-//! the sound, the 3D scene, the HUD layer, lighting and the render.
+//! the sound, the 3D scene, the HUD layer, lighting and the render. The frame beats the
+//! crash report's watchdog while it runs (`crate::crash::frame_begun`).
 
 use super::scene::{SceneClock, SceneInput};
 use super::*;
@@ -24,6 +25,8 @@ impl Game {
         surface: Option<&mut WindowSurface>,
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
+        // A frame that runs past the watchdog's time is reported as a freeze.
+        let _beat = crate::crash::frame_begun();
         let (now, dt) = self.frame_start(renderer, sound.as_deref_mut());
         let Some(snap) = self.link.latest() else {
             return Ok(());

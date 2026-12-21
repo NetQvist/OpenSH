@@ -1,4 +1,6 @@
-//! What the menus ask for, and the window's input to them.
+//! What the menus ask for, and the window's input to them; a patrol save's load from the
+//! menus to the running game (the later saves it discards go only once the game runs, a
+//! refused load keeps them and says why) and what the crash report learns of a game.
 
 use super::*;
 
@@ -61,8 +63,10 @@ impl Shell {
                     }
                     Ok(())
                 }
-                UiAction::LoadGame(path) => {
-                    self.load_saved(&path);
+                UiAction::LoadGame { path, discard } => {
+                    if let Err(reason) = self.load_saved(&path, discard) {
+                        self.tell_load_refused(reason);
+                    }
                     Ok(())
                 }
                 UiAction::SaveReplay { name } => {
@@ -103,6 +107,57 @@ impl Shell {
             }
         }
     }
+    /// The game made at a load's end runs (`loading.rs`): a loaded patrol save's later
+    /// saves move to the discarded saves (`crate::saves::PendingLoad`), and the crash
+    /// report learns the data profile and how to write the game's emergency save
+    /// (`crate::crash`).
+    pub(in crate::window) fn game_started(&mut self) {
+        if let Some(load) = self.save_load.take() {
+            load.succeeded();
+        }
+        let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
+        crate::crash::set_profile(&profile.describe());
+        let dir = crate::saves::saves_dir(self.config.as_deref());
+        let saver: Option<crate::crash::EmergencySave> = match (&self.game, &self.source, dir) {
+            (Some(game), Some(source), Some(dir)) => {
+                let control = game.link.sim.control();
+                let source = source.clone();
+                Some(Box::new(move || {
+                    crate::saves::emergency_save(
+                        &control,
+                        &source,
+                        &profile,
+                        &dir,
+                        crate::saves::EMERGENCY_WAIT,
+                    )
+                }))
+            }
+            _ => None,
+        };
+        crate::crash::set_emergency_save(saver);
+    }
+
+    /// A load failed on the loader or while the game was made (`frames.rs`), for `reason`:
+    /// a patrol save's load keeps every save and says why over the menus.
+    pub(in crate::window) fn load_failed(&mut self, reason: &str) {
+        if let Some(load) = self.save_load.take() {
+            load.refused(reason);
+            self.tell_load_refused(reason.to_string());
+        }
+    }
+
+    /// The data's load error line (menu string 3026) with `reason`, in a message box over
+    /// the menus.
+    fn tell_load_refused(&mut self, reason: String) {
+        /// "Error while loading the saved game!" (menu string).
+        const LOAD_ERROR: u32 = 3026;
+        let title = self.menu_string(LOAD_ERROR);
+        match self.front() {
+            Ok(front) => front.stack.tell(&front.ui, title, reason),
+            Err(e) => tracing::warn!("{title} {reason} ({e:#})"),
+        }
+    }
+
     pub(in crate::window) fn menu_input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
         if self.mode != Mode::Menu {
             return;

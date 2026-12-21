@@ -354,6 +354,13 @@ impl SimThread {
         }
     }
 
+    /// A sender of control messages apart from this handle (the crash report's emergency
+    /// save, `crate::crash`): sending fails once the thread has stopped, and it does not
+    /// keep the thread running ([`SimControl::Quit`] on drop stops it).
+    pub fn control(&self) -> Sender<SimControl> {
+        self.tx.clone()
+    }
+
     /// Everything published since the last call, merged into one (`None`: nothing new).
     pub fn drain(&self) -> Option<Published> {
         self.mailbox.take()

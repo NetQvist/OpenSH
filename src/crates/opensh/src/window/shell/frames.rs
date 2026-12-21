@@ -87,6 +87,8 @@ impl Shell {
                 self.load = None;
                 self.leave_game();
                 self.open_menu()?;
+                // A refused patrol save keeps every save and says why.
+                self.load_failed(&format!("{e:#}"));
                 return Ok(());
             }
         };

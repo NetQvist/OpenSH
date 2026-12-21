@@ -34,7 +34,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `memory.md` | Memory: how it is measured (`opensh-memtrack`), what each subsystem holds, the caps and budgets. | adding a cache, a GPU resource or anything that holds memory. |
 | `mission-lifetime.md` | What lives for the whole window and what for one mission. | adding state that must (not) survive a mission. |
 | `display-time.md` | Display time: the shown clock against the simulation clock. | touching interpolation, pause or time compression on screen. |
-| `diagnostics.md` | Diagnostics: the performance overlay's log and what it records. | reading the performance log. |
+| `diagnostics.md` | Diagnostics: the performance overlay's log and what it records; crash and freeze reports, the emergency save. | reading the performance log or a crash report. |
 | `performance-overlay.md` | Performance overlay. | measuring frame cost in the game. |
 | `load-benchmark/` | The load benchmark (`--bench`, `tools/load_bench.py`): start-up, loads, saves, return to the menu; baseline, findings, proposals. | measuring or changing start-up, loading, saving or what the data costs to read. |
 | `tests.md` | Game tests. | adding or running game tests. |

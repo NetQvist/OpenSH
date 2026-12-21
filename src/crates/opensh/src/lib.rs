@@ -50,7 +50,8 @@
 //! | [`debug_weather`] | The debug panel for weather and time (Ctrl+F9 with `--debug`) |
 //! | [`map`] | `opensh_map` re-exported: navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
-//! | [`saves`] | Patrol saves of the running game: save, load |
+//! | [`saves`] | Patrol saves of the running game: save, load, the later saves a load discards |
+//! | [`crash`] | Crash and freeze reports: the panic hook, the log ring, the frame watchdog, the emergency save |
 //! | [`replay`] | Replays: recording the start and the orders, playback, the in-step check |
 //! | [`net_game`] | Multiplayer: the session, the battle's start, lockstep on the simulation thread, results |
 //! | [`loss`] | The boat lost: the results page's cause line, the camera circling the wreck |
@@ -71,6 +72,7 @@ pub use opensh_present::combat;
 pub mod compression_watch;
 pub mod config;
 pub use opensh_player::controls;
+pub mod crash;
 pub mod debug_weather;
 pub mod dump;
 pub use opensh_present::effects;

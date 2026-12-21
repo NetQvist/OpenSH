@@ -1,5 +1,7 @@
 # Diagnostics
 
+## Performance overlay and log
+
 The game's performance overlay and log (`opensh/src/perf.rs`; keys, flags and what it shows
 in `game/performance-overlay.md`, "Performance overlay"):
 
@@ -20,3 +22,33 @@ in `game/performance-overlay.md`, "Performance overlay"):
 - **Drawing**: the panel is drawn on the CPU with `OverlayCanvas` (8×8 font), uploaded as
   one interface texture and shown with `Renderer::set_ui_top` over whatever interface the
   screen sets (menus, HUD, interim HUD); `--perf-log` writes the same per frame as CSV.
+
+## Crash and freeze reports
+
+A windowed run writes reports into the `crash` folder next to the settings file
+(`opensh/src/crash.rs`; never into the data or a game install; headless runs keep the plain
+panic output). `main.rs` installs them before the window opens.
+
+- **Crash report** (`crash-<UTC time>.txt`): the panic hook (`crash::install`) writes the
+  build (version, debug or release, target), the data profile and mod layers, the running
+  game's fidelity, the thread, the panic's message and place, the emergency save's
+  outcome, the last log lines and a backtrace; then the default hook prints the panic as
+  before. Without a settings folder the report goes to the error output.
+- **Log ring**: `crash::RingLayer`, a log layer beside the error output with the same
+  filter, keeps the last 200 lines (cut at 400 characters; both *ours*) as
+  `LEVEL target: message key=value`.
+- **Context**: the data profile and layers are set when a game starts to run
+  (`window/shell/menu.rs`, `game_started`; before that the `--profile` flag, else "chosen
+  from the data"), the fidelity when the game is made from its scenario (a loaded save's
+  own).
+- **Freeze report** (`freeze-<UTC time>.txt`): each game frame beats the heartbeat
+  (`crash::frame_begun` in `window/frame.rs`, until the frame ends); a watchdog thread
+  (`crash::start_watchdog`, once a second) writes the report when one frame has run for 15 s
+  (*ours*, `crash::FREEZE_AFTER`), once per frozen frame (`crash::Watch`). Time without
+  frames (the menus waiting for input, a minimized window, a load) is no freeze.
+- **Emergency save**: both reports first write `emergency.patrol` in the saves folder
+  through the simulation thread's capture, the same path as the pause menu's Save
+  (`saves::emergency_save`, at most 3 s wait, *ours*): the simulation and the campaign
+  traffic, without the window's parts (maps, log, notepad, view), which the failing main
+  thread may hold half changed. None when the simulation thread is the one that failed,
+  has stopped, or no game can be saved; the report says which.

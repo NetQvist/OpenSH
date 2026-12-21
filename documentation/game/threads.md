@@ -52,6 +52,9 @@
   the mailbox each frame and renders. Orders and requests given while paused apply when
   time runs again; a request is carried out after the tick its orders apply at
   (`PatrolStreamer::after_tick`), so it lands at a tick like any order.
+- **Frame watchdog** (`crash.rs`, a windowed run): wakes once a second and writes a freeze
+  report (and an emergency save through the simulation thread's capture) when one game
+  frame has run for 15 s (`diagnostics.md`, "Crash and freeze reports").
 - **Game rules on the thread**: the data set's compression limits are the game's
   (`profile::CompressionLimits`); where one changes the simulation, the thread gives an
   order (the GWX fatigue rule: `Command::HoldFatigue` when the compression crosses the

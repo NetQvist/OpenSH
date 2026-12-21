@@ -109,6 +109,9 @@ pub(in crate::window) struct Shell {
     /// The patrol save being loaded, whose window parts (`map`, `log`, `notepad`,
     /// `view`, `crew`, `marks`) go into the game once it is made.
     pub(in crate::window) pending_game: Option<opensh_save::SaveDoc>,
+    /// The patrol save being loaded with the later saves it discards once the game runs
+    /// (`menu.rs`, `crate::saves::PendingLoad`).
+    pub(in crate::window) save_load: Option<crate::saves::PendingLoad>,
     /// The academy exam running and the museum's 3D view (`crate::modes`).
     pub(in crate::window) modes: crate::modes::Modes,
     /// The data profile's key aliases and fixed keys (`crate::keymap::aliases`).
@@ -346,6 +349,7 @@ pub fn run(args: &Args) -> Result<()> {
         perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
         source: None,
         pending_game: None,
+        save_load: None,
         modes: crate::modes::Modes::default(),
         key_aliases: crate::keymap::aliases(&profile.settings),
         modifiers: (false, false),

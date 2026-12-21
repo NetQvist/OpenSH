@@ -10,7 +10,9 @@
 //! headline (`debrief::Leaving`, `documentation/game/patrols.md`, "Leaving a mission").
 //!
 //! The game does the saving and loading ([`Action::SaveGame`], [`Action::LoadGame`]); the
-//! saves are the `*.patrol` files of [`super::FrontEndData::saves_dir`].
+//! saves are the `*.patrol` files of [`super::FrontEndData::saves_dir`]. Loading never
+//! removes a save here: the load question's later saves travel with the load, and the game
+//! discards them only once the loaded game runs (a refused load keeps every save).
 
 use std::path::{Path, PathBuf};
 
@@ -92,21 +94,68 @@ pub fn list_files(dir: &Path, extension: &str) -> Vec<SavedPatrol> {
     found.into_iter().map(|(_, s)| s).collect()
 }
 
+/// What the host reads from a save for the load and delete questions
+/// ([`super::FrontEndData::save_run`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveMark {
+    /// The run the save belongs to: saves of one run share it.
+    pub run: String,
+    /// When the save was written, seconds since 1970-01-01 UTC, as the save itself says
+    /// (`None`: it does not say; the file date stands in).
+    pub saved_at: Option<i64>,
+}
+
+/// When a save was made: the time stored in it and the file date, compared as
+/// [`SaveTime::after`] says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SaveTime {
+    stored: Option<i64>,
+    file: Option<std::time::SystemTime>,
+}
+
+impl SaveTime {
+    fn of(path: &Path, mark: &SaveMark) -> SaveTime {
+        SaveTime {
+            stored: mark.saved_at,
+            file: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+        }
+    }
+
+    /// Made after `other`: by the stored times when both saves have one and they differ
+    /// (a copied or restored file keeps its order), else by the file dates.
+    fn after(&self, other: &SaveTime) -> bool {
+        match (self.stored, other.stored) {
+            (Some(a), Some(b)) if a != b => a > b,
+            _ => matches!((self.file, other.file), (Some(a), Some(b)) if a > b),
+        }
+    }
+}
+
 /// The saves related with `saves[selected]` and made after it: those of the same run (the
-/// host names a save's run, [`super::FrontEndData::save_run`]) that are newer in the list
-/// (newest first). A save the host cannot name a run for has no related saves.
+/// host reads a save's run and stored time, [`super::FrontEndData::save_run`]) written
+/// later ([`SaveTime::after`]), in list order. A save the host cannot read has no related
+/// saves.
 pub fn later_in_run(
     saves: &[SavedPatrol],
     selected: usize,
-    run_of: &dyn Fn(&Path) -> Option<String>,
+    mark_of: &dyn Fn(&Path) -> Option<SaveMark>,
 ) -> Vec<PathBuf> {
-    let Some(run) = saves.get(selected).and_then(|s| run_of(&s.path)) else {
+    let Some(chosen) = saves.get(selected) else {
         return Vec::new();
     };
-    saves[..selected]
+    let Some(mark) = mark_of(&chosen.path) else {
+        return Vec::new();
+    };
+    let at = SaveTime::of(&chosen.path, &mark);
+    saves
         .iter()
-        .filter(|s| run_of(&s.path).as_deref() == Some(run.as_str()))
-        .map(|s| s.path.clone())
+        .enumerate()
+        .filter(|&(i, _)| i != selected)
+        .filter(|(_, s)| {
+            mark_of(&s.path)
+                .is_some_and(|m| m.run == mark.run && SaveTime::of(&s.path, &m).after(&at))
+        })
+        .map(|(_, s)| s.path.clone())
         .collect()
 }
 
@@ -397,7 +446,10 @@ impl Screen for LoadSaves {
                     };
                     self.later = self.find_later(cx);
                     if self.later.is_empty() {
-                        cx.emit(Action::LoadGame(s.path.clone()));
+                        cx.emit(Action::LoadGame {
+                            path: s.path.clone(),
+                            discard: Vec::new(),
+                        });
                         return Nav::Stay;
                     }
                     Nav::Ask(Dialog {
@@ -441,11 +493,12 @@ impl Screen for LoadSaves {
                 remove_all(later.iter().map(PathBuf::as_path).chain([s.path.as_path()]));
                 self.list(cx);
             }
-            // The later saves of the run go, then the save loads.
-            "load" => {
-                remove_all(later.iter().map(PathBuf::as_path));
-                cx.emit(Action::LoadGame(s.path));
-            }
+            // The save loads; the game discards the later saves of the run once the
+            // loaded game runs (a refused load keeps them).
+            "load" => cx.emit(Action::LoadGame {
+                path: s.path,
+                discard: later,
+            }),
             _ => {}
         }
         Nav::Stay
@@ -462,17 +515,29 @@ mod tests {
             path: PathBuf::from(n),
             name: n.into(),
         };
-        // Newest first: d, c, b, a. Runs: a and b and d are one run, c another.
+        // Listed d, c, b, a; written a, b, c, d (the stored times). Runs: a, b and d are
+        // one run, c another.
         let saves = [s("d"), s("c"), s("b"), s("a")];
-        let run_of = |p: &Path| Some(if p.ends_with("c") { "other" } else { "one" }.to_string());
+        let mark_of = |p: &Path| {
+            let name = p.to_str()?;
+            Some(SaveMark {
+                run: if name == "c" { "other" } else { "one" }.to_string(),
+                saved_at: Some(match name {
+                    "a" => 10,
+                    "b" => 20,
+                    "c" => 30,
+                    _ => 40,
+                }),
+            })
+        };
         assert_eq!(
-            later_in_run(&saves, 3, &run_of),
+            later_in_run(&saves, 3, &mark_of),
             vec![PathBuf::from("d"), PathBuf::from("b")]
         );
-        assert_eq!(later_in_run(&saves, 2, &run_of), vec![PathBuf::from("d")]);
-        assert!(later_in_run(&saves, 0, &run_of).is_empty(), "the newest");
+        assert_eq!(later_in_run(&saves, 2, &mark_of), vec![PathBuf::from("d")]);
+        assert!(later_in_run(&saves, 0, &mark_of).is_empty(), "the newest");
         assert!(
-            later_in_run(&saves, 1, &run_of).is_empty(),
+            later_in_run(&saves, 1, &mark_of).is_empty(),
             "alone in its run"
         );
         assert!(
@@ -481,8 +546,49 @@ mod tests {
         );
     }
 
+    /// The stored time decides, not the place in the list (the file date): a save copied
+    /// back into the folder lists as the newest but is not later than the ones written
+    /// after it.
     #[test]
-    fn deleting_and_loading_remove_the_later_saves_after_the_question() {
+    fn the_stored_save_time_orders_a_run_not_the_file_date() {
+        let s = |n: &str| SavedPatrol {
+            path: PathBuf::from(n),
+            name: n.into(),
+        };
+        // Listed by file date: old (copied back last), new, mid; written old, mid, new.
+        let saves = [s("old"), s("new"), s("mid")];
+        let mark_of = |p: &Path| {
+            Some(SaveMark {
+                run: "one".into(),
+                saved_at: Some(match p.to_str()? {
+                    "old" => 100,
+                    "mid" => 200,
+                    _ => 300,
+                }),
+            })
+        };
+        assert_eq!(
+            later_in_run(&saves, 0, &mark_of),
+            vec![PathBuf::from("new"), PathBuf::from("mid")],
+            "the copied-back oldest save"
+        );
+        assert_eq!(
+            later_in_run(&saves, 2, &mark_of),
+            vec![PathBuf::from("new")]
+        );
+        assert!(later_in_run(&saves, 1, &mark_of).is_empty());
+        // Saves that do not say when they were made: the file dates (none here).
+        let unmarked = |_: &Path| {
+            Some(SaveMark {
+                run: "one".into(),
+                saved_at: None,
+            })
+        };
+        assert!(later_in_run(&saves, 0, &unmarked).is_empty());
+    }
+
+    #[test]
+    fn deleting_removes_the_later_saves_and_loading_keeps_them_for_the_game() {
         use crate::Ui;
         use crate::assets::{FontStore, TextureStore};
         use crate::placement::Viewport;
@@ -522,9 +628,15 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
         };
+        // The saves do not say when they were made: the file dates order them.
         let data = || FrontEndData {
             saves_dir: Some(dir.clone()),
-            save_run: Some(|_| Some("run".to_string())),
+            save_run: Some(|_| {
+                Some(SaveMark {
+                    run: "run".to_string(),
+                    saved_at: None,
+                })
+            }),
             ..Default::default()
         };
         // Delete asks 1778 and takes the later saves along; the oldest is the last row.
@@ -556,7 +668,8 @@ mod tests {
         let no = s.dialog_button(&ui, 1).expect("No");
         s.click_item(&mut ui, no);
         assert_eq!(list_files(&dir, EXTENSION).len(), 3);
-        // Yes removes the later saves and loads the chosen one.
+        // Yes loads the chosen one with the later save to discard; nothing is removed
+        // yet (the game discards it once the loaded game runs).
         let mut s = ScreenStack::new(&mut ui, data(), page(1));
         s.draw(&mut ui, vp);
         let load = s.item_by_text(&ui, strings::LOAD_SAVE).expect("Load Save");
@@ -564,8 +677,37 @@ mod tests {
         s.draw(&mut ui, vp);
         let yes = s.dialog_button(&ui, 0).expect("Yes");
         let out = s.click_item(&mut ui, yes).expect("on screen");
-        assert_eq!(list_files(&dir, EXTENSION).len(), 2, "the newest went");
-        assert!(matches!(out.as_slice(), [Action::LoadGame(p)] if p.ends_with("b.patrol")));
+        assert_eq!(list_files(&dir, EXTENSION).len(), 3, "every save stays");
+        assert!(matches!(
+            out.as_slice(),
+            [Action::LoadGame { path, discard }]
+                if path.ends_with("b.patrol")
+                    && discard.len() == 1
+                    && discard[0].ends_with("c.patrol")
+        ));
+        // The newest save has nothing later: it loads at once, discarding nothing.
+        let mut s = ScreenStack::new(&mut ui, data(), page(0));
+        s.draw(&mut ui, vp);
+        let load = s.item_by_text(&ui, strings::LOAD_SAVE).expect("Load Save");
+        let out = s.click_item(&mut ui, load).expect("on screen");
+        assert!(s.dialog().is_none());
+        assert!(matches!(
+            out.as_slice(),
+            [Action::LoadGame { path, discard }] if path.ends_with("c.patrol") && discard.is_empty()
+        ));
+        // A refused load: the game's message over the list; OK closes it, nothing else.
+        s.tell(&ui, "Not loaded".into(), "newer format".into());
+        let d = s.dialog().expect("the notice");
+        assert_eq!(
+            (d.tag, d.text.as_str()),
+            (super::super::NOTICE, "newer format")
+        );
+        assert_eq!(d.buttons.len(), 1);
+        s.draw(&mut ui, vp);
+        let ok = s.dialog_button(&ui, 0).expect("OK");
+        let out = s.click_item(&mut ui, ok).expect("on screen");
+        assert!(out.is_empty() && s.dialog().is_none());
+        assert_eq!(list_files(&dir, EXTENSION).len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

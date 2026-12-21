@@ -19,6 +19,8 @@ impl Shell {
         // The original HUD (once per run) decodes on a worker beside the mission's read.
         self.start_hud();
         self.pending_game = None;
+        // No later saves of an earlier load wait for this one (`load_saved` sets its own).
+        self.save_load = None;
         // A replay plays only in the game it was loaded for (`--replay`).
         if ready.is_none() {
             self.replay = None;
@@ -263,6 +265,7 @@ impl Shell {
             crate::bench::load_mark("land data and HUD");
             let mut loaded = loaded;
             loaded.scenario.state.set_tuning(self.tuning.clone());
+            crate::crash::set_fidelity(&loaded.scenario.state.fidelity.describe());
             let made = Instant::now();
             let replay = self.replay_mode();
             let start = super::super::lifecycle::GameStart {
@@ -356,6 +359,9 @@ impl Shell {
                          {materials} materials"
                         );
                     }
+                    // The game runs: a loaded save's discarded saves go, the crash report
+                    // learns the game (`menu.rs`).
+                    self.game_started();
                     1.0
                 }
             }
