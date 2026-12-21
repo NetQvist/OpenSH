@@ -18,6 +18,22 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-21 — the ship body change left the sinking-time tests failing
+- What happened: after ships got a buoyant body, the history tests of sinking times failed:
+  a liner hit twice forward lost in 65 s (history: about an hour), a Liberty and a large
+  cargo ship lost to one torpedo, a deep-laden ore ship broken in two under in 9 s.
+- Cause: the change set the static trim to the light ship's moment and built the body
+  to match it, let the body's sections lose their buoyancy the moment a deck dipped (a
+  runaway long before the static model's plunge), let the roll swing past the static list
+  into a lever that fell away just past the deck edge, and put ships broken without hull
+  halves on their own open hulk, which the torpedo hole and torn girder sink in seconds.
+  The integration tests were not run.
+- Fix: the displaced ship's moment to trim in both, decks closed until the loss, roll
+  critically damped with the wall-sided lever up to the static capsize angle, a break
+  motion for ships without halves; the halves' opening refitted to keep the C2's 61 s.
+- Prevention / migrated to: a change to the flooding, the body or the loss runs the
+  synthetic `damage::` integration tests before it is reported.
+
 ### 2026-12-20 — escort guns pointed straight up and seemed to fire high
 - What happened: a surfaced boat saw escorts' barrels raised almost vertical while their
   rounds ran flat, and many rounds passed over the boat.

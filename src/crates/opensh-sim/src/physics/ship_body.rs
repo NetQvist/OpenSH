@@ -33,12 +33,17 @@ pub const MAX_SAMPLES: usize = vertical::HULL_SECTIONS;
 
 /// The body's damping ratios (share of critical) in heave, pitch and roll: the sea's
 /// radiation damping of the calm pose, which settles a flooding hull without rocking
-/// (*guess*; the wave offset keeps its own lighter damping, `waves::DAMPING`).
-pub const BODY_DAMPING: [f64; 3] = [0.5, 0.5, 0.4];
+/// (heave and pitch *guess*; the wave offset keeps its own lighter damping,
+/// `waves::DAMPING`). Roll critical, so the list follows her water without swinging past
+/// it: the water's free surface comes and goes as a holed compartment fills (the static
+/// list then jumps by several degrees), and a lighter damping let the list overshoot to
+/// past her deck edge (*our fit*: a large cargo ship survives one torpedo,
+/// `tests/it/damage.rs`).
+pub const BODY_DAMPING: [f64; 3] = [0.5, 0.5, 1.0];
 
-/// Past the deck edge the righting lever falls to nothing over this angle (rad; the deck
-/// edge's own angle from the freeboard left, `atan(2f/B)`), and beyond it the hull rolls
-/// over (the static model's capsize margin, `damage::ship::CAPSIZE_MARGIN`, *guess*).
+/// The righting lever holds this angle past the deck edge (rad; the deck edge's own angle
+/// from the freeboard left, `atan(2f/B)`), and beyond it the hull rolls over (the static
+/// model's capsize margin, `damage::ship::CAPSIZE_MARGIN`, *guess*).
 pub const VANISHING_MARGIN: f64 = crate::damage::ship::CAPSIZE_MARGIN;
 
 /// Least size of the capsizing lever beyond the vanishing angle, as a share of the beam
@@ -186,6 +191,21 @@ impl BuoyantHull {
         }
     }
 
+    /// The hull of a ship still afloat: her sections keep the wall-sided buoyancy past
+    /// their decks. Over a dipped deck the sea comes in only through its openings (the
+    /// flooding's deck flows, weight in her compartments) while the hull above her bulkhead
+    /// deck still displaces, and her loss is judged on her pose by the static model's own
+    /// rules (`damage::ship::Flood::loss`: the plunge with a share of her decks under, the
+    /// founder with her freeboard gone); the body then settles where the static balance
+    /// does (*ours*). Once she is lost her hull is open and each section's buoyancy ends at
+    /// its deck, so she goes down.
+    pub fn decks_closed(mut self) -> Self {
+        for s in &mut self.samples[..self.count.min(MAX_SAMPLES)] {
+            s.freeboard = f64::MAX;
+        }
+        self
+    }
+
     /// The samples.
     pub fn samples(&self) -> &[BodySample] {
         &self.samples[..self.count.min(MAX_SAMPLES)]
@@ -264,21 +284,20 @@ pub fn section_volume(hull: &BuoyantHull, s: &BodySample, d: f64) -> (f64, f64) 
 
 /// The righting lever (m) at the list `phi` (rad) of a hull with the effective metacentric
 /// height `gm`, the transverse metacentric radius `bm` (m), `freeboard` (m) left above
-/// the sea amidships and `beam` (m): the wall-sided `sin φ·(GM + ½·BM·tan² φ)` up to the
-/// deck edge `atan(2f/B)`; from there falling in a straight line to nothing
-/// [`VANISHING_MARGIN`] further; beyond it a capsizing lever, of the lever at the deck edge
-/// but at least [`CAPSIZE_LEVER_SHARE`] of the beam, falling back to nothing keel up at
-/// 180° (*ours*). Odd in `phi`.
+/// the sea amidships and `beam` (m): the wall-sided `sin φ·(GM + ½·BM·tan² φ)` up to
+/// [`VANISHING_MARGIN`] past the deck edge `atan(2f/B)`, where the static model judges a
+/// capsize (`damage::ship::Flood::loss`), so the body rights herself wherever that model
+/// lets her float; beyond it a capsizing lever, of the lever at the deck edge but at least
+/// [`CAPSIZE_LEVER_SHARE`] of the beam, falling back to nothing keel up at 180° (*ours*).
+/// Odd in `phi`.
 pub fn righting_lever(gm: f64, bm: f64, freeboard: f64, beam: f64, phi: f64) -> f64 {
     let a = phi.abs().min(std::f64::consts::PI);
     let wall = |x: f64| x.sin() * (gm + 0.5 * bm * x.tan().powi(2));
     let edge = (2.0 * freeboard.max(0.0) / beam.max(1e-6)).atan();
     let vanish = edge + VANISHING_MARGIN;
     let peak = wall(edge);
-    let lever = if a <= edge {
+    let lever = if a <= vanish {
         wall(a)
-    } else if a <= vanish {
-        peak * (vanish - a) / (vanish - edge)
     } else {
         let lobe = peak.abs().max(CAPSIZE_LEVER_SHARE * beam);
         let k = (a - vanish) / (std::f64::consts::PI - vanish).max(1e-6);
@@ -324,15 +343,19 @@ pub fn step(hull: &BuoyantHull, f: &BodyForces, s: &mut BodyMotion, dt: f64) {
     let cos = s.pitch.cos();
     let along: f64 = f.loads.as_slice().iter().map(|p| p.mass * p.along).sum();
     let across: f64 = f.loads.as_slice().iter().map(|p| p.mass * p.across).sum();
-    // Heave and pitch: the buoyancy's change against the water's weight.
+    // Heave and pitch: the buoyancy's change against the water's weight. Afloat, her moment
+    // to trim grows with her displacement (BML held at the light hull's, as the static
+    // balance has it, `damage::ship::Flood::equilibrium`; *our fit*: history's sinking
+    // times); a hull wholly under keeps her buoyancy's own moment.
+    let stiffen = 1.0 + (mass / hull.mass - 1.0) * afloat;
     let k_heave = RHO * G * hull.waterplane;
-    let k_pitch = RHO * G * hull.long_inertia();
+    let k_pitch = RHO * G * hull.long_inertia() * stiffen;
     let i_pitch = vertical::pitch_inertia(mass, hull.length, hull.draught + hull.freeboard);
     let c_heave = 2.0 * BODY_DAMPING[0] * (k_heave * mass).sqrt() * afloat;
     let c_pitch = 2.0 * BODY_DAMPING[1] * (k_pitch * i_pitch).sqrt() * afloat;
     let ud = hull.ud[0] + (hull.ud[1] - hull.ud[0]) * under;
     let mut force = RHO * G * change - G * water - c_heave * s.heave_rate;
-    let mut moment = (RHO * G * first - G * along) * cos - c_pitch * s.pitch_rate;
+    let mut moment = (RHO * G * first * stiffen - G * along) * cos - c_pitch * s.pitch_rate;
     for x in hull.samples() {
         let v = s.heave_rate + s.pitch_rate * x.place * cos;
         let r = vertical::no_overshoot(
@@ -382,14 +405,22 @@ pub fn settle(hull: &BuoyantHull, f: &BodyForces, start: BodyMotion, seconds: f6
 /// draught; standard ship theory, `documentation/simulation/physics-review-ships.md` item
 /// 6), less a brief inward lever while the rudder force leads the turn: 0.2 × that of the
 /// rate still to come *(guess)*; at most the lever that heels her
-/// [`model::MAX_SHIP_HEEL`] at her metacentric height. Her body answers it with its
-/// righting lever ([`step_ship`]): steady, `tan φ = lever / GM`.
-pub(super) fn heel_arm(body: &Body, hull: &HullResponse, draught: f64, steady_rate: f64) -> f64 {
+/// [`model::MAX_SHIP_HEEL`] at her effective metacentric height `gm` (her flooding's, the
+/// one her body rights her with), so a flooded ship's turn heels her no further than an
+/// intact one's. Her body answers it with its righting lever ([`step_ship`]): steady,
+/// `tan φ = lever / GM`.
+pub(super) fn heel_arm(
+    body: &Body,
+    hull: &HullResponse,
+    draught: f64,
+    steady_rate: f64,
+    gm: f64,
+) -> f64 {
     let lever = (hull.kg - 0.5 * draught).max(0.0) / model::G;
     let arm = |rate: f64| body.speed * rate * lever;
     let outward = arm(body.turn_rate);
     let inward = model::INWARD_HEEL * arm(steady_rate - body.turn_rate);
-    let most = hull.gm.max(1e-3) * model::MAX_SHIP_HEEL.tan();
+    let most = gm.max(1e-3) * model::MAX_SHIP_HEEL.tan();
     // Positive roll = starboard down; a starboard turn heels the ship to port (outward).
     (-(outward - inward)).clamp(-most, most)
 }
@@ -399,7 +430,8 @@ pub(super) fn heel_arm(body: &Body, hull: &HullResponse, draught: f64, steady_ra
 /// [`ud_lines`]), the water her damage puts in her at its places (`load.loads`),
 /// her effective metacentric height and the turn's heeling lever `arm`. Her calm pose is the
 /// body's (`Body` height, vertical speed, pitch and roll; the rates of pitch and roll in her
-/// row).
+/// row). Until she is lost her sections keep displacing past their decks
+/// ([`BuoyantHull::decks_closed`]).
 pub(super) fn step_ship(
     p: &ShipParams,
     load: &crate::damage::ShipLoad,
@@ -408,7 +440,10 @@ pub(super) fn step_ship(
     row: &mut Row,
     body: &mut Body,
 ) {
-    let hull = BuoyantHull::of_ship(&load.model, forward, ud_lines(p));
+    let mut hull = BuoyantHull::of_ship(&load.model, forward, ud_lines(p));
+    if !load.lost {
+        hull = hull.decks_closed();
+    }
     let forces = BodyForces {
         loads: load.loads,
         gm: load.gm,

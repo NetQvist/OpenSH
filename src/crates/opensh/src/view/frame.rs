@@ -258,39 +258,11 @@ impl View {
     /// it with its closing speed (*ours*: the speed as the collision's strength), from the
     /// other hull. Call with every batch of events.
     pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
-        let Some((id, at)) = snap
-            .player
-            .as_ref()
-            .and_then(|p| snap.unit(p.id))
-            .map(|u| (u.id, u.position))
-        else {
-            return;
-        };
-        for e in events {
-            let t = e.tick.seconds();
-            if let Some(near) = concussion::near_blast(&e.kind, at) {
-                self.near_blasts.push((t, near.closeness));
-                self.sway.jolt(Jolt {
-                    at: t,
-                    from: near.position,
-                    kind: JoltKind::Blast {
-                        impact: near.impact,
-                    },
-                });
-            } else if let SimEventKind::Collision { a, b, speed } = e.kind {
-                let other = match (a == id, b == id) {
-                    (true, _) => b,
-                    (_, true) => a,
-                    _ => continue,
-                };
-                if let Some(u) = snap.unit(other) {
-                    self.sway.jolt(Jolt {
-                        at: t,
-                        from: u.position,
-                        kind: JoltKind::Collision { strength: speed },
-                    });
-                }
+        for (jolt, closeness) in camera_jolts(events, snap) {
+            if let Some(c) = closeness {
+                self.near_blasts.push((jolt.at, c));
             }
+            self.sway.jolt(jolt);
         }
         let now = snap.tick.seconds();
         self.near_blasts
@@ -369,4 +341,50 @@ impl View {
             optic: false,
         }
     }
+}
+
+/// The camera jolts in a batch of simulation events (`snap`: the state after them), each
+/// with a near blast's closeness: a blast near the player's boat
+/// (`opensh_gamesound::concussion::near_blast`) with its impact, a collision of the boat
+/// with its closing speed (*ours*: the speed as the collision's strength), from the other
+/// hull. None without a player's boat. Shared by the outside views and the rooms
+/// (`crate::interior::Interiors::on_events`).
+pub fn camera_jolts(events: &[SimEvent], snap: &Snapshot) -> Vec<(Jolt, Option<f64>)> {
+    let Some((id, at)) = snap
+        .player
+        .as_ref()
+        .and_then(|p| snap.unit(p.id))
+        .map(|u| (u.id, u.position))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in events {
+        let t = e.tick.seconds();
+        if let Some(near) = concussion::near_blast(&e.kind, at) {
+            let jolt = Jolt {
+                at: t,
+                from: near.position,
+                kind: JoltKind::Blast {
+                    impact: near.impact,
+                },
+            };
+            out.push((jolt, Some(near.closeness)));
+        } else if let SimEventKind::Collision { a, b, speed } = e.kind {
+            let other = match (a == id, b == id) {
+                (true, _) => b,
+                (_, true) => a,
+                _ => continue,
+            };
+            if let Some(u) = snap.unit(other) {
+                let jolt = Jolt {
+                    at: t,
+                    from: u.position,
+                    kind: JoltKind::Collision { strength: speed },
+                };
+                out.push((jolt, None));
+            }
+        }
+    }
+    out
 }

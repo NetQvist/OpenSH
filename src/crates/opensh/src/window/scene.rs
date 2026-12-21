@@ -383,17 +383,20 @@ fn indoor_state(
 }
 
 /// The view's filters on the renderer: the periscope's blur (`crate::periscope::scene_blur`)
-/// at a screen `height` pixels high, and whether an opaque full-screen page hides the 3D
-/// view (`world_hidden`: only the interface is drawn).
+/// at a screen `height` pixels high, whether an opaque full-screen page hides the 3D view
+/// (`world_hidden`: only the interface is drawn), and the near blasts' screen fade at shown
+/// time `time` (`View::screen_fade`).
 pub(crate) fn set_view_filters(
     renderer: &mut Renderer,
     view: &View,
     snap: &Snapshot,
     height: u32,
     world_hidden: bool,
+    time: f64,
 ) {
     renderer.set_scene_blur(opensh_hud::periscope::scene_blur(view, snap, height as f32));
     renderer.set_world_hidden(world_hidden);
+    renderer.set_screen_fade(view.screen_fade(time));
 }
 
 impl Scene3d {

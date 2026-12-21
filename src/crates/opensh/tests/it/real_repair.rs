@@ -21,9 +21,13 @@ use opensh_vfs::Vfs;
 const PUMP: u16 = 7;
 const COMMAND_ROOM: usize = 4;
 
-/// The slice with the data set's tuning, realistic repair off, the merchant sent far away.
+/// The slice with the data set's tuning, realistic repair off, the merchant sent far away;
+/// the extra `auto_repair_team` sends the damage-control team to the damage (without it
+/// the team stays idle until sent).
 fn scenario(vfs: &Vfs) -> (SimState, UnitId) {
     let mut s = mission::slice_scenario(vfs, 1).expect("slice").state;
+    s.fidelity
+        .set(opensh_sim::fidelity::Switch::AutoRepairTeam, true);
     let settings = ProfileSettings::built_in(profile::detect(vfs).id);
     let limits = CompressionLimits::load(vfs, &settings);
     s.set_tuning(load_tuning(vfs, &settings, &limits));
@@ -60,8 +64,9 @@ fn real_repair_equipment_and_hull_by_data_set() {
         let (mut s, boat) = scenario(vfs);
         assert_eq!(s.tuning.equipment_repair_factor, data_factor, "{label}");
         let crew = s.crew.get(boat).expect("data crew");
-        let strength = crew.strength(Compartment::CommandRoom);
-        let team = crew.strength(Compartment::DamageControl);
+        // The bars the repairs follow (`Crew::bar`, the crew page's).
+        let strength = crew.bar(Compartment::CommandRoom);
+        let team = crew.bar(Compartment::DamageControl);
         // Equipment: the main pump at 30 % damage. The observer: 45 s with a full fresh
         // compartment crew, × the factor.
         s.damage.set_equipment_health(boat, PUMP, 0.7);
@@ -84,8 +89,7 @@ fn real_repair_equipment_and_hull_by_data_set() {
             (estimate - expected).abs() <= 0.01 * expected + 1.0,
             "{label}"
         );
-        // A fresh data crew is at full strength or more: a qualified officer in a leader seat
-        // multiplies the room's sum (twoteam/crew_spec_two_team.md 3.3), so the bar can pass 1.
+        // A fresh data crew is at a full bar or near it (the bar is capped at 1).
         assert!(strength >= 0.95, "{label}: a fresh data crew");
         if data_factor == 1.0 {
             let took = run_until(&mut s, 120.0, |k| {

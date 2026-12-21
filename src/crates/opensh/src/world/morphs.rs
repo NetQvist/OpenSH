@@ -339,7 +339,11 @@ impl MorphRigs {
                                 .zip(lays)
                                 .find(|(r, _)| r.name.starts_with(&crew.gun))
                         })
-                        .map_or(0.0, |(_, lay)| lay.elevation.to_degrees() as f32);
+                        .map_or(0.0, |(_, lay)| {
+                            // The round's kick, as the deck figures take it (`world::crew`).
+                            let kick = super::guns::CREW_KICK_DEGREES * lay.recoil.share;
+                            (lay.elevation.to_degrees() + kick) as f32
+                        });
                     rig.morph.pose_at(crew.time_at(elevation))
                 }
             };

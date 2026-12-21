@@ -410,6 +410,9 @@ impl Renderer {
         } else {
             [0.0, 1.0, 1.0, 0.0]
         };
+        if main {
+            tonemap_uniforms.hdr[3] = self.screen_fade;
+        }
         // Interiors keep the textures' own colours: the filmic toe would crush the dim
         // rooms and double their saturation (`documentation/rendering/interiors.md`).
         tonemap_uniforms.post[1] = if main && self.interior.is_some() {

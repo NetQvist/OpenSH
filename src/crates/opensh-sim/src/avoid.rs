@@ -476,6 +476,9 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         }
         let row = state.avoid.rows[i];
         let helm = state.physics.helm(me.id);
+        // A ship dodging a torpedo turns hard over, not on the course wanted before: she is
+        // judged on her present heading (*ours*: her turn's circle is not predicted).
+        let dodging = state.ai.dodging(me.id).is_some();
         let want_course = row
             .want_course
             .or(helm.ordered_course)
@@ -491,10 +494,12 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             let heading = state.bodies[i].heading;
             let wish = Wish {
                 heading,
-                course: want_course,
+                course: if dodging { heading } else { want_course },
                 speed: want_speed,
                 at: speed,
             };
+            // Once avoidance steers a dodging ship, her dodge ends the next tick and gives
+            // back its wishes (`ai::may_dodge` refuses while `active`), which this notes.
             let next = choose(me, others, walls, &floor, wish);
             let row = &mut state.avoid.rows[i];
             match next {

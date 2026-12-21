@@ -142,6 +142,10 @@ pub struct InteriorCamera {
     /// How much of the hull's roll and pitch the view follows (0 = the head stays level and
     /// the room tilts on screen; 1 = the head moves with the room).
     pub hull_follow: f32,
+    /// The camera's pendulums' swing on top of the hull's part (pitch, roll in radians,
+    /// about the room's axes, in the hull's sense: positive pitch = up, positive roll = to
+    /// starboard; `opensh_present::station_eye::SwayState`). Zero = none.
+    pub swing: [f32; 2],
 }
 
 impl InteriorCamera {
@@ -165,6 +169,7 @@ impl InteriorCamera {
             position: None,
             zoom: 1.0,
             hull_follow: 0.3,
+            swing: [0.0; 2],
         }
     }
 

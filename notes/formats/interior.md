@@ -151,7 +151,7 @@ on top of the room dummy (e.g. index 3: ry −60°, then +60°, then rx −11°;
 | `RestrictedRotation` | `Azimunth`, `Elevation` (Min, Max) | the same limits for other cameras |
 | `CameraPositioner` | `VirtualCameras` → `Object` ids | neighbouring cameras (fore → aft and radio room; aft → fore) |
 | `FreeMove`, `FreeMode` | `MoveSpeed` 0.1, `MoveInertia` 0.01, `MoveRun` 2, `RotationSpeed` 120, `RotationInertia` 0.05, `RotationRun` 2, `MaxAngle` 90, `MaxHeight` 10000 | free cameras (0 command room, 19 radio room, 20 conning tower); OAE: `MoveRun` 3, `RotationSpeed` 40, `MaxAngle` 105, a `TerrainCollider` `Radius` −0.09 on camera 0 and `FreeMove` also on the station cameras 4, 12, 13, 21, 22, 23; GWX: camera 0 `MoveSpeed` 0.05, `RotationSpeed` 40, `MaxAngle` 105. Run factors, rotation in degrees per second and `MaxAngle` as the look limit: Likely; `MoveSpeed`'s unit Unknown |
-| `MechShocksPendulum`, `RotSpring` | | camera sway (not used) |
+| `MechShocksPendulum`, `RotSpring` | | `MechShocksPendulum`: the camera's mechanical pendulum, read by `station_eye` for the station and room cameras (sway and jolts); `RotSpring`: not read |
 
 | Index | Name | Room dummy (type 7) | Limits (pitch; yaw) |
 |-------|------|---------------------|---------------------|

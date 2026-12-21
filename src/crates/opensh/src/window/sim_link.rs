@@ -408,6 +408,8 @@ impl Game {
             self.scene.remote_cam.on_events(&p.events, &p.snapshot);
             self.scene.crews.on_events(&p.events, &p.snapshot);
             self.scene.interiors.on_events(&p.events, &p.snapshot);
+            // Near blasts and collisions jolt the first-person camera and fade the screen.
+            self.view.on_events(&p.events, &p.snapshot);
             self.scene
                 .combat
                 .observe(&p.combat, p.snapshot.tick.seconds());
@@ -448,6 +450,7 @@ impl Game {
             if let Some(sound) = sound.as_deref_mut() {
                 sound.observe_guns(&p.combat.gun_reports);
                 sound.on_events(&p.events, &p.snapshot);
+                sound.concussion_events(&p.events, &p.snapshot);
                 sound.speak(&self.log.take_spoken(), &p.snapshot);
             }
             // The picture, the sea and the ambience follow the simulation's weather.

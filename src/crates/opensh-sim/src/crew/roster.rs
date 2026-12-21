@@ -108,11 +108,11 @@ impl Crew {
         crew
     }
 
-    /// Strength of a compartment's crew against its full fresh crew, for work that scales
-    /// in proportion (repairs, `damage::repair`): the men's effect now (fatigue, morale,
-    /// wounds, deaths and moves count) over the effect of the men placed there at the start,
-    /// fresh and healthy; a compartment manned by nobody at the start is measured against
-    /// its slots filled with unit-effect men. 0 = unmanned. Can exceed 1 with extra men.
+    /// Strength of a compartment's crew against its full fresh crew: the men's effect now
+    /// (fatigue, morale, wounds, deaths and moves count) over the effect of the men placed
+    /// there at the start, fresh and healthy; a compartment manned by nobody at the start is
+    /// measured against its slots filled with unit-effect men. 0 = unmanned. Can exceed 1
+    /// with extra men. The repairs follow the crew page's bar instead ([`Self::bar`]).
     pub fn strength(&self, c: Compartment) -> f64 {
         let reference = if self.full[c.id()] > 0.0 {
             self.full[c.id()]

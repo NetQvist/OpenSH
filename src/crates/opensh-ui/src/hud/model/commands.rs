@@ -331,8 +331,9 @@ pub struct DamageSystemModel {
 /// separate list, so the game's matches over [`HudCommand`] stay complete).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageCommand {
-    /// Send the damage-control team to a location (crew compartment id; `None` =
-    /// automatic). The game sends `Command::Crew(CrewCommand::Repair(..))`.
+    /// Send the damage-control team to a location (crew compartment id; `None` withdraws
+    /// the order: the team stays idle, automatic only with the extra `auto_repair_team`).
+    /// The game sends `Command::Crew(CrewCommand::Repair(..))`.
     AssignTeam(Option<u8>),
 }
 

@@ -107,6 +107,8 @@ pub struct ShipLoad {
     /// Her effective metacentric height (m): the static balance of her water
     /// ([`ship::Flood::gm`]), her intact one while dry.
     pub gm: f64,
+    /// She is lost: her hull open to the sea ([`ship::Flood::open_lost`]).
+    pub lost: bool,
 }
 
 /// The weight (kg) of a boat room's water: its `Flotability` in hundredths × the boat's
@@ -208,6 +210,7 @@ impl DamageState {
             model,
             loads: row.ship_loads(self.keel.plan_ref(id)),
             gm,
+            lost: row.loss.is_some(),
         })
     }
 }

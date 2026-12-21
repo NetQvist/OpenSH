@@ -45,7 +45,8 @@ at 60 m opens two leaks that the team, placing itself (the extra), seals in 93 s
 crews alone 127 s); a breach
 of 0.03 m³/s is held by the crew's clearing; a huge one is reported uncontrolled and fills
 the room. On the data (`opensh/tests/it/real_repair.rs`,
-the slice's VIIC and data crew, all three sets): the factor read from the data, the pump
+the slice's VIIC and data crew, all three sets, the extra placing the team; expected times
+from the rooms' and the team's bars): the factor read from the data, the pump
 at 30 % 45 s × factor, the command room's structure at 30 % 45 s in every set. History
 has repairs at sea from hours (re-welding a seam, 3–4 h) to two days (tanks) and dock
 work for batteries and structure: the packs'

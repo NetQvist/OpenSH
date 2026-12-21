@@ -92,8 +92,11 @@ pub(super) fn step_ship_far(
     body.position.x += forward.x * body.speed * dt;
     body.position.z += forward.z * body.speed * dt;
     body.heading = opensh_core::angle::wrap_tau(body.heading + turn);
+    // Level and still: back in play her body starts from rest, not with old rates.
     body.pitch = 0.0;
     body.roll = 0.0;
+    row.pitch_rate = 0.0;
+    row.roll_rate = 0.0;
 }
 
 /// Sets unit `id`'s engines and helm as if it had held `course` at `speed` (m/s) for a

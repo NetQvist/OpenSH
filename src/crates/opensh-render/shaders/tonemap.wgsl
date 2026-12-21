@@ -19,7 +19,8 @@ struct Params {
     // z: overexposure in stops, w: tangent of half the vertical FOV.
     post: vec4<f32>,
     // HDR output: x: 1 = the extended curve, y: its peak in paper-white units, z: the
-    // factor on the written values (paper white / 80 nits for scRGB written here, else 1).
+    // factor on the written values (paper white / 80 nits for scRGB written here, else 1);
+    // w: the screen fade, the share the 3D picture is darkened toward black (0 = none).
     hdr: vec4<f32>,
     // Water drops on the lens (src/storm.rs `lens_params`): x: wetness 0 … 1 (0 = none),
     // y: clock (s), z: the shift through a drop (share of the picture's height), w: run-off
@@ -302,6 +303,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             c = srgb_to_linear((floor(codes) + round_up) / 255.0);
         }
     }
+    // The screen fade (a near blast) darkens the 3D picture, not the interface over it.
+    c *= 1.0 - clamp(params.hdr.w, 0.0, 1.0);
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
         // Where the interface covers anything: blended in gamma space, back to linear.

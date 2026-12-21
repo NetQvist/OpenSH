@@ -683,9 +683,13 @@ impl Flood {
         }
         let displacement = m.displacement + weight;
         let sinkage = weight / (SEA_WATER * m.waterplane);
-        // The moment to trim her is her waterplane's: BML falls with the added volume as BM
-        // does, so displacement × BML stays the light ship's.
-        let trim = -(long / (m.displacement * m.bml)).atan();
+        // The moment to trim her is the displaced ship's: displacement × BML, BML held at
+        // the light ship's, as her buoyant body has it (`physics::ship_body::step`; *our
+        // fit*: the wall-sided waterplane alone keeps the light ship's moment and trims her
+        // up to half as far again with a few compartments flooded, where real hulls stiffen
+        // as they settle, flare and sheer widening the waterplane at the ends; with it the
+        // sinking times by type follow the history, `tests/it/damage.rs`).
+        let trim = -(long / (displacement * m.bml)).atan();
         // Added weight: the water's own centre of gravity lowers G; the added layer of
         // displacement raises B and BM falls with the larger volume (wall sides).
         let volume = displacement / SEA_WATER;
@@ -698,11 +702,31 @@ impl Flood {
         (sinkage, trim, list, gm)
     }
 
+    /// The list (rad) that puts her deck edge in the water at her present sinkage:
+    /// `atan(2 × freeboard left / beam)`, 0 with no freeboard left.
+    pub fn deck_edge(&self, m: &ShipModel) -> f64 {
+        let left = m.freeboard - self.sinkage;
+        (2.0 * left.max(0.0) / m.beam).atan()
+    }
+
+    /// Her list as a share of her deck edge's angle ([`Flood::deck_edge`]; 0 upright, 1
+    /// with the deck edge in the water; infinite with no freeboard left and a list).
+    pub fn list_share(&self, m: &ShipModel) -> f64 {
+        let edge = self.deck_edge(m);
+        if edge > 0.0 {
+            self.list.abs() / edge
+        } else if self.list == 0.0 {
+            0.0
+        } else {
+            f64::INFINITY
+        }
+    }
+
     /// The loss mode that fires first in the current posture, if any (a broken hull is
     /// reported as [`LossMode::Break`]).
     pub fn loss(&self, m: &ShipModel) -> Option<LossMode> {
         let left = m.freeboard - self.sinkage;
-        let deck_edge = (2.0 * left.max(0.0) / m.beam).atan();
+        let deck_edge = self.deck_edge(m);
         let mode = if self.list.abs() > deck_edge + CAPSIZE_MARGIN
             || (self.gm < 0.0 && self.list.abs() > LOLL_CAPSIZE)
         {

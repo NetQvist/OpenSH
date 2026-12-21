@@ -63,6 +63,9 @@ pub const FLEE_RANGE: f64 = 10_000.0;
 /// An explosion closer than this many hull lengths is the ship's own hit: it gives no
 /// direction to run from. *Guess.*
 const OWN_HIT_LENGTHS: f64 = 0.75;
+/// A ship listing more than this share of her deck edge's angle does not dodge torpedoes
+/// ([`may_dodge`]; *ours*: the hard-over turn heels her outward, half the time onto her list).
+pub const DODGE_LIST_SHARE: f64 = 0.5;
 /// The zig-zag legs of a running merchant are offset by this much per unit index (s), so
 /// two ships do not turn together. *Guess.*
 const ZIG_PHASE: f64 = 37.0;
@@ -527,7 +530,11 @@ fn start_dodge(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<Dodge
 
 /// Whether unit `id` dodges torpedoes this tick: a live AI ship (or a boat on a helmsman's
 /// route) that a helmsman, the convoy or the escort AI steers, not docked, not out of the
-/// fight (`dropped`), not under the AI U-boats' tactics.
+/// fight (`dropped`), not under the AI U-boats' tactics, and not listing more than
+/// [`DODGE_LIST_SHARE`] of her deck edge's angle (a hard-over turn's outward heel on top
+/// could capsize her; the AI never capsizes its own ship), and not while collision
+/// avoidance steers her (`avoid::AvoidState::active`: the next tick ends her dodge, and
+/// [`dodge_orders`] gives back its wishes before the row goes).
 fn may_dodge(state: &SimState, id: UnitId, dropped: &[bool]) -> bool {
     let i = id.index();
     state
@@ -535,6 +542,11 @@ fn may_dodge(state: &SimState, id: UnitId, dropped: &[bool]) -> bool {
         .get(i)
         .is_some_and(|u| u.alive && !u.player && !u.docked)
         && !dropped.get(i).copied().unwrap_or(false)
+        && state
+            .damage
+            .list_share(id)
+            .is_none_or(|share| share <= DODGE_LIST_SHARE)
+        && !state.avoid.active(id)
         && !state.ai.boats.controls(id)
         && (state.ai.rows.get(i).is_some_and(Option::is_some)
             || state.convoy.steers(id)
@@ -755,8 +767,8 @@ fn is_helm(command: &Command) -> bool {
 /// going astern) on the order's throttle law. When the dodge ends, the course (or the
 /// spiral's rudder) and the speed they want are given back unless they order anew this
 /// tick, and the convoy orders its member again. The helmsman steers its own ships' dodges
-/// ([`update`]). Collision avoidance (`avoid`) still overrides a dodge, and a helm override
-/// (`manual`) replaces it.
+/// ([`update`]). Collision avoidance (`avoid`) still overrides a dodge and ends it the
+/// next tick ([`may_dodge`]), and a helm override (`manual`) replaces it.
 pub fn dodge_orders(state: &mut SimState, orders: &mut Vec<Order>) {
     if state.ai.dodges.is_empty() {
         return;

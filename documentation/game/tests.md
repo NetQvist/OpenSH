@@ -147,7 +147,8 @@ is None, at most once an hour per room, counted as `reliefs`: an engine room at 
 its drive, and OAE's diesel watch gets there after
 about 21 hours on the surface; the torpedo rooms are sent to the quarters on the way, so
 the quarters hold rested men to relieve the watches with, and the bow room is manned for an attack), the damage-control team called (`crew man damage-control`,
-at most once an hour) while water comes in (damage water over 0.5 % of the reserve buoyancy:
+at most once an hour; the soak turns the extra `auto_repair_team` on, so the manned team goes
+where it is needed most) while water comes in (damage water over 0.5 % of the reserve buoyancy:
 a room's own men alone may not clear a hole, an empty room clears nothing),
 the patrol grid kept on its points with more than 40 m of water, a visit to a U-tanker in reach, the
 radio reports the set offers; a boat stuck for 3 hours is towed on (counted). After the

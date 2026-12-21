@@ -22,7 +22,7 @@ pub const SAMPLES: usize = 4;
 /// decks the sea comes in by. *Our fit*: both halves of the observed merchant (a C2) wholly
 /// under about 60 s after her loss (the overturned part still standing high 40 s after it,
 /// all gone by 70 s). The default of the tunable `damage.half_opening`.
-pub const HALF_OPENING: f64 = 0.06;
+pub const HALF_OPENING: f64 = 0.066;
 
 /// One half of a broken hull.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]

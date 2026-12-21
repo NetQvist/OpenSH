@@ -374,7 +374,9 @@ pub(crate) struct TonemapUniforms {
     pub post: [f32; 4],
     /// HDR output (`graphics.md`, "HDR output"): x: 1 = the extended tone curve, y: its
     /// peak in paper-white units, z: the factor on the written values (paper white / 80
-    /// nits for an scRGB target written directly, else 1).
+    /// nits for an scRGB target written directly, else 1); w: the screen fade, the share the
+    /// 3D picture is darkened toward black before the interface is laid over it (0 = none;
+    /// [`crate::Renderer::set_screen_fade`], the main view only).
     pub hdr: [f32; 4],
     /// Water drops on the lens (`crate::storm::lens_params`): wetness, clock, shift, run-off.
     pub lens: [f32; 4],

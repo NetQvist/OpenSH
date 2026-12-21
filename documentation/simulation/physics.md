@@ -193,7 +193,7 @@ forces, a submarine's from the Nomoto values below.
 | Sideways resistance | the surfaced `LR` line (stock ships 0.5; mod bodies 0.1-0.8); none in the data: 0.5 | *data*; fallback *ours* |
 | Rudder's place | 0.43 of the length aft of the centre of gravity (`RUDDER_PLACE_SHARE`): a ship's parameters carry no rudder part | *ours* |
 | Sections | six, the forward three her `.sim`'s `obj_Hydro.fr_ratio` of the length (`hull_sections`); none in the data: a half | *data*; fallback *ours* |
-| Rudder out of the water | its point (half the draught under her waterline at its place, *ours*) above the water the hull meets there (the drawn sea × `Waves amplitude` and its slope, as her sections; `waves::WaveView::hull_surface`): drag × 0.00123 | *reference* |
+| Rudder out of the water | its point (half the draught under her waterline at its place, *ours*) above the water the hull meets there (the drawn sea × `Waves amplitude` and its slope, as her sections; `waves::WaveView::hull_surface`), her hull at her buoyant body's calm heave and trim plus its wave motion (a flooded ship trimmed by the bow lifts her rudder, in a calm sea too; `step::rudder_wet_in`): drag × 0.00123 | *reference* |
 | Rudder efficiency | the steering share the tick passes (`Hurt::steering`) scales the force, not the rudder's rate; a ship's is 1 − the mean wreck of her `Zones.cfg` `Rudders` boxes (`handling::ship_rudder_health`; test `a_wrecked_rudder_zone_slows_a_ships_turn`: half wrecked, a small merchant's hard-over rate falls from 0.76 to 0.59°/s; wrecked, she does not turn) | *reference* |
 
   A C2-like hull (140.5 × 19.5 m, 14 225 t, 10 000 hp, 16.5 kt, stock lines) hard over from

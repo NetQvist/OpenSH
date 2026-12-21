@@ -496,8 +496,9 @@ pub enum CrewCommand {
     /// Bury the dead (surfaced only).
     BuryDead,
     /// Send the damage-control team to a location (a click on the damage page's small
-    /// boat silhouette, manual p. 24); `None` lets it go where it is needed most
-    /// (`damage::repair::assign`).
+    /// boat silhouette, manual p. 24); `None` withdraws the order: the team stays idle (with
+    /// the extra `auto_repair_team` it goes where it is needed most,
+    /// `damage::repair::assign`).
     Repair(Option<Compartment>),
     /// One of the crew page's six squares: the whole crew moves into the rooms the
     /// situation needs ([`Arrangement`]); one of the other state does nothing, silently.

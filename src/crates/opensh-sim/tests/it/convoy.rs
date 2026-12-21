@@ -1222,18 +1222,44 @@ fn an_unseen_torpedo_family_is_not_dodged() {
 fn a_member_leaves_the_formation_at_her_first_damage() {
     let mut c = convoy(2, 2, 1, 8.0, 19_410_601, 5);
     c.run(30.0, |_| {});
+    // A deck-gun round that does real damage (hit points lost): its `Damaged` event.
     let damage = |c: &mut Convoy, unit: UnitId| {
-        let tick = c.state.tick;
         let first = c.events.len();
-        c.events.push(SimEvent {
-            tick,
-            kind: SimEventKind::Damaged {
-                unit,
-                integrity: 0.9,
-            },
-        });
+        let record = opensh_sim::guns::data::AmmoDamage {
+            min_effect: 60.0,
+            max_effect: 60.0,
+            penetration: 40.0,
+            min_radius: 0.0,
+            max_radius: 0.0,
+        };
+        let at = c.state.bodies[unit.index()].position;
+        let charge = c.state.damage.scale.charge(60.0);
+        opensh_sim::damage::shell_hit_record(
+            &mut c.state,
+            unit,
+            at,
+            charge,
+            &record,
+            &mut c.events,
+        );
+        assert!(c.state.damage.integrity(unit) < 1.0, "real damage");
         convoy::leave_damaged(&mut c.state, first, &mut c.events);
     };
+    // A hit that did nothing (an armour-stopped round's event) leaves no one.
+    let whole = c.merchants[1];
+    let first = c.events.len();
+    c.events.push(SimEvent {
+        tick: c.state.tick,
+        kind: SimEventKind::Damaged {
+            unit: whole,
+            integrity: 1.0,
+        },
+    });
+    convoy::leave_damaged(&mut c.state, first, &mut c.events);
+    assert_eq!(
+        c.state.convoy.member_state(whole),
+        Some(MemberState::OnStation)
+    );
     let hit = c.merchants[3];
     damage(&mut c, hit);
     assert_eq!(

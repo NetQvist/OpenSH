@@ -151,7 +151,8 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
 - **Tower gun crews** (`opensh_assets::tower_crew`, OAE and GWX): a tower figure
   `P_<gun>_CT<n>` without a track of its own plays the crew library's clip `P_<gun>` (the
   library figure `<P_<gun>_AXA>` under `DMY_<gun>`; *our reading* of the names) at the clip
-  time of the elevation of the unit's first gun of that type (`GunAims`), mapped by the
+  time of the elevation of the unit's first gun of that type (`GunAims`; with each round's
+  kick as the deck figures take it, `world::guns::CREW_KICK_DEGREES`), mapped by the
   model's `ExtAnimCtl` naming the clip (`Model::ext_drivers`; 20 mm: −5..75°); without
   that gun or driver, the clip's start (*ours*).
 

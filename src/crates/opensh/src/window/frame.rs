@@ -89,6 +89,7 @@ impl Game {
         self.scene.lay_guns(&mut self.view, &snap, &poses, time, dt);
         self.update_remote_camera(&poses, time);
         self.view.fit_ship_distance(&snap);
+        self.view.advance_sway(&poses, player, time);
         let mut frame = self.view.frame(&poses, player);
         if let Some(a) = &optic_area
             && frame.mode.first_person()
@@ -142,7 +143,14 @@ impl Game {
         } else if !self.behind_page && self.hud.due(now) {
             self.draw_text_hud(renderer, vfs, &snap, frame.bearing, now);
         }
-        super::scene::set_view_filters(renderer, &self.view, &snap, size.height, world_hidden);
+        super::scene::set_view_filters(
+            renderer,
+            &self.view,
+            &snap,
+            size.height,
+            world_hidden,
+            time,
+        );
         let input = SceneInput {
             snap: &snap,
             poses: &poses,

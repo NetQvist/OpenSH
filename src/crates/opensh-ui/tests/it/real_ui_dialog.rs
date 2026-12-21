@@ -74,20 +74,26 @@ fn real_ui_dialog_leave_question_lies_inside_its_frame() {
                     .map(|p| p.rect)
                     .unwrap_or_else(|| panic!("[{label}] the frame is drawn"));
                 let what = format!("[{label}] {w}x{h} detected {detected}");
-                // At its fixed place: the frame from x 300 of the 1024 × 768 canvas (scaled
-                // and centred on the screen), its bottom at most 10 lines under the group's
-                // point (stock and OAE 468, GWX 478).
-                let scale = (w as f32 / 1024.0).min(h as f32 / 768.0);
+                // At its fixed place: the frame from x 300 of the 1024 × 768 area, which is
+                // the middle of the box's canvas (the packs' canvas is 1920 × 1080; the canvas
+                // scaled and centred on the screen), its bottom at most 10 lines under the
+                // group's point (stock and OAE 468, GWX 478).
+                let canvas = ui.tree.canvas(group);
+                let scale = (w as f32 / canvas.width).min(h as f32 / canvas.height);
                 let (ox, oy) = (
-                    (w as f32 - 1024.0 * scale) * 0.5,
-                    (h as f32 - 768.0 * scale) * 0.5,
+                    (w as f32 - canvas.width * scale) * 0.5,
+                    (h as f32 - canvas.height * scale) * 0.5,
+                );
+                let (ax, ay) = (
+                    ((canvas.width - 1024.0) * 0.5).max(0.0),
+                    ((canvas.height - 768.0) * 0.5).max(0.0),
                 );
                 let cx = frame.x + frame.w * 0.5;
                 assert!(
-                    (frame.x - (ox + 300.0 * scale)).abs() <= 1.5,
-                    "{what}: frame {frame:?} not at x 300"
+                    (frame.x - (ox + (ax + 300.0) * scale)).abs() <= 1.5,
+                    "{what}: frame {frame:?} not at x 300 on {canvas:?}"
                 );
-                let bottom = (frame.bottom() - oy) / scale;
+                let bottom = (frame.bottom() - oy) / scale - ay;
                 assert!(
                     (467.0..=479.0).contains(&bottom),
                     "{what}: frame {frame:?} bottom at {bottom}"

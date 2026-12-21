@@ -109,7 +109,8 @@
   and the tower pictures do: `DamagePage::on_page`): `[IDk]` compartment overlays in the damage colour (selected where the
   team works), `[ICONk]` the small repair silhouette's locations (hover and selected
   states; a click gives `DamageCommand::AssignTeam(Some(id))`, a click on the current
-  order `AssignTeam(None)` = automatic), `[FLk]` flooding drawn from the bottom up to the
+  order `AssignTeam(None)` withdraws it: the team goes idle, automatic only with the extra
+  `auto_repair_team`, `simulation/damage-control.md`), `[FLk]` flooding drawn from the bottom up to the
   water level, `[SUBS<slot>]` equipment marks for items not functional (of a sensor with `Nb`
   variants the one whose `NameIdx` is the fitted set, `DamageSystemModel::fitted` from the
   boat's fit, else the first), the silhouette `BitmapArray` by boat type, and the team's target text

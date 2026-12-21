@@ -336,6 +336,21 @@ impl ConvoyState {
         self.convoys.get(id.0 as usize).map(|c| c.leader)
     }
 
+    /// Convoy `id`'s acting leader: its leader while she is `fit`, else the member who would
+    /// take her lead ([`next_leader`], the same rule as the handover); `None` when no one
+    /// may (the escorts' group leader, `asw::escort::share`).
+    pub(crate) fn acting_leader(
+        &self,
+        id: ConvoyId,
+        fit: impl Fn(UnitId) -> bool,
+    ) -> Option<UnitId> {
+        let c = self.convoys.get(id.0 as usize)?;
+        if fit(c.leader) {
+            return Some(c.leader);
+        }
+        next_leader(c, fit)
+    }
+
     /// Makes the convoy give member `id` her course and speed again on its next orders
     /// (her helm was someone else's meanwhile: a torpedo dodge, `ai::dodge_orders`).
     pub(crate) fn reorder(&mut self, id: UnitId) {
@@ -665,7 +680,7 @@ pub fn leave(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> bo
     // On her own from here: a group comes back to full detail first.
     crate::detail::ungroup(state, ConvoyId(ci));
     let tick = state.tick;
-    let units = &state.units;
+    let (units, damage) = (&state.units, &state.damage);
     let c = &mut state.convoy.convoys[ci as usize];
     let m = &mut c.members[k as usize];
     m.state = MemberState::Straggling;
@@ -673,7 +688,7 @@ pub fn leave(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> bo
     let station = m.station;
     let route = c.route_for(station, c.leg_speed);
     let convoy = c.id;
-    pass_lead(c, |u| units.get(u.index()).is_some_and(|i| i.alive));
+    pass_lead(c, |u| may_lead(units, damage, u));
     state.convoy.sweeps.retain(|s| s.unit != id);
     state.ai.set_route(id, route);
     tracing::debug!(convoy = convoy.0, unit = id.0, "left the formation");
@@ -686,7 +701,9 @@ pub fn leave(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> bo
 
 /// Takes every live ship damaged this tick (the `Damaged` events from `events[first]` on,
 /// after the damage) out of her formation ([`leave`], *reference*: her first damage; a
-/// later one finds her gone already).
+/// later one finds her gone already). Damage is real damage, the meaning the escort AI and
+/// the lead share: water in her, a wrecked rudder, screw or engine room
+/// (`DamageState::ship_damaged`), or hit points lost; a hit her armour stopped is none.
 pub fn leave_damaged(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let mut k = first;
     while k < events.len() {
@@ -695,6 +712,7 @@ pub fn leave_damaged(state: &mut SimState, first: usize, events: &mut Vec<SimEve
                 .units
                 .get(unit.index())
                 .is_some_and(|u| u.alive && u.kind == UnitKind::Ship)
+            && (state.damage.ship_damaged(unit) || state.damage.integrity(unit) < 1.0)
         {
             leave(state, unit, events);
         }
@@ -702,30 +720,44 @@ pub fn leave_damaged(state: &mut SimState, first: usize, events: &mut Vec<SimEve
     }
 }
 
-/// Passes convoy `c`'s lead on when its leader is sunk or no longer keeps station: to the
-/// first live member on station that is no merchant, else to the first live merchant on
-/// station (*ours*: a warship leads the escorts' group while one is left; the lead never
-/// goes to a ship outside the formation). With no one on station the lead stays.
-fn pass_lead(c: &mut Convoy, alive: impl Fn(UnitId) -> bool) {
+/// Whether unit `u` may lead a convoy: alive and not damaged (`DamageState::ship_damaged`,
+/// the meaning the escort AI's group leader shares, `asw::escort::share`).
+pub(crate) fn may_lead(
+    units: &[crate::state::UnitInfo],
+    damage: &crate::damage::DamageState,
+    u: UnitId,
+) -> bool {
+    units.get(u.index()).is_some_and(|i| i.alive) && !damage.ship_damaged(u)
+}
+
+/// Passes convoy `c`'s lead on when its leader is sunk, damaged (`fit` false) or no longer
+/// keeps station: to [`next_leader`]. With no one to take it the lead stays.
+fn pass_lead(c: &mut Convoy, fit: impl Fn(UnitId) -> bool) {
     let leads = c
         .members
         .iter()
         .any(|m| m.unit == c.leader && m.state == MemberState::OnStation)
-        && alive(c.leader);
+        && fit(c.leader);
     if leads {
         return;
     }
-    let on = |m: &&Member| m.state == MemberState::OnStation && alive(m.unit);
-    let next = c
-        .members
+    if let Some(next) = next_leader(c, fit) {
+        tracing::debug!(convoy = c.id.0, leader = next.0, "the lead passes on");
+        c.leader = next;
+    }
+}
+
+/// Who takes convoy `c`'s lead: the first member on station that is `fit` and no merchant,
+/// else the first fit merchant on station (*ours*: a warship leads the escorts' group while
+/// one is left; the lead never goes to a ship outside the formation).
+pub(crate) fn next_leader(c: &Convoy, fit: impl Fn(UnitId) -> bool) -> Option<UnitId> {
+    let on = |m: &&Member| m.state == MemberState::OnStation && fit(m.unit);
+    c.members
         .iter()
         .filter(on)
         .find(|m| !m.merchant)
-        .or_else(|| c.members.iter().find(on));
-    if let Some(m) = next {
-        tracing::debug!(convoy = c.id.0, leader = m.unit.0, "the lead passes on");
-        c.leader = m.unit;
-    }
+        .or_else(|| c.members.iter().find(on))
+        .map(|m| m.unit)
 }
 
 /// Whether convoy `id` is alerted (an escort hunts, or a torpedo hit within the alarm

@@ -74,5 +74,5 @@ A blast close to the player's boat rings in the ears (`opensh-gamesound/src/conc
   (`concussion::duck_gain`: −12.2 dB at `k` = 1; the per-record level is left out, *ours*).
   The ring's own voice carries the inverse of the effects bus's ducking, so it alone is
   not held down. Buses and ring follow the envelope with a 0.05 s ramp (*ours*).
-- Headless runs (`GameAudio::tick`) raise it with each tick's events; the window's event
-  drain does not call `GameAudio::concussion_events` yet.
+- Headless runs (`GameAudio::tick`) and the window's event drain raise it with each batch
+  of events (`GameAudio::concussion_events`).

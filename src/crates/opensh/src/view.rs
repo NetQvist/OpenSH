@@ -29,6 +29,7 @@ use opensh_sim::pose::UnitPose;
 
 mod camera;
 mod frame;
+pub use frame::camera_jolts;
 mod input;
 mod state;
 

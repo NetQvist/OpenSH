@@ -22,10 +22,20 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let info = &state.units[i];
         let id = UnitId(i as u32);
         let hulk = !info.alive && state.damage.rides_body(id);
-        if (!info.alive && !hulk) || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
+        if matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
             continue;
         }
         let class = &state.classes[info.class.0 as usize];
+        if !info.alive && !hulk {
+            // A lost ship no longer on her body (broken in two, at rest on the floor): the
+            // sea's motion leaves her drawn pose, which her halves are posed from.
+            if matches!(class.params, ClassParams::Ship(_)) {
+                state.physics.rows[i]
+                    .waves
+                    .step(tick, waves::Mode::Off, None);
+            }
+            continue;
+        }
         let player = info.player;
         // Out of play (`detail`): a convoy's group places its members; a ship or boat alone
         // runs kinematically, without the sea's motion (a boat at the depth she is at). A

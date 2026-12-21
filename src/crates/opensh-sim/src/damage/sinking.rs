@@ -1,7 +1,7 @@
 //! The lost unit's way down (part of [`super`]): a ship goes down on her own buoyant body
 //! (`physics::ship_body`; the physics moves her, the damage keeps flooding her hulk and lays
-//! her to rest), a ship broken in two on the bodies of her halves ([`keel::Halves`]); a boat
-//! settles and goes down by her founder motion.
+//! her to rest), a ship broken in two on the bodies of her halves ([`keel::Halves`]); a boat,
+//! and a ship broken in two without hull halves, settle and go down by the founder motion.
 
 use super::*;
 use opensh_core::math::smooth01_f64;
@@ -55,6 +55,36 @@ impl Sinking {
         }
     }
 
+    /// A ship broken in two whose model has no hull halves (nothing for her parts to go down
+    /// as, [`keel::Halves`]): she settles to deck awash in [`BREAK_BASE`] + [`BREAK_SPREAD`] ×
+    /// a seeded share seconds, her heavier end first, trimmed [`BREAK_TRIM`] and listed
+    /// 5–20°, then goes down as a lost boat does ([`boat_motion`]; *guesses*, history: small
+    /// escorts and deep-laden ships broken by one torpedo were under within one to five
+    /// minutes; her own body, open to the sea through a torpedo hole and a torn girder, would
+    /// be under in seconds). Signs follow the pose, else a seeded coin; she rests as
+    /// [`Sinking::start`] has it.
+    pub(super) fn broken(
+        seed: u64,
+        tick: Tick,
+        id: UnitId,
+        d: &HullProfile,
+        body: &Body,
+        on_floor: Option<f64>,
+    ) -> Self {
+        let r1 = unit_random(seed, tick, id, Stream::Loss.salt() + 1);
+        let r3 = unit_random(seed, tick, id, Stream::Loss.salt() + 3);
+        let mut s = Self::start(seed, tick, id, d, body, on_floor);
+        s.founder_seconds = BREAK_BASE + BREAK_SPREAD * r3;
+        s.trim = s.trim.signum() * (BREAK_TRIM.0 + BREAK_TRIM.1 * r1).to_radians();
+        s
+    }
+
+    /// The motion is scripted ([`boat_motion`]): a boat's, or a ship broken without hull
+    /// halves ([`Sinking::broken`]); a ship on her own body has no founder time.
+    fn scripted(&self) -> bool {
+        self.founder_seconds > 0.0
+    }
+
     /// A lost ship: she goes down on her own buoyant body (phase `Plunge` until she comes
     /// to rest); the pose at the loss is kept. She comes to rest with her keel on the sea
     /// floor (`on_floor`, the reference point's height then; never above where she is), or
@@ -83,25 +113,27 @@ impl Sinking {
 impl DamageState {
     /// True while lost ship `id` goes down on her own buoyant body: the physics moves her
     /// (`physics::update`). Not once she rests, not while her halves carry her
-    /// ([`keel::Halves`]), never for boats.
+    /// ([`keel::Halves`]), not on the break motion ([`Sinking::broken`]), never for boats.
     pub fn rides_body(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| {
             r.hull.is_some_and(|h| !h.submarine)
-                && r.sinking.is_some_and(|s| s.phase != Phase::Rest)
+                && r.sinking
+                    .is_some_and(|s| s.phase != Phase::Rest && !s.scripted())
         }) && self.keel.halves(id).is_none()
     }
 }
 
 /// Moves a lost unit on: a ship's hulk keeps flooding while the physics moves her body and
 /// rests on the floor or is removed below the removal depth ([`hulk`]); a broken ship's
-/// halves step ([`halves`]); a boat follows her founder motion ([`boat_motion`]).
+/// halves step ([`halves`]); a boat, and a ship broken without hull halves, follow the
+/// scripted motion ([`boat_motion`]).
 pub(super) fn sink_motion(state: &mut SimState, id: UnitId) {
     let i = id.index();
     let Some(mut s) = state.damage.rows[i].sinking else {
         return;
     };
     let ship = state.damage.rows[i].hull.is_some_and(|h| !h.submarine);
-    if !ship {
+    if !ship || s.scripted() {
         boat_motion(state, id, &mut s);
     } else if s.phase != Phase::Rest {
         if state.damage.keel.halves(id).is_some() {

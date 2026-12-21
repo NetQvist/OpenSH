@@ -122,6 +122,15 @@ pub(super) const SEA_WATER: f64 = 1.025;
 /// Founder phase: base and per-tonne duration (s), clamped to [60, 600] s.
 pub(super) const FOUNDER_BASE: f64 = 60.0;
 pub(super) const FOUNDER_PER_TONNE: f64 = 0.02;
+/// A ship broken without hull halves (`Sinking::broken`): she settles to deck awash in
+/// [`BREAK_BASE`] + [`BREAK_SPREAD`] × a seeded share seconds (s; guess, history: one to five
+/// minutes for a broken hull to go under), trimmed by her heavier end to
+/// [`BREAK_TRIM`].0 + .1 × a seeded share degrees (guess).
+pub(super) const BREAK_BASE: f64 = 30.0;
+/// See [`BREAK_BASE`].
+pub(super) const BREAK_SPREAD: f64 = 30.0;
+/// See [`BREAK_BASE`] (degrees).
+pub(super) const BREAK_TRIM: (f64, f64) = (25.0, 20.0);
 /// Plunge: vertical acceleration (m/s²) and terminal sinking speed (m/s).
 pub(super) const PLUNGE_ACCELERATION: f64 = 0.15;
 pub(super) const PLUNGE_SPEED: f64 = 3.0;

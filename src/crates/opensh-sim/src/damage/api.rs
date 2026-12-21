@@ -752,6 +752,14 @@ impl DamageState {
         zones.max(self.flooding(id))
     }
 
+    /// Ship `id`'s list as a share of her deck edge's angle (`Flood::list_share`); `None`
+    /// for a unit without a ship's flooding model.
+    pub fn list_share(&self, id: UnitId) -> Option<f64> {
+        let row = self.rows.get(id.index())?;
+        let m = row.hull?.ship?;
+        Some(row.flood.as_ref()?.list_share(&m))
+    }
+
     /// The fill 0..1 of the engine room that drives `plant` on boat `id`: the diesel room's
     /// for the diesels, the electric room's for the motors (0 for a room the boat lacks, for
     /// ships and for units without a hull).

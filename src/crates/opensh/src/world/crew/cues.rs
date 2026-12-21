@@ -143,8 +143,9 @@ pub struct CueTracker {
     shock: Option<f32>,
     collision: bool,
     outcome: Option<AttackOutcome>,
-    /// Time of each gun mount's last shot (the player's mounts).
-    shots: HashMap<u8, f64>,
+    /// Simulation time of the last jolt counted (a collision or a damaging grounding of the
+    /// boat; at most one per `opensh_present::room_effects::JOLT_REPEAT_S`).
+    last_jolt: Option<f64>,
     /// The contact the bridge watch looks at (the last one gained, until it is lost) and
     /// whether it flies.
     watched: Option<(UnitId, bool)>,
@@ -197,9 +198,17 @@ impl CueTracker {
                 SimEventKind::Damaged { unit, .. } if *unit == me => {
                     self.last_damage = Some(now);
                 }
+                // A collision or a damaging grounding jolts the crew, as in the rooms: at most
+                // once per `JOLT_REPEAT_S` (`opensh_present::room_effects`).
                 SimEventKind::Collision { a, b, .. } if *a == me || *b == me => {
-                    self.collision = true;
-                    hit = Some(50.0);
+                    hit = self.jolt(e.tick.seconds());
+                }
+                SimEventKind::SeabedContact {
+                    unit,
+                    damaged: true,
+                    ..
+                } if *unit == me => {
+                    hit = self.jolt(e.tick.seconds());
                 }
                 SimEventKind::Pinged { target, .. } if *target == me => {
                     self.last_alarm = Some(now);
@@ -226,14 +235,14 @@ impl CueTracker {
                     // A hit in the same batch wins.
                     self.outcome.get_or_insert(AttackOutcome::Failed);
                 }
-                SimEventKind::GunFired { unit, mount, .. } if *unit == me => {
-                    self.shots.insert(*mount, now);
-                }
                 _ => {}
             }
             if let Some(h) = hit {
                 self.shock = Some(self.shock.map_or(h, |s| s.max(h)));
-                if !matches!(e.kind, SimEventKind::Collision { .. }) {
+                if !matches!(
+                    e.kind,
+                    SimEventKind::Collision { .. } | SimEventKind::SeabedContact { .. }
+                ) {
                     self.last_shock = Some(now);
                 }
             }
@@ -287,9 +296,19 @@ impl CueTracker {
         b
     }
 
-    /// Seconds since mount `mount`'s last shot (`None` before the first).
-    pub fn since_shot(&self, mount: u8) -> Option<f32> {
-        self.shots.get(&mount).map(|t| (self.time - t) as f32)
+    /// A jolt at simulation time `at`: sets the collision cue and returns its shock, unless
+    /// one was counted less than `JOLT_REPEAT_S` before.
+    fn jolt(&mut self, at: f64) -> Option<f32> {
+        let repeat = opensh_present::room_effects::JOLT_REPEAT_S;
+        if self
+            .last_jolt
+            .is_some_and(|l| at - l < repeat - 1e-9 && at >= l)
+        {
+            return None;
+        }
+        self.last_jolt = Some(at);
+        self.collision = true;
+        Some(50.0)
     }
 
     /// The boat's state for the graphs.
@@ -354,8 +373,8 @@ impl CueTracker {
 }
 
 /// The reaction clocks as saved (`crew`, `crate::saves::save_crew`): the running time,
-/// the last alarm, charge, damage, torpedo and shock, the boat's torpedoes still running,
-/// the mounts' last shots and the watched contact. A frame's events and the harbour (set
+/// the last alarm, charge, damage, torpedo, shock and jolt, the boat's torpedoes still
+/// running and the watched contact. A frame's events and the harbour (set
 /// again each frame) are not.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -367,7 +386,7 @@ pub struct SavedCues {
     last_torpedo: Option<f64>,
     last_shock: Option<f64>,
     running: Vec<UnitId>,
-    shots: std::collections::BTreeMap<u8, f64>,
+    last_jolt: Option<f64>,
     watched: Option<(UnitId, bool)>,
 }
 
@@ -385,7 +404,7 @@ impl opensh_save::Mirror for CueTracker {
             last_torpedo: self.last_torpedo,
             last_shock: self.last_shock,
             running,
-            shots: self.shots.iter().map(|(m, t)| (*m, *t)).collect(),
+            last_jolt: self.last_jolt,
             watched: self.watched,
         }
     }
@@ -398,7 +417,7 @@ impl opensh_save::Mirror for CueTracker {
         self.last_torpedo = s.last_torpedo;
         self.last_shock = s.last_shock;
         self.running = s.running.into_iter().collect();
-        self.shots = s.shots.into_iter().collect();
+        self.last_jolt = s.last_jolt;
         self.watched = s.watched;
         Ok(())
     }

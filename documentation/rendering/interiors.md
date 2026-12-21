@@ -35,7 +35,9 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Hull: the room turns about its origin (the first fixed eye) with roll (positive heels to
   starboard) and pitch (positive bow up), and the camera's eye rides along: a fixed pivot,
   so the room and its crew stand where the hull puts them wherever the camera is; `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
-  the room sways on screen.
+  the room sways on screen; a camera whose library chain carries a mechanical pendulum
+  follows in full and hangs from it instead, and every camera takes the jolts' kicks
+  (`InteriorCamera::swing`; `game/rendering.md`, "Cameras").
 - Hanging items (`obj_Pendulum`, `InteriorPose`): each a damped pendulum about its node's
   origin, pulled towards the way gravity less the hull's acceleration points in the room.
   Stiffness 9.81 × k / L (L the item's length from its mesh, k drawn from 1 to 2 by its

@@ -71,14 +71,14 @@ fn timeline(seed: u64, class: UnitClass, hits: &[f64], seconds: f64, every: f64)
             under = Some(t);
         }
         if every > 0.0 && k % (every * 20.0) as u64 == 0 {
-            let p = state.damage.posture(target).unwrap();
+            // The body's pose (her flooding, and its posture, go once she is released).
+            let gm = state.damage.posture(target).map_or(f64::NAN, |p| p.gm);
             eprintln!(
-                "{name} t {t:6.0} s  flood {:.2}  sink {:5.2} m  trim {:5.1}  list {:5.1}  GM {:5.2}  {:?}",
+                "{name} t {t:6.0} s  flood {:.2}  sink {:5.2} m  trim {:5.1}  list {:5.1}  GM {gm:5.2}  {:?}",
                 state.damage.flooding(target),
-                p.sinkage,
-                p.trim.to_degrees(),
-                p.list.to_degrees(),
-                p.gm,
+                -b.position.y,
+                b.pitch.to_degrees(),
+                b.roll.to_degrees(),
                 state
                     .damage
                     .compartments(target)

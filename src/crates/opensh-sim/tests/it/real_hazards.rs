@@ -448,7 +448,11 @@ fn point_blank(
     ];
     step(&mut state, &orders, &mut events);
     // Settled at the depth (or on the surface), the damage-control team manned beforehand in
-    // every case so surfaced and dived compare fairly.
+    // every case so surfaced and dived compare fairly; the extra `auto_repair_team` sends it
+    // where it is needed most (without it the team stays idle until sent).
+    state
+        .fidelity
+        .set(opensh_sim::fidelity::Switch::AutoRepairTeam, true);
     run_until(&mut state, &mut events, 300.0, |_, _| false);
     let man = [Order {
         unit: boat,

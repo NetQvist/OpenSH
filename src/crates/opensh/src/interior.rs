@@ -27,6 +27,7 @@ use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room, RoomCollider};
 use opensh_assets::{AssetCache, FEW_MODELS_CACHE_BYTES};
 use opensh_present::room_effects::{ReactionLog, RoomEffects};
+use opensh_present::station_eye::{self, CameraSway, Mount, SwayState};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
     SceneDesc, SceneUpload, UploadedScene,
@@ -160,6 +161,12 @@ pub struct Interiors {
     reaction_log: ReactionLog,
     /// A jolt (collision, hard grounding) was counted since the last [`Self::record`].
     jolt_pending: bool,
+    /// The shown camera's pendulums (`station_eye::room_sway`; a free camera keeps only
+    /// the shock pendulum, *ours*: it flies, it does not hang).
+    room_sway: CameraSway,
+    /// The shown camera's pendulums in motion, stepped on the snapshots' hull poses
+    /// ([`Self::record_motion`]) and pushed by the camera jolts ([`Self::on_events`]).
+    sway: SwayState,
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
@@ -231,6 +238,18 @@ impl Interiors {
             let l = &mut self.rooms[i];
             if let Some(eye) = eye_of(&l.view, camera) {
                 if self.shown != Some(i) || l.camera.eye != eye || self.place != Some(place) {
+                    // Another camera: its own pendulums, starting at rest.
+                    let name = &l.view.interior().eyes[eye].name;
+                    let sway = station_eye::room_sway(vfs, name);
+                    let free = matches!(
+                        place,
+                        Place::RadioFree | Place::TowerFree | Place::CommandFree
+                    );
+                    self.room_sway = CameraSway {
+                        mech: sway.mech.filter(|_| !free),
+                        shock: sway.shock,
+                    };
+                    self.sway.restart();
                     l.camera = if matches!(place, Place::RadioFree | Place::TowerFree) {
                         // From the room's eye point, looking along it.
                         let room = l.view.interior();
@@ -468,7 +487,7 @@ impl Interiors {
     pub fn eye_position(&self) -> Option<glam::Vec3> {
         self.place?;
         let l = self.rooms.get(self.shown?)?;
-        Some(l.view.camera(&l.camera, self.hull).position)
+        Some(l.view.camera(&self.drawn_camera(l), self.hull).position)
     }
 
     /// A room is shown (its frame replaces the world's, [`Self::frame`]).
@@ -503,7 +522,7 @@ impl Interiors {
     pub fn pick(&self, cursor: (f64, f64), size: (u32, u32)) -> Option<crate::room_pick::Hover> {
         self.place?;
         let l = self.rooms.get(self.shown?)?;
-        let camera = l.view.camera(&l.camera, self.hull);
+        let camera = l.view.camera(&self.drawn_camera(l), self.hull);
         let eye = (!l.camera.is_free())
             .then(|| l.view.interior().eyes.get(l.camera.eye).map(|e| e.camera))
             .flatten();
@@ -636,6 +655,9 @@ impl Interiors {
         let Some(p) = snap.player.as_ref() else {
             return;
         };
+        for (jolt, _) in crate::view::camera_jolts(events, snap) {
+            self.sway.jolt(jolt);
+        }
         let r = self.reaction_log.record(snap.tick.seconds(), p, events);
         self.jolt_pending |= r.jolt;
         for l in &mut self.rooms {
@@ -655,12 +677,41 @@ impl Interiors {
 
     /// Records the player's boat's place from the simulation snapshot of game time `time`
     /// (every frame, shown or not; a repeated snapshot is ignored): the rooms' hanging
-    /// items swing with the hull's acceleration (surge, turns, heave).
+    /// items swing with the hull's acceleration (surge, turns, heave), and the shown
+    /// camera's pendulums with the hull's pose (`station_eye::SwayState::advance`; out of
+    /// the rooms they wait at rest).
     pub fn record_motion(&mut self, boat: Option<&UnitView>, time: f64) {
         let Some(b) = boat else { return };
         for l in &mut self.rooms {
             l.view.record_motion(time, b.position, b.heading);
         }
+        if self.place.is_some() {
+            let mount = Mount {
+                at: time,
+                position: b.position,
+                hull: opensh_sim::pose::pose_rotation(b.heading, b.pitch, b.roll).as_dquat(),
+            };
+            self.sway.advance(&self.room_sway, &mount);
+        } else {
+            self.sway.restart();
+        }
+    }
+
+    /// The shown room's camera as drawn: the player's look with the pendulums' swing. A
+    /// camera with a mechanical pendulum rides the hull rigidly and hangs from it (its
+    /// swing holds it against the tilt); the others keep their share of the hull's tilt
+    /// (`InteriorCamera::hull_follow`). The jolts' kicks reach every camera.
+    fn drawn_camera(&self, l: &Loaded) -> InteriorCamera {
+        let mut camera = l.camera;
+        let kick = self.sway.kick_swing();
+        let hull = if self.room_sway.mech.is_some() {
+            camera.hull_follow = 1.0;
+            self.sway.hull_swing()
+        } else {
+            [0.0; 2]
+        };
+        camera.swing = [(hull[0] + kick[0]) as f32, (hull[1] + kick[1]) as f32];
+        camera
     }
 
     /// Takes the voice lines the shown room's crew said (`PlayPhrase`), with their stations
@@ -691,6 +742,7 @@ impl Interiors {
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
         self.hull = hull;
         let dry = self.dry;
+        let camera = self.drawn_camera(self.rooms.get(self.shown?)?);
         let l = self.shown_mut()?;
         let flood = if dry {
             opensh_render::RoomFlood::default()
@@ -701,7 +753,7 @@ impl Interiors {
             &InteriorInput {
                 state,
                 hull,
-                camera: &l.camera,
+                camera: &camera,
                 night,
                 time,
                 // The lamp flicker the room's graphs play (1 without).

@@ -386,6 +386,9 @@ pub struct Renderer {
     underwater_visibility: bool,
     /// A full-screen page hides the main view's 3D scene ([`Renderer::set_world_hidden`]).
     world_hidden: bool,
+    /// The share the main view's 3D picture is darkened toward black
+    /// ([`Renderer::set_screen_fade`]).
+    screen_fade: f32,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
     exposure: ExposureSettings,
     /// The local tone step (`exposure::LocalTone`).
@@ -634,6 +637,7 @@ impl Renderer {
             scene_blur: 0.0,
             underwater_visibility: false,
             world_hidden: false,
+            screen_fade: 0.0,
             exposure: ExposureSettings::default(),
             local_tone: crate::exposure::LocalTone::DEFAULT,
             linear_clamp: create_linear_clamp(device),

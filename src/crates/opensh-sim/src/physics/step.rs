@@ -14,6 +14,9 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
     init_row(row, body, &p.telegraph, p.max_speed(), 0.0);
     if hurt.sinking {
         row.helm.telegraph = EngineOrder::Stop;
+        // The stop holds even for a ship never ordered (`engine::ship_wanted` keeps the
+        // spawn throttle until a first order).
+        row.telegraph_ordered = true;
         row.helm.ordered_speed = None;
         row.helm.ordered_course = None;
         row.rudder_order = 0.0;
@@ -45,7 +48,7 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
     match (hurt.ship, row.waves.response) {
         (Some(load), response) => {
             let arm = response.map_or(0.0, |r| {
-                ship_body::heel_arm(body, &r, p.hull.draught, steady)
+                ship_body::heel_arm(body, &r, p.hull.draught, steady, load.gm)
             });
             let forward = handling
                 .forces
@@ -550,7 +553,7 @@ fn ship_turn(
     let (u, r, delta) = (body.speed, body.turn_rate, row.helm.rudder);
     let mass = steer.mass;
     let push = ship_push(d, row.throttle, p.max_force, u) * mass;
-    let wet = ship_rudder_wet(p, steer, row);
+    let wet = ship_rudder_wet(p, steer, row, body);
     let rudder = rudder_force(steer, u, row.sway, r, delta, push, wet, efficiency);
     let sections = steer.sections();
     let along = if u > 0.0 {
@@ -611,21 +614,28 @@ fn ship_push(d: &SpeedDynamics, r: f64, max_force: f64, v: f64) -> f64 {
 /// A ship's rudder in the water (1) or out of it ([`handling::RUDDER_OUT_OF_WATER`]): its
 /// point, [`handling::RUDDER_DEPTH_SHARE`] of her draught under her waterline at the rudder's
 /// place, against the water the hull meets there (its midship height and slope less the
-/// hull's own wave motion, `waves::WaveView`, as her sections and screws); in the water in a
-/// calm sea and for a hull whose data gives no draught (*ours*: no height to place the
-/// rudder by).
-fn ship_rudder_wet(p: &ShipParams, steer: &HullSteer, row: &Row) -> f64 {
-    rudder_wet_in(&row.waves.view(), steer.place, p.hull.draught)
+/// hull's own wave motion, `waves::WaveView`, as her sections and screws), her hull at her
+/// body's calm heave and trim (a flooded ship trimmed by the bow lifts her rudder, also in a
+/// calm sea) plus that wave motion; in the water for a hull whose data gives no draught
+/// (*ours*: no height to place the rudder by).
+fn ship_rudder_wet(p: &ShipParams, steer: &HullSteer, row: &Row, body: &Body) -> f64 {
+    let calm = (body.position.y, body.pitch);
+    rudder_wet_in(&row.waves.view(), calm, steer.place, p.hull.draught)
 }
 
-/// [`ship_rudder_wet`] for the wave view `view`, the rudder's `place` (m, + forward of
-/// midship) and the hull's `draught` (m).
-fn rudder_wet_in(view: &super::waves::WaveView, place: f64, draught: f64) -> f64 {
-    if !view.active || draught <= 0.0 {
+/// [`ship_rudder_wet`] for the wave view `view`, the body's calm `(heave, pitch)` (m above
+/// the floating line, rad bow up), the rudder's `place` (m, + forward of midship) and the
+/// hull's `draught` (m).
+fn rudder_wet_in(view: &super::waves::WaveView, calm: (f64, f64), place: f64, draught: f64) -> f64 {
+    if draught <= 0.0 {
         return 1.0;
     }
-    let water = view.hull_surface + place * view.slope.tan();
-    let hull = view.pose.heave + place * view.pose.pitch.sin();
+    let (water, wave) = if view.active {
+        (view.hull_surface + place * view.slope.tan(), view.pose)
+    } else {
+        (0.0, super::waves::WavePose::default())
+    };
+    let hull = calm.0 + wave.heave + place * (calm.1 + wave.pitch).sin();
     let depth = handling::RUDDER_DEPTH_SHARE * draught + water - hull;
     if depth > 0.0 {
         1.0
@@ -987,7 +997,8 @@ mod tests {
                 hull_surface: water,
                 slope,
             };
-            assert_eq!(rudder_wet_in(&view, place, draught), 1.0, "{drawn} {slope}");
+            let wet = rudder_wet_in(&view, (0.0, 0.0), place, draught);
+            assert_eq!(wet, 1.0, "{drawn} {slope}");
         }
         // The water falling away under a hull that does not follow it bares the rudder.
         let dry = WaveView {
@@ -998,9 +1009,31 @@ mod tests {
             slope: 0.0,
         };
         assert_eq!(
-            rudder_wet_in(&dry, place, draught),
+            rudder_wet_in(&dry, (0.0, 0.0), place, draught),
             handling::RUDDER_OUT_OF_WATER
         );
-        assert_eq!(rudder_wet_in(&WaveView::default(), place, draught), 1.0);
+        assert_eq!(
+            rudder_wet_in(&WaveView::default(), (0.0, 0.0), place, draught),
+            1.0
+        );
+    }
+
+    /// A flooded ship trimmed by the bow lifts her rudder in a calm sea: 5° by the bow
+    /// raises a rudder 60 m aft by about 5.2 m, more than half a 7.8 m draught; sunk deeper
+    /// as well, it stays in the water.
+    #[test]
+    fn a_ship_trimmed_by_the_bow_bares_her_rudder_in_a_calm_sea() {
+        let (draught, place) = (7.8, -60.0);
+        let calm = WaveView::default();
+        let by_the_bow = -5f64.to_radians();
+        assert_eq!(
+            rudder_wet_in(&calm, (0.0, by_the_bow), place, draught),
+            handling::RUDDER_OUT_OF_WATER
+        );
+        assert_eq!(
+            rudder_wet_in(&calm, (-2.0, by_the_bow), place, draught),
+            1.0
+        );
+        assert_eq!(rudder_wet_in(&calm, (0.0, 0.0), place, draught), 1.0);
     }
 }

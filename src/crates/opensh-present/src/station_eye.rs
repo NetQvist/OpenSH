@@ -422,6 +422,30 @@ pub fn library_sway(scene: &Scene, name: &str) -> Option<CameraSway> {
     Some(cam.sway)
 }
 
+/// The pendulums of a room's camera from the camera library: the chain of the eye named
+/// `eye` (`opensh_assets::interior::Eye::name`, the dummy's name without `_Dummy_Cam_`); a
+/// chain without a shock pendulum borrows the deck gun's (*ours*, as the stations do:
+/// [`StationCameras`]). [`CameraSway::NONE`] when the library is unreadable; only the deck
+/// gun's shock pendulum when it has no such chain.
+pub fn room_sway(vfs: &Vfs, eye: &str) -> CameraSway {
+    let Some(scene) = vfs
+        .read(opensh_assets::interior::CAMERA_LIBRARY)
+        .ok()
+        .and_then(|b| Scene::parse(&b).ok())
+    else {
+        return CameraSway::NONE;
+    };
+    let own = ["_Dummy_Cam_", "Dummy_Cam_"]
+        .iter()
+        .find_map(|prefix| library_sway(&scene, &format!("{prefix}{eye}")))
+        .unwrap_or(CameraSway::NONE);
+    let gun = library_sway(&scene, "_Dummy_Cam_DeckGun").and_then(|s| s.shock);
+    CameraSway {
+        mech: own.mech,
+        shock: own.shock.or(gun),
+    }
+}
+
 fn f(t: &PropertyTree, key: &str) -> Option<f32> {
     t.get(key).and_then(Value::as_f32)
 }

@@ -13,8 +13,7 @@ The setting has three parts:
 - **overrides**: switches set on or off whatever the profile says.
 
 Systems ask `Fidelity::on(Switch)`: the override if there is one, else the profile's default for
-the switch's kind. Each switch's row below names the system that reads it; a switch marked "not
-yet wired" changes nothing yet: the behaviour it names runs whatever the setting says. The
+the switch's kind. Each switch's row below names the system that reads it. The
 escort doctrine is read by the escorts (below).
 
 Units never damage or sink themselves, stall or loop in any setting: such behaviour is never

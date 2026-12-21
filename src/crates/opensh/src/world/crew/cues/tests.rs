@@ -53,7 +53,7 @@ fn reaction_clocks_round_trip() {
     t.last_shock = Some(31.0);
     t.running.insert(UnitId(7));
     t.running.insert(UnitId(3));
-    t.shots.insert(1, 38.0);
+    t.last_jolt = Some(38.0);
     t.watched = Some((UnitId(9), true));
     let saved = opensh_save::to_value(&t);
     let mut back = CueTracker::new();
@@ -64,7 +64,7 @@ fn reaction_clocks_round_trip() {
     assert_eq!(back.last_damage, None);
     assert_eq!(back.last_shock, t.last_shock);
     assert_eq!(back.running, t.running);
-    assert_eq!(back.shots, t.shots);
+    assert_eq!(back.last_jolt, t.last_jolt);
     assert_eq!(back.watched, t.watched);
     // The crew is still alarmed after the load.
     assert_eq!(back.state(false, false), t.state(false, false));
@@ -209,4 +209,34 @@ fn charges_shake_then_the_state_decays() {
         Some((me, at)),
     );
     assert_eq!(t.state(false, false), BoatState::Stalker);
+}
+
+#[test]
+fn collisions_and_hard_groundings_jolt_at_most_once_per_repeat() {
+    let at = |s: f64, kind| SimEvent {
+        tick: opensh_sim::Tick::from_seconds(s),
+        kind,
+    };
+    let me = Some((UnitId(0), DVec3::ZERO));
+    let bump = || SimEventKind::Collision {
+        a: UnitId(0),
+        b: UnitId(4),
+        speed: 2.0,
+    };
+    let ground = |damaged| SimEventKind::SeabedContact {
+        unit: UnitId(0),
+        speed: 1.0,
+        damaged,
+    };
+    let mut t = CueTracker::new();
+    t.on_events(&[at(10.0, bump()), at(11.0, bump())], me);
+    assert!(std::mem::take(&mut t.collision));
+    assert_eq!(t.last_jolt, Some(10.0));
+    // Within the repeat time nothing new; a soft touch of the floor never jolts.
+    t.on_events(&[at(12.0, ground(true)), at(14.0, ground(false))], me);
+    assert!(!t.collision);
+    // A damaging grounding after it jolts.
+    t.on_events(&[at(13.5, ground(true))], me);
+    assert!(t.collision);
+    assert_eq!(t.last_jolt, Some(13.5));
 }

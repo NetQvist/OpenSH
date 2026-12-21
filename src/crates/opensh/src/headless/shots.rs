@@ -132,7 +132,7 @@ pub(super) fn screenshot(
         (poses.as_slice(), &frame, time),
         (w, h),
     );
-    set_view_filters(&mut renderer, &view, &snap, args.height, world_hidden);
+    set_view_filters(&mut renderer, &view, &snap, args.height, world_hidden, time);
     let land_instances = land_instances(&scene, &frame);
     let still = Still::of(&scene.compose(&mut renderer, &input, built));
     log_scene(&scene, &still);

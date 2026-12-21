@@ -195,7 +195,8 @@ Point-blank survey (`real_hazards_slow_point_blank_survey`: a mine hit is a
 depth charge at point-blank range): each set's ship charge (170–230) and mine at the boat's
 centre, surfaced and at 25 / 60 m, seeds 1–4, 20 min, with the zones' flooding rule, the
 per-compartment spread and no depth factor; the damage-control team is manned before the
-blast in every case (so surfaced and dived compare fairly). Holding the
+blast in every case (so surfaced and dived compare fairly) and sent where it is needed most
+(the extra `auto_repair_team`, on in the test). Holding the
 depth after the hit loses the boat in every set and case (the damage water makes it heavy
 and it sinks past the crush depth the damage has lowered). Hit dived, then surfacing at
 standard speed: one mine or charge is survived in OAE and GWX (0/4 lost) and in stock 0–1/4

@@ -270,9 +270,15 @@
     from (*reference*). A push adds push × 1/30 rad/s to the swing (*our reading*). In the
     three sets' libraries the mechanical pendulum sits only on the room cameras (fore,
     aft, radio room, conning tower, its periscope station; OAE and GWX also the free
-    command room camera), which the interior view does not swing yet; the bridge, UZO,
-    binocular and periscope chains carry none, so those views ride rigidly with the hull
-    (`RotSpring` on the bridge chain is not read). The gun chains carry a shock pendulum
+    command room camera); the bridge, UZO, binocular and periscope chains carry none, so
+    those views ride rigidly with the hull (`RotSpring` on the bridge chain is not read).
+    In the rooms (`interior::Interiors`) the shown eye's chain is read by its library name
+    (`station_eye::room_sway`): with a mechanical pendulum the room camera rides the hull
+    rigidly and hangs from it, its swing holding it against the tilt; without one it keeps
+    its share of the hull's tilt (`InteriorCamera::hull_follow`, 0.3, *ours*); a free
+    camera keeps only the shock pendulum (*ours*: it flies, it does not hang). The room's
+    pendulums step on the snapshots' hull poses and take the same jolts as the outside
+    views (`view::camera_jolts`), applied as `InteriorCamera::swing`. The gun chains carry a shock pendulum
     (stock deck gun and sight: `Elasticity` 50, `Dumper` 0.9, `MaxAngle` 45°, `Coef` 0.2;
     2 cm: 35, 0.95, 15°, 0.2; 3.7 cm: 45, 1, 45°, 0.03); a camera without one borrows the
     deck gun's (*ours*: a near blast kicks every station). A blast is near by the
@@ -286,9 +292,11 @@
     black (*reference*), down over 0.15 s and back over 1.5 s, as deep as 0.8 × the blast's
     closeness (1 at the boat, 0 at the edge of the near range; the times and depth
     *guess*), the deepest of the blasts; the compression drop is the attention rule for
-    explosions within 2 km (`simulation/attention.md`). The window does not call
-    `View::on_events`, `View::advance_sway` or `View::screen_fade` yet, and the renderer
-    has no fade input: without them the views ride rigidly with the hull and nothing
-    kicks or fades.
+    explosions within 2 km (`simulation/attention.md`). The window feeds every batch of
+    events to `View::on_events`, advances the pendulums once a frame before the view's
+    frame (`View::advance_sway`) and gives the fade to the renderer
+    (`scene::set_view_filters`, `Renderer::set_screen_fade`): the main view's 3D picture
+    is darkened toward black before the interface and overlay are laid over it, so the
+    interface stays readable (*ours*).
 
 Effects, sinking ships, gunfire and air combat, star shells and hedgehogs: `rendering-effects.md`.

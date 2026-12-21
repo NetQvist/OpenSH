@@ -313,8 +313,10 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
 8. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
    × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit, without the fit's constant term, which cut every input below about 0.0035 to black: night hulls and the twilight sky vanished), written to an sRGB target. One pipeline per output format,
-   created on first use. After the tone curve it composites the 2D interface layer
-   (premultiplied "over", see "2D interface"), then the debug overlay.
+   created on first use. After the tone curve the main view's picture is darkened toward
+   black by the screen fade (`Renderer::set_screen_fade`, a near blast's,
+   `game/rendering.md`), then it composites the 2D interface layer (premultiplied "over",
+   see "2D interface") and the debug overlay, which the fade leaves alone.
 9. **Temporal pass** (`temporal.md`): only with TAA or upscaling. Blends the tonemapped
    source with the reprojected history at the output size. Its motion vectors (from the
    depth buffer for the camera, the sea's waves, the moved or morphed instances) and the

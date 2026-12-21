@@ -7,7 +7,7 @@ use crate::fidelity::Switch;
 
 /// Reactions to the tick's events (after weapons and the depth charges; the tick's events
 /// start at `events[first]`): every torpedo hit on a member is counted (the convoy's alarm
-/// window, `drive::alerted`); the lead passes on from a leader sunk or gone
+/// window, `drive::alerted`); the lead passes on from a leader sunk, damaged or gone
 /// ([`pass_lead`]); once a second members farther than [`LEAVE_DISTANCE`] from the leader
 /// leave ([`leave`]). With `convoy_emergency_turns` a hit turns the convoy away
 /// ([`ConvoyConfig::emergency_turn`]); with `convoy_scatter` the convoy scatters
@@ -17,10 +17,10 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let cfg = state.convoy.config;
     let turns = state.fidelity.on(Switch::ConvoyEmergencyTurns);
     {
-        let units = &state.units;
+        let (units, damage) = (&state.units, &state.damage);
         for c in &mut state.convoy.convoys {
             if c.reaction != Reaction::Scattered && !c.members.is_empty() {
-                pass_lead(c, |u| units.get(u.index()).is_some_and(|i| i.alive));
+                pass_lead(c, |u| may_lead(units, damage, u));
             }
         }
     }
@@ -92,14 +92,18 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
 }
 
 /// The live members of convoy `ci` keeping station farther than [`LEAVE_DISTANCE`] from
-/// its leader (horizontally; none while the leader is not a live member on station).
+/// its leader (horizontally; none while the leader is not a live member on station, or
+/// while she hunts). An escort the escort AI steers (a hunt, `asw::AswState::controls`)
+/// is not keeping station and is judged once she is back on patrol (*ours*: she hunts
+/// until satisfied and then returns to the convoy).
 pub(super) fn too_far(state: &SimState, ci: usize) -> Vec<UnitId> {
     let c = &state.convoy.convoys[ci];
     let alive = |u: UnitId| state.units.get(u.index()).is_some_and(|i| i.alive);
+    let hunting = |m: &Member| m.hunted || state.asw.controls(m.unit);
     let leads = c
         .members
         .iter()
-        .any(|m| m.unit == c.leader && m.state == MemberState::OnStation);
+        .any(|m| m.unit == c.leader && m.state == MemberState::OnStation && !hunting(m));
     if c.reaction == Reaction::Scattered || !leads || !alive(c.leader) {
         return Vec::new();
     }
@@ -107,6 +111,7 @@ pub(super) fn too_far(state: &SimState, ci: usize) -> Vec<UnitId> {
     c.members
         .iter()
         .filter(|m| m.state == MemberState::OnStation && m.unit != c.leader && alive(m.unit))
+        .filter(|m| !hunting(m))
         .filter(|m| (flat(state.bodies[m.unit.index()].position) - at).length() > LEAVE_DISTANCE)
         .map(|m| m.unit)
         .collect()

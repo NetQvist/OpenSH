@@ -607,8 +607,9 @@ impl Pilot {
         // about a day on the surface).
         self.relieve(&mut orders, &snap, now);
         // Water coming in (a hole from a collision or a hit): the damage-control team to
-        // help the rooms' own men clear it (twoteam/damage_control_spec_two_team.md 5.4,
-        // 5.5 (A); a room's men alone may not keep up, an empty room repairs nothing).
+        // help the rooms' own men clear it (the extra `auto_repair_team`, on in the soak,
+        // sends it to the room; a room's men alone may not keep up, an empty room repairs
+        // nothing).
         if flooding > TEAM_FLOODING && now - self.team_at > RELIEVE_EVERY_S {
             orders.push("crew man damage-control".into());
             self.team_at = now;
@@ -1309,6 +1310,13 @@ fn session_of(
         &profile.settings,
         &limits,
     ));
+    // The bot mans the damage-control team when water comes in but cannot tell which room
+    // floods: the extra sends the manned team where it is needed most (without it the
+    // team stays idle until sent, `documentation/simulation/damage-control.md`).
+    scenario
+        .state
+        .fidelity
+        .set(opensh_sim::fidelity::Switch::AutoRepairTeam, true);
     let mut session = Session::new(scenario).unwrap();
     session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;

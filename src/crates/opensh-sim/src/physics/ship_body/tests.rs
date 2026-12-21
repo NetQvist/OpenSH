@@ -204,8 +204,9 @@ fn a_hull_heavier_than_her_reserve_goes_down() {
     );
 }
 
-/// The righting lever is the wall-sided one up to the deck edge, vanishes past it and
-/// rolls her over beyond; a hull heeled far past it by her water capsizes and lies keel up.
+/// The righting lever is the wall-sided one up to the static model's capsize angle (the
+/// deck edge and [`VANISHING_MARGIN`]) and rolls her over beyond; a hull heeled far past it
+/// by her water capsizes and lies keel up.
 #[test]
 fn past_the_deck_edge_she_capsizes() {
     let (gm, bm, f, b): (f64, f64, f64, f64) = (1.0, 4.0, 3.0, 20.0);
@@ -220,7 +221,10 @@ fn past_the_deck_edge_she_capsizes() {
         righting_lever(gm, bm, f, b, -small),
         -righting_lever(gm, bm, f, b, small)
     );
-    assert!(righting_lever(gm, bm, f, b, edge + VANISHING_MARGIN).abs() < 1e-12);
+    let wall = |x: f64| x.sin() * (gm + 0.5 * bm * x.tan().powi(2));
+    let vanish = edge + VANISHING_MARGIN;
+    assert!((righting_lever(gm, bm, f, b, vanish) - wall(vanish)).abs() < 1e-12);
+    assert!(righting_lever(gm, bm, f, b, vanish + 1e-6).abs() < 1e-5);
     assert!(righting_lever(gm, bm, f, b, edge + 2.0 * VANISHING_MARGIN) < 0.0);
     assert!(righting_lever(gm, bm, f, b, std::f64::consts::PI).abs() < 1e-9);
     // A small, tender hull with heavy water off to one side rolls over.
@@ -255,4 +259,30 @@ fn a_piece_floats_on_four_samples() {
     let mut s = BodyMotion::default();
     step(&p, &BodyForces::intact(m.gm), &mut s, crate::time::DT);
     assert_eq!(s, BodyMotion::default());
+}
+
+/// A turn's heeling lever is capped at her effective metacentric height: a flooded ship
+/// with little GM left heels no further than 20° in her steady turn.
+#[test]
+fn a_flooded_ships_turn_heel_is_capped_at_her_effective_gm() {
+    let hull = HullResponse {
+        length: 140.0,
+        beam: 19.5,
+        periods: [8.0, 8.0, 14.0],
+        gm: 1.5,
+        kg: 8.0,
+    };
+    let body = crate::state::Body {
+        speed: 8.0,
+        turn_rate: -0.03,
+        ..crate::state::Body::default()
+    };
+    let intact = heel_arm(&body, &hull, 7.8, -0.03, hull.gm);
+    let flooded = heel_arm(&body, &hull, 7.8, -0.03, 0.1);
+    let most = |gm: f64| gm * model::MAX_SHIP_HEEL.tan();
+    assert!(intact.abs() <= most(1.5) + 1e-12);
+    assert!((flooded.abs() - most(0.1)).abs() < 1e-12, "{flooded}");
+    assert!(flooded.abs() < intact.abs());
+    // Steady, tan φ = lever / GM: never past the cap's 20°.
+    assert!((flooded.abs() / 0.1).atan() <= model::MAX_SHIP_HEEL + 1e-9);
 }

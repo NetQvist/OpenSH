@@ -69,7 +69,11 @@ watch", below). Faces follow the graph's `FacialChangeSet` /
 loudness. Gun crews have no graph: their `ExtAnimCtl` clip on the socket (`POS_88_vert`,
 `POS_AA_oriz`, ...) is set by the gun's elevation or bearing; an elevation-driven clip
 jolts up by 0.5° times the share of the barrel's recoil still to run after each round
-(`world::guns::CREW_KICK_DEGREES`, *reference*; `rendering/moving-parts.md`, "Gun mounts").
+(`world::guns::CREW_KICK_DEGREES`, *reference*; `rendering/moving-parts.md`, "Gun mounts"),
+the tower gun crews' clips as well (`animation.md`, "Tower gun crews"). A collision of the
+boat or a grounding that did damage gives the bridge and gun crews their collision cue (the
+stumble), at most once per 3 s (`room_effects::JOLT_REPEAT_S`, as the rooms' crews:
+`interiors.md`, "Damage reactions").
 
 **Reload clip.** The loader's `…_fire` clip plays once from its start, at speed 1, when his
 gun's reload ends, and then stays at its end: the gun's `anm_reload` (*data*, `wpn_Cannon`)

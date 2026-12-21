@@ -183,12 +183,17 @@ impl InteriorView {
         }
         let look = Quat::from_rotation_y(camera.yaw) * base * Quat::from_rotation_x(camera.pitch);
         let follow = Quat::IDENTITY.slerp(hull.rotation(), camera.hull_follow.clamp(0.0, 1.0));
+        let swing = HullAttitude {
+            pitch: camera.swing[0],
+            roll: camera.swing[1],
+        }
+        .rotation();
         let zoom = camera
             .zoom
             .clamp(InteriorCamera::MIN_ZOOM, InteriorCamera::MAX_ZOOM);
         Camera {
             position: Self::room_to_world(hull).transform_point3(position),
-            rotation: (follow * look).normalize(),
+            rotation: (follow * swing * look).normalize(),
             fov_y: 2.0 * ((fov_y * 0.5).tan() / zoom).atan(),
             near: self.look.near,
             far: self.look.far,

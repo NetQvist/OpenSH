@@ -174,6 +174,17 @@ impl Renderer {
         self.scene_blur = radius.max(0.0);
     }
 
+    /// Darkens the main view's 3D picture toward black by this share (0 = none, 1 = black;
+    /// clamped), under the interface layer and overlay: the fade of a near blast. Set it
+    /// every frame.
+    pub fn set_screen_fade(&mut self, share: f32) {
+        self.screen_fade = if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
     /// Ease very dark water in the main view, leaving the meter and secondary views alone.
     pub fn set_underwater_visibility(&mut self, enabled: bool) {
         self.underwater_visibility = enabled;

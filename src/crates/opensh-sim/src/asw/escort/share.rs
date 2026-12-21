@@ -327,22 +327,15 @@ pub(super) fn group_of(state: &SimState, id: UnitId) -> Group {
         .map_or(Group::Alone(id), Group::Convoy)
 }
 
-/// The leader of a group (a unit alone leads itself): a convoy's guide, unless she is
-/// damaged (8.2 (A), `DamageState::ship_damaged`): then she has handed the lead to the
-/// first live member of the convoy that is not (in member order; *ours*), none when all
-/// are.
+/// The leader of a group (a unit alone leads itself): a convoy's leader, unless she is
+/// damaged (`DamageState::ship_damaged`): then the member who takes her lead by the
+/// convoy's own handover rule (`convoy::ConvoyState::acting_leader`), none when all on
+/// station are damaged.
 fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
     match g {
-        Group::Convoy(c) => {
-            let leads = |u: UnitId| {
-                state.units.get(u.index()).is_some_and(|i| i.alive) && !state.damage.ship_damaged(u)
-            };
-            let guide = state.convoy.leader(c)?;
-            if leads(guide) {
-                return Some(guide);
-            }
-            state.convoy.members(c).into_iter().find(|&u| leads(u))
-        }
+        Group::Convoy(c) => state.convoy.acting_leader(c, |u| {
+            crate::convoy::may_lead(&state.units, &state.damage, u)
+        }),
         Group::Alone(u) => Some(u),
     }
 }

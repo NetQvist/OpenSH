@@ -80,7 +80,8 @@ its evidence level.
   screen `ESCORT_SCREEN_M` = 3 km outside the columns, the first one ahead. Groups without
   non-escorts put their escorts in the columns.
   In the mission these offsets become the members' stations: the sim's `convoy` module
-  keeps the group in formation, zig-zags, turns and scatters it
+  keeps the group in formation, zig-zags and wheels it (emergency turns and scatter only with
+  OpenSH's `convoy_emergency_turns` / `convoy_scatter`, off in Faithful)
   (`documentation/simulation/convoys.md`, "Convoys"; real-data test `tests/it/real_convoy.rs`).
 - Aircraft groups (`Category=1`, OAE 74 / GWX 116 templates; heights 100..1500 m) are
   returned like ships with `GroupCategory::Air`, and the patrol streams them in like sea

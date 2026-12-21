@@ -224,7 +224,8 @@ pub(super) fn flood_zones(
 /// in her rooms is weight the physics carries, [`DamageState::loads`], never a loss of its
 /// own). A lost ship opens to the sea ([`ship::Flood::open_lost`]) and goes down on her own
 /// body ([`Sinking::on_body`]); one broken with hull halves splits into them
-/// ([`super::keel::Halves::split`]).
+/// ([`super::keel::Halves::split`]), one broken without them follows the break motion
+/// ([`Sinking::broken`]).
 pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
@@ -290,22 +291,25 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
         .seabed
         .depth_at(body.position.x, body.position.z)
         .map(|f| keel - f);
-    row.sinking = Some(match hull.ship {
-        Some(m) => {
-            if let (LossMode::Break, Some(break_z)) = (mode, sections) {
-                // Model z runs aft: the seam lies −z forward of the reference point.
-                let halves = super::keel::Halves::split(
-                    &m,
-                    -break_z,
-                    hull.hit_points,
-                    body.speed,
-                    body_motion(&body),
-                );
-                state.damage.keel.split(id, halves);
-            }
+    row.sinking = Some(match (hull.ship, mode, sections) {
+        (Some(m), LossMode::Break, Some(break_z)) => {
+            // Model z runs aft: the seam lies −z forward of the reference point.
+            let halves = super::keel::Halves::split(
+                &m,
+                -break_z,
+                hull.hit_points,
+                body.speed,
+                body_motion(&body),
+            );
+            state.damage.keel.split(id, halves);
             Sinking::on_body(state.tick, &body, on_floor)
         }
-        None => Sinking::start(state.seed, state.tick, id, &hull.dims, &body, on_floor),
+        // Broken in two with no halves in her model: the break motion.
+        (Some(_), LossMode::Break, None) => {
+            Sinking::broken(state.seed, state.tick, id, &hull.dims, &body, on_floor)
+        }
+        (Some(_), ..) => Sinking::on_body(state.tick, &body, on_floor),
+        (None, ..) => Sinking::start(state.seed, state.tick, id, &hull.dims, &body, on_floor),
     });
     state.units[i].alive = false;
     events.push(SimEvent {
