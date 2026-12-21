@@ -728,8 +728,8 @@ impl Crew {
 
     /// The boat surfaced: the men moved to the electric room go back to the diesels
     /// *(guess: the manual names the dive move only; without the return the diesels would
-    /// stay unmanned)*, and a watch goes up from the quarters if the bridge is empty
-    /// (manual).
+    /// stay unmanned)*, and if the bridge is empty the watch officer goes up to it first,
+    /// then a watch from the quarters (manual), in every data set.
     fn on_surface(&mut self) {
         for i in std::mem::take(&mut self.engine_moved) {
             let m = &self.members[usize::from(i)];
@@ -946,3 +946,63 @@ impl Crew {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod surfacing_tests {
+    use super::*;
+    use crate::crew::{BoatLayout, CrewMember, CrewRules, CrewType, Post, RankParams};
+
+    /// Stock rules (the defaults): a bridge with one place, six seamen and then the watch
+    /// officer in the bow quarters, in roster order.
+    fn crew() -> Crew {
+        let rank = RankParams::default();
+        let rules = CrewRules {
+            ranks: vec![rank],
+            ..CrewRules::default()
+        };
+        let mut capacity = [6; COMPARTMENTS];
+        capacity[Compartment::Bridge.id()] = 1;
+        capacity[Compartment::BowQuarters.id()] = 10;
+        let layout = BoatLayout {
+            type_index: 1,
+            label: "test".into(),
+            capacity,
+            labels: Vec::new(),
+        };
+        let mut crew = Crew::new(rules, layout, Vec::new());
+        for _ in 0..6 {
+            let mut m = CrewMember::new("s", CrewType::Sailor, 0, &rank);
+            m.compartment = Some(Compartment::BowQuarters);
+            crew.members.push(m);
+        }
+        let mut wo = CrewMember::new("wo", CrewType::Officer, 0, &rank);
+        wo.post = Post::Watch.index().unwrap();
+        wo.compartment = Some(Compartment::BowQuarters);
+        crew.members.push(wo);
+        crew.recompute();
+        crew
+    }
+
+    #[test]
+    fn the_watch_officer_reaches_the_bridge_first_on_surfacing() {
+        let mut crew = crew();
+        let dived = Env::default();
+        let up = Env {
+            surfaced: true,
+            ..Env::default()
+        };
+        crew.tick(&dived, UnitId(0), &[]);
+        assert_eq!(crew.status(Compartment::Bridge).men, 0);
+        crew.tick(&up, UnitId(0), &[]);
+        // The bridge's one place is his, although six men stand before him on the roster.
+        assert_eq!(crew.members_in(Compartment::Bridge), vec![6]);
+        // A wounded watch officer stays below: a watch goes up instead.
+        let mut crew = self::crew();
+        crew.members[6].health = Health::Wounded;
+        crew.tick(&dived, UnitId(0), &[]);
+        crew.tick(&up, UnitId(0), &[]);
+        let up_there = crew.members_in(Compartment::Bridge);
+        assert_eq!(up_there.len(), 1);
+        assert_ne!(up_there, vec![6]);
+    }
+}

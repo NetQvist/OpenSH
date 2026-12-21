@@ -1,7 +1,7 @@
 //! The breathing-air model of each data set on the real data (`opensh::profile::air_model`,
 //! `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Breathing air"):
 //! stock's fixed 36 hours for the Type VII, the OAE and GWX oxygen timelines (renewable air
-//! to 17 %, then the bottles, by the men aboard over the type's reference crew) for the
+//! to 17.5 %, then the bottles, by the healthy men aboard over the type's reference crew) for the
 //! data's Type VIIC with its roster crew (twoteam/crew_spec_two_team.md 7.7 (A)). `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots against `src/`). Run with
 //! `cargo test -p opensh --release --test real_supplies -- --ignored --nocapture`.
@@ -61,7 +61,7 @@ fn hour_dived(vfs: &Vfs, model: AirModel, start: Atmosphere) -> (Atmosphere, f64
     let men = s.crew.get(id).map_or(PACK_REFERENCE_CREW[VII], |c| {
         c.members
             .iter()
-            .filter(|m| m.alive() && m.compartment.is_some())
+            .filter(|m| m.health == opensh_sim::crew::Health::Healthy && m.compartment.is_some())
             .count() as f64
     });
     s.physics.set_crew_orders(false);
@@ -107,7 +107,7 @@ fn check(var: &str, expected: ProfileId) {
             } else {
                 (2.0, 2.5)
             };
-            let to17 = (O2_NORMAL - O2_BOTTLED) / (O2_NORMAL - a.oxygen);
+            let to_end = (O2_NORMAL - O2_BOTTLED) / (O2_NORMAL - a.oxygen);
             let (b, _) = hour_dived(
                 &vfs,
                 model,
@@ -117,10 +117,16 @@ fn check(var: &str, expected: ProfileId) {
                 },
             );
             let bottles = 1.0 / (1.0 - b.bottled);
-            println!("{var}: {men} men, 17 % after {to17:.1} h, then bottles {bottles:.1} h");
-            let want17 = PACK_RENEWABLE_HOURS[VII] * renewable / crew;
+            println!(
+                "{var}: {men} men, {O2_BOTTLED} % after {to_end:.1} h, then bottles {bottles:.1} h"
+            );
+            assert_eq!(O2_BOTTLED, 17.5);
+            let want_end = PACK_RENEWABLE_HOURS[VII] * renewable / crew;
             let want_bottles = PACK_BOTTLED_HOURS[VII] * bottled / crew;
-            assert!((to17 - want17).abs() < 0.01 * want17, "{to17} vs {want17}");
+            assert!(
+                (to_end - want_end).abs() < 0.01 * want_end,
+                "{to_end} vs {want_end}"
+            );
             assert!(
                 (bottles - want_bottles).abs() < 0.01 * want_bottles,
                 "{bottles} vs {want_bottles}"

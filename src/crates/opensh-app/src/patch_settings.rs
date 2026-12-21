@@ -9,6 +9,11 @@ use opensh_vfs::Vfs;
 /// Virtual path of the file.
 pub const PATCH_SETTINGS_FILE: &str = "hsie.ini";
 
+/// The first days (`YYYYMMDD`) of the second and third failure periods (`Val4`/`Val7` and
+/// `Val5`/`Val8`): 15 June 1940 and 15 June 1942. *Reference* (the file holds only the
+/// rates).
+pub const FAILURE_PERIOD_STARTS: [u32; 2] = [19400615, 19420615];
+
 /// Impact and magnetic pistol failure rates (0..1) of one period.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FailureRates {
@@ -39,9 +44,9 @@ pub struct PatchSettings {
     pub repair_factor: Option<f64>,
     /// `Val2`: factor on the visibility at night (0.75 = 25 % less).
     pub night_visibility: Option<f64>,
-    /// `Val3`, `Val4`, `Val5` / `Val6`, `Val7`, `Val8`: failure rates until June 1940,
-    /// from June 1940 to June 1942 and after June 1942 (for a torpedo set to a depth of
-    /// 0.4 x the wind speed or deeper).
+    /// `Val3`, `Val4`, `Val5` / `Val6`, `Val7`, `Val8`: failure rates before 15 June 1940,
+    /// from 15 June 1940 and from 15 June 1942 on (for a torpedo set to a depth of 0.4 x the
+    /// wind speed or deeper).
     pub failure_rates: Option<[FailureRates; 3]>,
     /// `Val9..Val16`: diesel damage.
     pub diesel_damage: Option<DieselDamage>,
@@ -116,13 +121,14 @@ impl PatchSettings {
     }
 
     /// The failure rates as `FailurePeriods` entries: (first date `YYYYMMDD`, impact,
-    /// magnetic). "Until June" is read as "from the next July on".
+    /// magnetic). The periods change on [`FAILURE_PERIOD_STARTS`].
     pub fn failure_periods(&self) -> Option<[(u32, f64, f64); 3]> {
         let r = self.failure_rates?;
+        let [second, third] = FAILURE_PERIOD_STARTS;
         Some([
             (0, r[0].impact, r[0].magnetic),
-            (19400701, r[1].impact, r[1].magnetic),
-            (19420701, r[2].impact, r[2].magnetic),
+            (second, r[1].impact, r[1].magnetic),
+            (third, r[2].impact, r[2].magnetic),
         ])
     }
 }
@@ -143,7 +149,23 @@ mod tests {
         assert_eq!(h.diesel_damage, None);
         let p = h.failure_periods().unwrap();
         assert_eq!(p[0], (0, 0.20, 0.35));
-        assert_eq!(p[2], (19420701, 0.05, 0.10));
+        assert_eq!(p[1], (19400615, 0.10, 0.20));
+        assert_eq!(p[2], (19420615, 0.05, 0.10));
+    }
+
+    #[test]
+    fn the_period_changes_on_15_june() {
+        let h = PatchSettings::parse(
+            b"[x]\nVal3=0.20\nVal4=0.10\nVal5=0.05\nVal6=0.35\nVal7=0.20\nVal8=0.10\n",
+        );
+        let p = h.failure_periods().unwrap();
+        // The period in force on a date: the last one begun by then.
+        let on = |date: u32| p.iter().rev().find(|e| date >= e.0).unwrap().1;
+        assert_eq!(on(19400614), 0.20);
+        assert_eq!(on(19400615), 0.10);
+        assert_eq!(on(19400616), 0.10);
+        assert_eq!(on(19420614), 0.10);
+        assert_eq!(on(19420616), 0.05);
     }
 
     #[test]

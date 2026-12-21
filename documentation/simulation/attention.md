@@ -27,7 +27,20 @@ such file; the keys read as the highest compression per situation, Likely).
 | `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 1, critical or not |
 | `DieselOverload` | one of the player's diesels fails from running hard (`SimEventKind::DieselOverloadFailure`, every failure, destroying or not; only with the diesel overload rule on) | 1 |
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
-| `FogChanged { fog }` | fog sets in or lifts at a weather change (`SimEventKind::FogChanged`, `weather`); only with a data set's `AttentionCaps::fog_change`, and with `fog_change_near_surface` only at periscope depth or shallower | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` OAE) |
+| `FogChanged { fog }` | only with a data set's `AttentionCaps::fog_change`. With `fog_change_near_surface` (both packs): the watch's fog warning (below); without it: fog sets in or lifts at any weather change, at any depth (`SimEventKind::FogChanged`, `weather`) | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface`) |
+| `BottlesOpened` | the player's boat opens her oxygen bottles (`SimEventKind::BottlesOpened`, the packs' air model, `supplies.md`), once per opening | 1 *(reference)* |
+
+**Fog warning.** At a weather change that moves the weather level (`SimEventKind::
+WeatherLevelChanged { from, to }`, `weather`: natural and forced changes, none while the weather is
+held) into or out of the heaviest fog, level 3 (`HEAVIEST_FOG_LEVEL`; *data*: the sky scene's
+fog table `EnvSim.FogDistances[]` has its shortest fog ends in the fourth entry in stock,
+OAE and GWX), `attention::update` gives each player boat whose keel is shallower than her
+type's depth + 2 m (`FOG_WARNING_MARGIN`, *reference*; the type depths
+`Tuning::pack_type_depth`, profile `[SENSORS] PackTypeDepth`: II 12, VII 13, IX 13.6, XXI 16 m,
+*reference*, so 14 / 15 / 15.6 / 18 m; the type the crew layout's) the watch's warning
+`SimEventKind::FogWarning { unit, setting_in }`, and the compression cut above with it.
+Changes between the lighter levels, deeper boats and sets without type depths (stock) give
+neither. `FogChanged` itself is still emitted for its other readers.
 
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
 compression the player just chose for a long leg); proximity of units the player has not
@@ -54,7 +67,9 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 `CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule
 makes a run depend on its compression, by the data set's design.
 To measure: which events drop compression, to which level, and whether the
-level is held while the situation lasts. Tests: `tests/it/attention.rs`.
+level is held while the situation lasts. Tests: `tests/it/attention.rs` (the fog warning only
+for level 3 and only shallower than 15 m on a VII, a forced change into and out of level 3
+warning a surfaced boat), `tests/it/supplies.rs` (the bottles' drop to ×1 once).
 
 ## Game-side triggers
 

@@ -201,7 +201,9 @@ is refused with `cannot restore the save: ...`.
 **Re-made at load.** Two states a loaded game starts afresh on purpose
 (they are saved all the same, for a load in step, below). The sweeping beams of the watches, hydrophones and sonars start at
 their first sector (AI), and the player boat's
-crush-depth spread is drawn again from the save time. One step holds them, `SimState::apply_load_resets`: `opensh_sim::save::restore`
+crush-depth spread is drawn again from the save time. With the packs' type depths the player's
+radar is switched off at the first tick (`simulation/sensors-radar.md`, Type depth and loads;
+a load in step leaves it as saved). One step holds them, `SimState::apply_load_resets`: `opensh_sim::save::restore`
 calls it last (the beams back to the start, the spread drawn again at the next tick). The
 save, soak and replay determinism checks (`real_save_*`, `real_saves_*`,
 `real_collision_save_round_trip_and_determinism`, `tools/soak.py`) apply it to the

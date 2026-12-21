@@ -585,3 +585,82 @@ fn radar_receiver_and_decoys_round_trip_through_the_save() {
     assert!(fresh.radar.holds(boat, other) && fresh.radar.is_on(boat));
     assert_eq!(fresh.decoys.decoys().len(), 1);
 }
+
+/// The packs' depths by boat type (II, VII, IX, XXI; the profiles' `[SENSORS]
+/// PackTypeDepth`).
+const PACK_TYPE_DEPTH: [f64; 4] = [12.0, 13.0, 13.6, 16.0];
+
+/// Puts the boat's keel at `keel` m (the gauge) and orders her radar on; one tick.
+fn radar_on_at(w: &mut World, keel: f64) {
+    let ClassParams::Submarine(p) = &w.state.class_of(w.boat).params else {
+        unreachable!("the boat is a submarine");
+    };
+    let y = -p.depths.reference_depth(keel);
+    w.state.bodies[w.boat.index()].position.y = y;
+    w.state.bodies[w.boat.index()].vertical_speed = 0.0;
+    w.order(Command::Radar(RadarCommand::Power(true)));
+}
+
+#[test]
+fn the_packs_switch_the_radar_off_below_the_type_depth() {
+    // A Type VII (a boat without a crew counts as one) in a pack: 13 m.
+    let mut w = World::new(1, 0.0, at(0.0, 4000.0, 0.0), false, Side::Allies);
+    w.state.tuning.pack_type_depth = Some(PACK_TYPE_DEPTH);
+    let boat = w.boat;
+    w.state
+        .sensors
+        .radar
+        .set_radar(boat, Some(ElectronicSet::stock_gema()));
+    radar_on_at(&mut w, 14.0);
+    assert!(!w.state.sensors.radar.is_on(boat), "off at 14 m");
+    radar_on_at(&mut w, 12.0);
+    assert!(
+        w.state.sensors.radar.is_on(boat),
+        "on again at 12 m when ordered"
+    );
+    // Stock: no type depths, the order stands at 14 m.
+    let mut s = World::new(1, 0.0, at(0.0, 4000.0, 0.0), false, Side::Allies);
+    s.state
+        .sensors
+        .radar
+        .set_radar(boat, Some(ElectronicSet::stock_gema()));
+    radar_on_at(&mut s, 14.0);
+    assert!(s.state.sensors.radar.is_on(boat));
+}
+
+/// The radar after its sensor table went through a save and a load with a loaded game's
+/// resets, the boat surfaced with the set on (`pack`: the packs' type depths).
+fn radar_after_a_load(pack: bool) -> bool {
+    let fitted = |w: &mut World| {
+        if pack {
+            w.state.tuning.pack_type_depth = Some(PACK_TYPE_DEPTH);
+        }
+        let boat = w.boat;
+        w.state
+            .sensors
+            .radar
+            .set_radar(boat, Some(ElectronicSet::stock_gema()));
+    };
+    let mut w = World::new(1, 0.0, at(0.0, 4000.0, 0.0), false, Side::Allies);
+    fitted(&mut w);
+    w.order(Command::Radar(RadarCommand::Power(true)));
+    w.run_until(1.0, |_| false);
+    assert!(w.state.sensors.radar.is_on(w.boat));
+    let mut f = World::new(1, 0.0, at(0.0, 4000.0, 0.0), false, Side::Allies);
+    fitted(&mut f);
+    assert_eq!(
+        round_trip(&w.state.sensors, &mut f.state.sensors).unwrap(),
+        None
+    );
+    f.state.apply_load_resets();
+    assert!(f.state.sensors.radar.is_on(f.boat), "loaded as saved");
+    f.run_until(0.05, |_| false);
+    f.state.sensors.radar.is_on(f.boat)
+}
+
+#[test]
+fn a_load_restores_the_packs_radar_switched_off() {
+    let runs = opensh_testkit::par_map(&[true, false], |&pack| radar_after_a_load(pack));
+    assert!(!runs[0], "off after the load in a pack");
+    assert!(runs[1], "stock keeps it on");
+}

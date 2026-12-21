@@ -400,10 +400,13 @@ impl SensorState {
 impl SensorState {
     /// Puts the watches' and the acoustic sets' sweeping beams back at their start, as on a
     /// boat set up from a save (answers_round5_detect AI 2.5 (A);
-    /// [`crate::SimState::apply_load_resets`]).
+    /// [`crate::SimState::apply_load_resets`]), and marks the radar table loaded (with the
+    /// packs' type depths the player's radar is off from the next tick, `radar::update`;
+    /// not on a load in step, which must leave both machines equal).
     pub(crate) fn apply_load_resets(&mut self) {
         self.watch_beams.fill(detect::Beam::default());
         self.acoustic.reset_beams();
+        self.radar.mark_loaded();
     }
 
     /// Adds the row of a new unit.

@@ -74,11 +74,15 @@ pub enum AttentionReason {
     },
     /// One of the player's diesels failed from running hard (`SimEventKind::DieselOverloadFailure`).
     DieselOverload,
-    /// Fog set in or lifted (only with a data set's [`AttentionCaps::fog_change`]).
+    /// Fog set in or lifted (only with a data set's [`AttentionCaps::fog_change`]): the
+    /// watch's fog warning (`SimEventKind::FogWarning`) with
+    /// [`AttentionCaps::fog_change_near_surface`], else any fog change.
     FogChanged {
         /// Fog now (else it lifted).
         fog: bool,
     },
+    /// The player's boat opened her oxygen bottles (`SimEventKind::BottlesOpened`).
+    BottlesOpened,
 }
 
 /// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
@@ -114,6 +118,18 @@ pub const CRITICAL_MESSAGE: u32 = 1;
 /// (twoteam/behaviour_spec_two_team.md 1.14 (A)).
 pub const DIESEL_OVERLOAD: u32 = 1;
 
+/// Largest compression when the player's boat opens her oxygen bottles (the packs' air
+/// model). *Reference.*
+pub const BOTTLES_OPENED: u32 = 1;
+
+/// The weather level of the heaviest fog (the mission's `Fog` 3): the data's fog table
+/// (`EnvSim.FogDistances[]`, the sky scene) has its shortest fog ends in the fourth entry
+/// in every set (stock, OAE and GWX). *Data.*
+pub const HEAVIEST_FOG_LEVEL: i64 = 3;
+/// The watch's fog warning is given only while the boat's keel is shallower than her
+/// type's depth (`Tuning::pack_type_depth`) + this (m). *Reference.*
+pub const FOG_WARNING_MARGIN: f64 = 2.0;
+
 /// Explosions within this horizontal distance of the player's boat raise attention
 /// (metres). *Guess.*
 pub const EXPLOSION_RANGE: f64 = 2000.0;
@@ -143,6 +159,7 @@ impl AttentionReason {
             Self::DieselOverload => DIESEL_OVERLOAD,
             Self::MissionStatus { .. } => caps.radio_report,
             Self::FogChanged { .. } => caps.fog_change.unwrap_or(u32::MAX),
+            Self::BottlesOpened => BOTTLES_OPENED,
         }
         .max(1)
     }
@@ -189,7 +206,8 @@ pub fn limit_where(events: &[SimEvent], boat: impl Fn(UnitId) -> bool) -> Option
 
 /// Appends attention events for this tick's events `events[first..]` (called last in the
 /// tick, after sensors): for each player boat in id order ([`SimState::players`]), its
-/// situations. Does nothing without a player boat.
+/// situations, and the watch's fog warnings (`SimEventKind::FogWarning`, each before the
+/// attention it raises). Does nothing without a player boat.
 pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
     let players: Vec<UnitId> = state.players().collect();
     let mut raised = Vec::new();
@@ -266,10 +284,26 @@ fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut
             }
             SimEventKind::FogChanged { fog }
                 if state.tuning.attention.fog_change.is_some()
-                    && (!state.tuning.attention.fog_change_near_surface
-                        || crate::mission::script::can_listen(state, Some(player))) =>
+                    && !state.tuning.attention.fog_change_near_surface =>
             {
                 Some(AttentionReason::FogChanged { fog })
+            }
+            SimEventKind::WeatherLevelChanged { from, to } => {
+                fog_warning(state, player, (from, to)).and_then(|setting_in| {
+                    raised.push(SimEvent {
+                        tick: event.tick,
+                        kind: SimEventKind::FogWarning {
+                            unit: player,
+                            setting_in,
+                        },
+                    });
+                    let caps = &state.tuning.attention;
+                    (caps.fog_change.is_some() && caps.fog_change_near_surface)
+                        .then_some(AttentionReason::FogChanged { fog: setting_in })
+                })
+            }
+            SimEventKind::BottlesOpened { unit } if unit == player => {
+                Some(AttentionReason::BottlesOpened)
             }
             _ => None,
         };
@@ -277,6 +311,26 @@ fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut
             raised.push(r.event_with(player, event.tick, &state.tuning.attention));
         }
     }
+}
+
+/// The watch's fog warning for a weather level change `from` → `to`: `Some(true)` when the
+/// heaviest fog ([`HEAVIEST_FOG_LEVEL`]) sets in, `Some(false)` when it lifts, given while
+/// `player`'s keel is shallower than her type's depth + [`FOG_WARNING_MARGIN`] (the packs'
+/// type depths, `Tuning::type_depth`; the type the crew layout's). `None` for any other
+/// change, deeper, or without the type depths (stock).
+pub fn fog_warning(state: &SimState, player: UnitId, (from, to): (i64, i64)) -> Option<bool> {
+    let setting_in = to == HEAVIEST_FOG_LEVEL;
+    if setting_in == (from == HEAVIEST_FOG_LEVEL) {
+        return None;
+    }
+    let depth = state
+        .tuning
+        .type_depth(crate::supplies::boat_type(state, player))?;
+    let crate::state::ClassParams::Submarine(p) = &state.class_of(player).params else {
+        return None;
+    };
+    let keel = p.keel_depth(&state.bodies[player.index()]);
+    (keel < depth + FOG_WARNING_MARGIN).then_some(setting_in)
 }
 
 fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {

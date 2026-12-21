@@ -4,7 +4,9 @@
 //! window once per `SweepPeriod`; a target the beam passes is seen with the set's
 //! `ProbInsideArc` when its echo is in range. Contacts are held while echoes keep coming.
 //! A radar that is on and working radiates: enemy warning receivers hear it
-//! (`sensors::warning::emitters`).
+//! (`sensors::warning::emitters`). With a data set's type depths (`Tuning::pack_type_depth`,
+//! the packs) the player's radar is switched off while her keel is deeper than her type's
+//! depth and at the first tick after every load ([`update`]).
 //!
 //! The enemy's radar rule lives here too ([`enemy_rate`], [`enemy_echo`]): a set of
 //! `AI_Sensors.dat` sees a target's seen area inside its band by the enemy's detection rule
@@ -255,6 +257,22 @@ pub struct RadarState {
     /// Constants (`Sensors.cfg`, `Contacts.cfg`); set by `sensors::library::equip`.
     #[serde(skip)]
     pub family: RadarFamily,
+    /// A game was loaded and [`update`] has not run since: the packs switch the player's
+    /// radar off then (not saved; set by a loaded game's resets,
+    /// `crate::SimState::apply_load_resets`, not by a load in step).
+    #[serde(skip)]
+    loaded: LoadMark,
+}
+
+/// [`RadarState::loaded`]: left out of the state's debug text (which save checks compare: it
+/// is no state of the game, only the news that one was loaded).
+#[derive(Clone, Copy, Default)]
+struct LoadMark(bool);
+
+impl std::fmt::Debug for LoadMark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoadMark")
+    }
 }
 
 impl RadarState {
@@ -307,6 +325,12 @@ impl RadarState {
     pub fn aerial(&self, id: UnitId) -> Option<f64> {
         let r = self.rows.get(id.index())?;
         r.set.as_ref().filter(|s| s.revolving).map(|_| r.beam)
+    }
+
+    /// A game was loaded (`SensorState::apply_load_resets`): the next [`update`] switches the
+    /// player's radar off where the data set says so.
+    pub(super) fn mark_loaded(&mut self) {
+        self.loaded = LoadMark(true);
     }
 
     /// Switched on.
@@ -551,11 +575,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let family = state.sensors.radar.family;
     let resume = state.tuning.radar_resumes_after_waves;
+    let LoadMark(loaded) = std::mem::take(&mut state.sensors.radar.loaded);
     for i in 0..state.sensors.radar.rows.len().min(state.units.len()) {
         let id = UnitId(i as u32);
         let Some(set) = state.sensors.radar.rows[i].set.clone() else {
             continue;
         };
+        if pack_switches_off(state, id, loaded) {
+            let row = &mut state.sensors.radar.rows[i];
+            row.on = false;
+            row.working = false;
+        }
         let decay = family.contact_decay.max(2.0 * set.sweep_period);
         let alive = state.units[i].alive;
         let aerial = aerial_height(state, id).filter(|h| *h >= set.sensor_heights.0);
@@ -606,6 +636,30 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             units.get(k.target.index()).is_some_and(|u| u.alive)
                 && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay
         });
+    }
+}
+
+/// The packs' rule for the player's boat (with the data set's type depths,
+/// `Tuning::type_depth`; the type the crew layout's): her radar goes off while her keel is
+/// deeper than her type's depth, and at the first tick after a load (`loaded`). Ordered on
+/// again it works once she is at or above that depth (and surfaced, [`aerial_height`]).
+/// Other units and stock: never.
+fn pack_switches_off(state: &SimState, id: UnitId, loaded: bool) -> bool {
+    if !state.units[id.index()].player {
+        return false;
+    }
+    let Some(depth) = state
+        .tuning
+        .type_depth(crate::supplies::boat_type(state, id))
+    else {
+        return false;
+    };
+    if loaded {
+        return true;
+    }
+    match &state.class_of(id).params {
+        ClassParams::Submarine(p) => p.keel_depth(&state.bodies[id.index()]) > depth,
+        _ => false,
     }
 }
 

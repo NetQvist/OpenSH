@@ -12,7 +12,7 @@ without tuning are unchanged.
 | Field | Used by | Stock | Profile key |
 |---|---|---|---|
 | `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
-| `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE 16 near the surface, GWX 16) |
+| `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE and GWX 16, following the watch's fog warning) |
 | `disturbance_time` | acoustic sensors (`sensors::acoustic::disturbance_time`; 0: no explosion deafens anyone, unless the extra `charge_deafening` is on) | 0 | `[SENSORS] DisturbanceTime` (stock and GWX 0; OAE: data, its tuning file's 60 s) |
 | `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
 | `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | the patch settings file `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |
@@ -34,6 +34,7 @@ without tuning are unchanged.
 | `random_start_weather` | a patrol's starting weather (`sensors-light-weather.md`, Weather: Random start) | off (the campaign layer's) | `[WEATHER] RandomStart` (OAE true; profile) |
 | `polar_wind_floor` | the lowest wind of a weather change in far northern waters (`sensors-light-weather.md`, Weather: Changes) | 7.5 m/s (stock, GWX) | `[WEATHER] PolarWindFloor` (OAE 5) |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors-radar.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; profile) |
+| `pack_type_depth` | the player's radar off below her type's depth and after a load (`sensors-radar.md`, Radar: Type depth and loads); the fog warning's depth gate (`attention.md`) | none | `[SENSORS] PackTypeDepth` (OAE, GWX II 12, VII 13, IX 13.6, XXI 16 m; *reference*) |
 | `night_visibility` | the night-vision factor, only with the pack option `pack_night_vision_cut` (off in every set): the player's lookouts' visibility × a factor ramping from 1 at sun height 0° to this at −15°; never the enemy's eyes (`sensors-light-weather.md`, Night-vision cut) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
 
 Tests: `tuning.rs` unit

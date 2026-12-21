@@ -28,16 +28,20 @@ file next to the settings file. From the data set:
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the
   depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
-  `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`;
+  `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`, `PackTypeDepth`
+  (the packs' depth per boat type, `II:12,VII:13,IX:13.6,XXI:16` in OAE and GWX,
+  *reference*: the player's radar off below it and after a load, the fog warning's gate);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
-  `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
-  `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
-  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
+  `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,
+  `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both
+  packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadDepth` (the patch settings
   file's `Val24` first; the storm wind is each boat's own `StormConditions`),
   `ExternalReloadSpeedCap`/`ExternalReloadSecure`;
-  `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the same in every set, no profile keys: `simulation/crew.md`.) The game's own
+  `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (true in both packs: the cut
+  follows the watch's fog warning, `simulation/attention.md`). (The crew's rest and
+  decoration rules are the same in every set, no profile keys: `simulation/crew.md`.) The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
   fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →

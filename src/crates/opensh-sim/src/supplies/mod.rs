@@ -19,6 +19,7 @@
 //!   hours per boat type, the packs' renewable air and bottles), used in 10-minute steps
 //!   while submerged, reset surfaced or on the snorkel; when it is spent every man aboard
 //!   is lost at once (`SimEventKind::AirSpent`, again every 10 minutes while submerged).
+//!   The packs' bottles opening raises `SimEventKind::BottlesOpened` once per opening.
 //!   Realism `LimitedO2` off: every step is a reset.
 //!
 //! Everything starts full ([`replenish`] fills it again, as a base or a supply ship does).
@@ -375,6 +376,7 @@ impl Plant {
 /// when it is spent).
 pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let mut spent = Vec::new();
+    let mut opened = Vec::new();
     for id in state.live_ids() {
         let info = &state.units[id.index()];
         if !info.alive || info.kind != UnitKind::Submarine {
@@ -388,9 +390,19 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEve
         burn_fuel(state, id, &plant);
         leak(state, id);
         use_air(state, id, events.get(first..).unwrap_or(&[]));
-        if breathe(state, id) {
+        let breath = breathe(state, id);
+        if breath.opened {
+            opened.push(id);
+        }
+        if breath.spent {
             spent.push(id);
         }
+    }
+    for unit in opened {
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::BottlesOpened { unit },
+        });
     }
     for id in spent {
         let men = state.crew.get_mut(id).map_or(0, |c| c.lose_all());
@@ -477,29 +489,46 @@ fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
     }
 }
 
+/// The boat type of unit `id` as the per-type tables count it (0..3: II, VII, IX, XXI):
+/// the crew layout's (`crew::data::BoatLayout::type_index`), the VII's (1) without a crew.
+pub fn boat_type(state: &SimState, id: UnitId) -> usize {
+    state.crew.get(id).map_or(1, |c| c.layout.type_index)
+}
+
+/// What a tick's breathing did ([`breathe`]).
+struct Breath {
+    /// A step ended with the air at its end.
+    spent: bool,
+    /// The renewable air ran out and the bottles opened in this tick.
+    opened: bool,
+}
+
 /// The air: used one step every 10 minutes submerged with `LimitedO2` on, else reset
-/// (twoteam/crew_spec_two_team.md 7.7 (A)). Returns true when a step this tick ended with
-/// the air at its end (the step that spends it, and each one after it while submerged:
-/// 7.8 (A), round 9).
-fn breathe(state: &mut SimState, id: UnitId) -> bool {
+/// (twoteam/crew_spec_two_team.md 7.7 (A)). Spent when a step this tick ended with the air
+/// at its end (the step that spends it, and each one after it while submerged: 7.8 (A),
+/// round 9); opened when the packs' bottles came into use in this tick. Only the healthy
+/// men aboard breathe towards the packs' use (the wounded and the dead do not).
+fn breathe(state: &mut SimState, id: UnitId) -> Breath {
     let model = state.tuning.air;
     let body = &state.bodies[id.index()];
     let fresh = SubmarineParams::surfaced(body) || state.physics.snorkelling(id);
     let using = !fresh && state.realism.limited_o2;
     let breathing = atmosphere::Breathing {
-        type_index: state.crew.get(id).map_or(1, |c| c.layout.type_index),
+        type_index: boat_type(state, id),
         men: state.crew.get(id).map(|c| {
             c.members
                 .iter()
-                .filter(|m| m.alive() && m.compartment.is_some())
+                .filter(|m| m.health == crate::crew::Health::Healthy && m.compartment.is_some())
                 .count() as f64
         }),
         load: atmosphere::load(&work(state, id)),
     };
     let mut air = state.supplies.row(id).air;
+    let before = air.on_bottles(model);
     let spent = air.tick(model, &breathing, using, DT);
+    let opened = !before && air.on_bottles(model);
     state.supplies.row_mut(id).air = air;
-    spent
+    Breath { spent, opened }
 }
 
 /// What the crew is doing, for the packs' load factor.

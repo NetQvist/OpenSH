@@ -4,13 +4,15 @@
 
 use crate::common::{SURFACE, viic_at, viic_boat};
 
+use opensh_sim::attention::AttentionReason;
 use opensh_sim::crew::data::RosterEntry;
 use opensh_sim::crew::{BoatLayout, Compartment, Crew, CrewMember, CrewRules, CrewType};
 use opensh_sim::physics::{KNOT, surfaced_motor_speed};
 use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
 use opensh_sim::supplies::{self, AirModel, Atmosphere};
 use opensh_sim::{
-    Command, EngineOrder, Order, Realism, SimEvent, SimState, TICKS_PER_SECOND, UnitId, step,
+    Command, EngineOrder, Order, Realism, SimEvent, SimEventKind, SimState, TICKS_PER_SECOND,
+    UnitId, step,
 };
 
 /// A VIIC at keel depth `keel` (0: surfaced) and `kt` knots, every realism switch on.
@@ -304,7 +306,7 @@ fn pack_oxygen_timelines() {
     for ((label, _, renewable, bottled), (a, b)) in packs.into_iter().zip(runs) {
         let to17 = (O2_NORMAL - O2_BOTTLED) / (O2_NORMAL - a.oxygen);
         let bottles = 1.0 / (1.0 - b.bottled);
-        println!("{label}: 17 % after {to17:.1} h, bottles {bottles:.1} h");
+        println!("{label}: 17.5 % after {to17:.1} h, bottles {bottles:.1} h");
         assert!(
             (to17 - renewable).abs() < 0.01 * renewable,
             "{label} {to17}"
@@ -369,6 +371,84 @@ fn spent_air_costs_the_whole_crew_at_once() {
     });
     assert_eq!(runs[0], 50);
     assert_eq!(runs[1], 0);
+}
+
+/// The packs' oxygen used in an hour dived by the 50 men of [`crew_of_50`], `wounded` of
+/// them wounded (percent of the renewable air).
+fn oxygen_used_with_wounded(wounded: usize) -> f64 {
+    let (mut s, id) = boat(50.0, 0.0);
+    let mut crew = crew_of_50();
+    for m in crew.members.iter_mut().take(wounded) {
+        m.health = opensh_sim::crew::Health::Wounded;
+    }
+    s.crew.assign(id, crew);
+    s.tuning.air = AirModel::oxygen(3.5, 1.0);
+    run(&mut s, &[order(id, Command::Depth(50.0))], 3600.0);
+    O2_NORMAL - s.supplies.atmosphere(id).oxygen
+}
+
+#[test]
+fn only_healthy_men_use_the_packs_air() {
+    let runs = opensh_testkit::par_map(&[0, 10], |&w| oxygen_used_with_wounded(w));
+    // Ten wounded of fifty: four fifths of the use.
+    assert!(runs[0] > 0.0);
+    assert!(
+        (runs[1] / runs[0] - 0.8).abs() < 1e-9,
+        "{} of {}",
+        runs[1],
+        runs[0]
+    );
+}
+
+#[test]
+fn the_bottles_open_once_and_drop_compression_to_real_time() {
+    // OAE's model, the renewable air one step from its end: the bottles open in the first
+    // step and stay open; one event, one attention at x1.
+    let (mut s, id) = boat(50.0, 0.0);
+    let model = AirModel::oxygen(3.5, 1.0);
+    s.tuning.air = model;
+    s.supplies.set_atmosphere(
+        id,
+        Atmosphere {
+            oxygen: O2_BOTTLED + 0.01,
+            ..Atmosphere::default()
+        },
+    );
+    let mut events: Vec<SimEvent> = Vec::new();
+    step(&mut s, &[order(id, Command::Depth(50.0))], &mut events);
+    for _ in 1..(1900.0 * TICKS_PER_SECOND as f64) as usize {
+        step(&mut s, &[], &mut events);
+    }
+    assert!(s.supplies.atmosphere(id).on_bottles(model));
+    let opened = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::BottlesOpened { unit } if unit == id))
+        .count();
+    assert_eq!(opened, 1);
+    let drops: Vec<u32> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::Attention {
+                reason: AttentionReason::BottlesOpened,
+                max_compression,
+                ..
+            } => Some(max_compression),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drops, vec![1]);
+    // Stock's model has no bottles: nothing.
+    let (mut s, id) = boat(50.0, 0.0);
+    let mut events: Vec<SimEvent> = Vec::new();
+    step(&mut s, &[order(id, Command::Depth(50.0))], &mut events);
+    for _ in 1..(700.0 * TICKS_PER_SECOND as f64) as usize {
+        step(&mut s, &[], &mut events);
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::BottlesOpened { .. }))
+    );
 }
 
 /// The compressors refill the bank at the compressor's health (`Basic.cfg` slot

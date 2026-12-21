@@ -9,10 +9,10 @@
 //!   changes it (not the men aboard, the hull's size, silent running, reloading or repairs).
 //!   A reset clears it.
 //! - [`AirModel::Oxygen`] (the OAE and GWX packs' executable patches): a step uses a per-type
-//!   rate times the men aboard over a per-type reference crew ([`PACK_REFERENCE_CREW`]),
-//!   times a load factor ([`load`]). The renewable air runs first (shown as the oxygen
-//!   falling from 21 % to 17 %), then the bottles; a reset restores only the renewable part,
-//!   the bottles used stay used.
+//!   rate times the healthy men aboard over a per-type reference crew
+//!   ([`PACK_REFERENCE_CREW`]), times a load factor ([`load`]). The renewable air runs first
+//!   (shown as the oxygen falling from 21 % to 17.5 %), then the bottles; a reset restores
+//!   only the renewable part, the bottles used stay used.
 //!
 //! When the air reaches its end (stock: the type's hours; the packs: the bottles' end) every
 //! man aboard is lost at once (7.8 (A)); nothing harms the men before that moment. The air
@@ -23,8 +23,9 @@
 /// Normal oxygen content of the air (percent).
 pub const O2_NORMAL: f64 = 21.0;
 /// Oxygen content (percent) at the end of the renewable air, where the packs' bottles take
-/// over (the chief's "Oxygen limit", `Menu/en_menu.txt` 4817).
-pub const O2_BOTTLED: f64 = 17.0;
+/// over (the chief's "Oxygen limit", `Menu/en_menu.txt` 4817). *Reference.* The renewable
+/// hours ([`PACK_RENEWABLE_HOURS`]) run from 21 % down to it.
+pub const O2_BOTTLED: f64 = 17.5;
 
 /// The air is used (or reset) once per this many seconds of game time (twoteam/
 /// crew_spec_two_team.md 7.7 (A)).
@@ -116,8 +117,8 @@ fn type_row(t: usize) -> usize {
 pub struct Breathing {
     /// The boat type (0..3: II, VII, IX, XXI; the crew layout's).
     pub type_index: usize,
-    /// Men aboard (alive); `None` for a boat without a crew model (the type's reference
-    /// crew).
+    /// Healthy men aboard (the wounded and the dead use none); `None` for a boat without a
+    /// crew model (the type's reference crew).
     pub men: Option<f64>,
     /// The packs' load factor ([`load`]).
     pub load: f64,
@@ -130,7 +131,8 @@ pub struct Atmosphere {
     /// Stock: the share of the type's hours used (0 = fresh, 1 = spent).
     #[serde(alias = "co2")]
     pub used: f64,
-    /// The packs: the renewable air as the oxygen content in percent (21 fresh, 17 used up).
+    /// The packs: the renewable air as the oxygen content in percent (21 fresh, 17.5 used
+    /// up).
     pub oxygen: f64,
     /// The packs: bottles left, 0..1.
     pub bottled: f64,
@@ -245,8 +247,8 @@ impl Atmosphere {
         }
     }
 
-    /// The packs' bottles are in use: the renewable air is spent (17 %) and bottles are
-    /// left; never in stock.
+    /// The packs' bottles are in use: the renewable air is spent ([`O2_BOTTLED`]) and
+    /// bottles are left; never in stock.
     pub fn on_bottles(&self, model: AirModel) -> bool {
         matches!(model, AirModel::Oxygen { .. })
             && self.oxygen <= O2_BOTTLED + 1e-9
@@ -372,6 +374,30 @@ mod tests {
         };
         a.tick(m, &b, false, 600.0);
         assert_eq!((a.oxygen, a.bottled), (O2_NORMAL, 0.4));
+    }
+
+    #[test]
+    fn the_renewable_air_ends_at_17_5_percent_in_the_types_hours() {
+        assert_eq!(O2_BOTTLED, 17.5);
+        // OAE, a Type VII at its reference crew: half the renewable hours bring the oxygen
+        // half way from 21 % to 17.5 %.
+        let m = AirModel::oxygen(3.5, 1.0);
+        let b = vii(Some(37.0), 1.0);
+        let mut a = Atmosphere::default();
+        let half = 6.25 * 3.5 / 2.0 * HOUR;
+        let mut t = 0.0;
+        while t + AIR_STEP <= half + 1e-9 {
+            a.tick(m, &b, true, AIR_STEP);
+            t += AIR_STEP;
+        }
+        let want = O2_NORMAL - (O2_NORMAL - O2_BOTTLED) * t / (6.25 * 3.5 * HOUR);
+        assert!((a.oxygen - want).abs() < 1e-9, "{} vs {want}", a.oxygen);
+        assert!(a.oxygen > 19.0 && !a.on_bottles(m));
+        // Run on: the oxygen stops at 17.5 % and the bottles take over.
+        while !a.on_bottles(m) {
+            a.tick(m, &b, true, AIR_STEP);
+        }
+        assert!((a.oxygen - 17.5).abs() < 1e-9, "{}", a.oxygen);
     }
 
     #[test]

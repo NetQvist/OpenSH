@@ -91,7 +91,10 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   WaveDepthFailure`: on in OAE, off in GWX and stock). Added to the failures above, it replaces nothing and does not depend
   on `DudTorpedoes`: a torpedo fails at firing with its period's rate for the pistol set
   (`FailurePeriods`, read from the packs' patch settings file `Val3`..`Val8`: OAE impact
-  20 %, from July 1940 10 %, from July 1942 5 %; magnetic 35 %, 20 %, 10 %) when set at
+  20 %, from 15 June 1940 10 %, from 15 June 1942 5 %; magnetic 35 %, 20 %, 10 %; the
+  period starts `opensh_app::patch_settings::FAILURE_PERIOD_STARTS` are *reference*, the
+  file holds only the rates; the period is the one in force on the date the torpedo
+  entered its tube, the running date for a tube not yet stamped) when set at
   least 0.4 × wind deep (m, wind in m/s), 98 % when shallower than wind / 4, linear between
   (`TorpedoTuning::launch_failure_chance`), and then runs at 25 m (`wave_depth_fault`).
 - *Torpedoes seen by lookouts* (`weapons::wake`): a ship turns away from a torpedo only

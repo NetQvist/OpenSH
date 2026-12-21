@@ -81,6 +81,16 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         log_value("RadarResumesAfterWaves", &r);
         t.radar_resumes_after_waves = r.value;
     }
+    if let Some(r) = settings.get_list("SENSORS", "PackTypeDepth") {
+        t.pack_type_depth = parse_type_depths(&r.value);
+        if t.pack_type_depth.is_none() && !r.value.is_empty() {
+            tracing::warn!(
+                "profile PackTypeDepth: needs II, VII, IX and XXI: {:?}",
+                r.value
+            );
+        }
+        log_value("PackTypeDepth", &r);
+    }
     if let Some(g) = global.as_ref() {
         t.sensor_factors = sensor_factors(g);
         if let Some(d) = t.sensor_factors.night_fog_distance.as_mut() {
@@ -98,6 +108,26 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     load_combat_rules(&mut t, global.as_ref(), settings);
     tracing::info!("simulation tuning: {t:?}");
     t
+}
+
+/// The packs' depth by boat type from `[SENSORS] PackTypeDepth` entries `<type>:<metres>`
+/// (`II`, `VII`, `IX`, `XXI`, any case, any order; `opensh_sim::tuning::Tuning::
+/// pack_type_depth`): `None` unless all four types are given with a depth above 0.
+pub fn parse_type_depths(entries: &[String]) -> Option<[f64; 4]> {
+    let mut out = [None; 4];
+    for e in entries {
+        let (ty, depth) = e.split_once(':')?;
+        let row = match ty.trim().to_ascii_uppercase().as_str() {
+            "II" => 0,
+            "VII" => 1,
+            "IX" => 2,
+            "XXI" => 3,
+            _ => return None,
+        };
+        let depth: f64 = depth.trim().parse().ok().filter(|d: &f64| *d > 0.0)?;
+        out[row] = Some(depth);
+    }
+    Some([out[0]?, out[1]?, out[2]?, out[3]?])
 }
 
 /// A value the packs' patch settings file (data) holds, as a resolved value.
@@ -540,5 +570,32 @@ pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
     if let Some(r) = settings.get_f64("SENSORS", "RandomThermocline") {
         log_value("RandomThermocline", &r);
         t.sensor_factors.random_thermocline = r.value.clamp(0.0, 0.9);
+    }
+}
+
+#[cfg(test)]
+mod type_depth_tests {
+    use super::parse_type_depths;
+
+    #[test]
+    fn type_depths_need_every_type() {
+        let e = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_type_depths(&e(&["II:12", "VII:13", "IX:13.6", "XXI:16"])),
+            Some([12.0, 13.0, 13.6, 16.0])
+        );
+        assert_eq!(
+            parse_type_depths(&e(&["xxi: 16", "ix:13.6", "ii:12", "vii:13"])),
+            Some([12.0, 13.0, 13.6, 16.0])
+        );
+        assert_eq!(parse_type_depths(&e(&["II:12", "VII:13", "IX:13.6"])), None);
+        assert_eq!(
+            parse_type_depths(&e(&["II:12", "VII:x", "IX:13.6", "XXI:16"])),
+            None
+        );
+        assert_eq!(
+            parse_type_depths(&e(&["II:12", "VII:13", "IX:13.6", "XXIII:16"])),
+            None
+        );
     }
 }

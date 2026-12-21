@@ -30,7 +30,10 @@ pub struct AttentionCaps {
     pub radio_report: u32,
     /// Fog starting or ending (`None`: no attention, stock; the packs: ×16).
     pub fog_change: Option<u32>,
-    /// [`Self::fog_change`] only at periscope depth or shallower (OAE).
+    /// [`Self::fog_change`] follows the watch's fog warning (`SimEventKind::FogWarning`:
+    /// the weather level into or out of the heaviest fog while the boat is shallower than
+    /// her type's depth + 2 m; the packs); false: every fog change at any depth
+    /// (`SimEventKind::FogChanged`).
     pub fog_change_near_surface: bool,
 }
 
@@ -448,6 +451,12 @@ pub struct Tuning {
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
+    /// The packs' depth of each boat type (m, keel; II, VII, IX, XXI, the crew layout's
+    /// type: [`Tuning::type_depth`]; profile `[SENSORS] PackTypeDepth`, *reference*; `None`:
+    /// stock). With it the player's radar is switched off deeper than her type's depth and
+    /// after every load (`sensors::radar`), and the watch's fog warning is given only
+    /// shallower than her type's depth + 2 m (`attention`).
+    pub pack_type_depth: Option<[f64; 4]>,
     /// The enemy notices a boat's radar and takes a fix on it (`sensors::intercept`; our own
     /// rule, off: twoteam/behaviour_spec_two_team.md 2.13 (A), nothing in the original
     /// detects the boat's radar or radio).
@@ -494,6 +503,7 @@ impl Default for Tuning {
             fixed_front_radar: false,
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
+            pack_type_depth: None,
             enemy_radar_intercept: false,
             radar_clutter: false,
             estimate_range: RangeRounding::default(),
@@ -501,6 +511,16 @@ impl Default for Tuning {
             polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
             wind_cuts_orders: false,
         }
+    }
+}
+
+impl Tuning {
+    /// The packs' depth of boat type `type_index` (0..3: II, VII, IX, XXI, the crew
+    /// layout's; any other the VII's, as the air model's rows) from
+    /// [`Self::pack_type_depth`]; `None` without the table (stock).
+    pub fn type_depth(&self, type_index: usize) -> Option<f64> {
+        let row = if type_index < 4 { type_index } else { 1 };
+        self.pack_type_depth.map(|d| d[row])
     }
 }
 
@@ -532,6 +552,7 @@ mod tests {
         assert_eq!(t.boat_collision_factor, 1.0);
         assert!(!t.dive_waits_for_transfer);
         assert!(t.sensor_factors.is_empty() && !t.radar_resumes_after_waves);
+        assert_eq!(t.type_depth(1), None, "no type depths in stock");
     }
 
     #[test]
@@ -597,6 +618,19 @@ mod tests {
     }
 
     #[test]
+    fn type_depths_by_the_crew_layouts_type() {
+        let t = Tuning {
+            pack_type_depth: Some([12.0, 13.0, 13.6, 16.0]),
+            ..Tuning::default()
+        };
+        assert_eq!(t.type_depth(0), Some(12.0));
+        assert_eq!(t.type_depth(2), Some(13.6));
+        assert_eq!(t.type_depth(3), Some(16.0));
+        // A boat in no family takes the VII's row.
+        assert_eq!(t.type_depth(7), Some(13.0));
+    }
+
+    #[test]
     fn periods_and_storm() {
         let t = TorpedoTuning {
             failure_periods: vec![
@@ -606,7 +640,7 @@ mod tests {
                     magnetic_failure: 0.15,
                 },
                 FailurePeriod {
-                    from: 19400701,
+                    from: 19400615,
                     impact_dud: 0.1,
                     magnetic_failure: 0.1,
                 },
@@ -614,7 +648,8 @@ mod tests {
             wave_depth_failure: false,
         };
         assert_eq!(t.period(19391001).unwrap().impact_dud, 0.25);
-        assert_eq!(t.period(19400701).unwrap().impact_dud, 0.1);
+        assert_eq!(t.period(19400614).unwrap().impact_dud, 0.25);
+        assert_eq!(t.period(19400616).unwrap().impact_dud, 0.1);
         // A VIIC's limit of 9 m/s: held in 10 m/s at 10 m, going on at 16 m or in 9 m/s.
         let s = StormReload { depth: 16.0 };
         assert!(s.holds(10.0, 9.0, 10.0) && !s.holds(10.0, 9.0, 16.0) && !s.holds(9.0, 9.0, 0.0));

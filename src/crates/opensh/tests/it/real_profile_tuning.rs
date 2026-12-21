@@ -77,6 +77,12 @@ fn real_profile_tuning_oae() {
         assert_eq!(p.len(), 3);
         assert_eq!((p[0].impact_dud, p[0].magnetic_failure), (0.20, 0.35));
         assert_eq!((p[2].impact_dud, p[2].magnetic_failure), (0.05, 0.10));
+        // The periods change on 15 June 1940 and 15 June 1942.
+        assert_eq!((p[1].from, p[2].from), (19400615, 19420615));
+        // The patch's type depths (profile `[SENSORS] PackTypeDepth`) and the fog cut
+        // behind the watch's warning.
+        assert_eq!(t.pack_type_depth, Some([12.0, 13.0, 13.6, 16.0]));
+        assert!(t.attention.fog_change_near_surface);
         assert_eq!(t.storm_reload.unwrap().depth, 16.0);
         assert_pack_reload_rules(&t, ProfileId::Oae);
         assert!(t.silent_seepage.is_some());
@@ -170,6 +176,9 @@ fn real_profile_tuning_gwx() {
         assert_eq!(p.len(), 3);
         assert_eq!((p[0].impact_dud, p[0].magnetic_failure), (0.25, 0.15));
         assert_eq!((p[2].impact_dud, p[2].magnetic_failure), (0.03, 0.02));
+        assert_eq!((p[1].from, p[2].from), (19400615, 19420615));
+        assert_eq!(t.pack_type_depth, Some([12.0, 13.0, 13.6, 16.0]));
+        assert!(t.attention.fog_change_near_surface);
         assert!(!t.torpedo.wave_depth_failure);
         assert!(!t.hydrophone_deaf_on_snorkel && t.silent_seepage.is_none());
         assert!(t.storm_reload.is_some());

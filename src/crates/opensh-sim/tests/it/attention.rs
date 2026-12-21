@@ -347,3 +347,98 @@ fn mission_messages_and_status_changes_slow_down() {
     );
     assert_eq!(attention::limit(&events), Some(1));
 }
+
+/// The packs' fog rule on `w`: type depths (the VII's 13 m), the cut x16 following the
+/// watch's fog warning.
+fn pack_fog(w: &mut World) {
+    w.state.tuning.pack_type_depth = Some([12.0, 13.0, 13.6, 16.0]);
+    w.state.tuning.attention.fog_change = Some(16);
+    w.state.tuning.attention.fog_change_near_surface = true;
+}
+
+/// The fog warnings and attention caps a weather level change `from` → `to` raises with the
+/// boat's keel at `keel` m.
+fn fog_at(
+    w: &mut World,
+    keel: f64,
+    from: i64,
+    to: i64,
+) -> (Vec<bool>, Vec<(AttentionReason, u32)>) {
+    let ClassParams::Submarine(p) = &w.state.class_of(w.boat).params else {
+        unreachable!("the boat is a submarine");
+    };
+    w.state.bodies[w.boat.index()].position.y = -p.depths.reference_depth(keel);
+    let mut events = vec![SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::WeatherLevelChanged { from, to },
+    }];
+    attention::update(&w.state, 0, &mut events);
+    let warnings = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::FogWarning { unit, setting_in } if unit == w.boat => Some(setting_in),
+            _ => None,
+        })
+        .collect();
+    (warnings, reasons(&events))
+}
+
+#[test]
+fn the_fog_warning_only_for_the_heaviest_fog_and_near_the_surface() {
+    let mut w = world();
+    pack_fog(&mut w);
+    let cut = |fog| vec![(AttentionReason::FogChanged { fog }, 16)];
+    // Into and out of level 3 at 14 m (a VII's 13 m + 2 m is 15 m).
+    assert_eq!(fog_at(&mut w, 14.0, 2, 3), (vec![true], cut(true)));
+    assert_eq!(fog_at(&mut w, 14.0, 3, 1), (vec![false], cut(false)));
+    // Not at 15 m or deeper, not between the lighter levels.
+    assert_eq!(fog_at(&mut w, 15.0, 2, 3), (vec![], vec![]));
+    assert_eq!(fog_at(&mut w, 16.0, 3, 0), (vec![], vec![]));
+    assert_eq!(fog_at(&mut w, 5.0, 0, 2), (vec![], vec![]));
+    assert_eq!(fog_at(&mut w, 5.0, 3, 3), (vec![], vec![]));
+    // A plain fog change raises nothing under the gate.
+    let mut events = vec![SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::FogChanged { fog: true },
+    }];
+    attention::update(&w.state, 0, &mut events);
+    assert!(reasons(&events).is_empty());
+    // Stock: no type depths, no warning and no cut.
+    let mut s = world();
+    assert_eq!(fog_at(&mut s, 5.0, 2, 3), (vec![], vec![]));
+}
+
+#[test]
+fn a_forced_change_into_the_heaviest_fog_warns_the_surfaced_boat() {
+    use opensh_sim::mission::Weather as Levels;
+    use opensh_sim::weather::{DynamicWeather, WeatherRules};
+    let levels = |fog| Levels {
+        fog,
+        clouds: 2,
+        precip: 0,
+        wind_heading_deg: 90.0,
+        wind_speed: 3.0,
+    };
+    let mut w = world();
+    pack_fog(&mut w);
+    let mut weather = DynamicWeather::new(levels(1), WeatherRules::default());
+    weather.force(opensh_sim::Tick(20), levels(3));
+    weather.force(opensh_sim::Tick(40), levels(2));
+    w.state.set_weather(Some(weather));
+    let events = run(&mut w.state, &[], 3.0);
+    let warnings: Vec<bool> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::FogWarning { setting_in, .. } => Some(setting_in),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(warnings, vec![true, false]);
+    assert_eq!(
+        reasons(&events)
+            .into_iter()
+            .filter(|(r, _)| matches!(r, AttentionReason::FogChanged { .. }))
+            .count(),
+        2
+    );
+}

@@ -807,10 +807,34 @@ pub enum SimEventKind {
         /// The levels it is turning to.
         levels: crate::mission::Weather,
     },
-    /// Fog set in or lifted at a weather change (`weather`; the packs slow time
-    /// compression for it, `attention`).
+    /// Fog set in or lifted at a weather change (`weather`; a set whose fog cut does not
+    /// follow the watch's fog warning slows time compression for it, `attention`).
     FogChanged {
         /// Fog now (else it lifted).
         fog: bool,
+    },
+    /// The weather level (the mission's `Fog`, 0..3) changed at a weather change
+    /// (`weather`; forced changes too, none while the weather is held).
+    WeatherLevelChanged {
+        /// The level before.
+        from: i64,
+        /// The level now.
+        to: i64,
+    },
+    /// The watch reports the heaviest fog setting in or lifting (`attention`): the weather
+    /// level moved into or out of [`crate::attention::HEAVIEST_FOG_LEVEL`] while the player's
+    /// boat is shallower than her type's depth + [`crate::attention::FOG_WARNING_MARGIN`]
+    /// (the packs' type depths, `Tuning::pack_type_depth`; none in stock).
+    FogWarning {
+        /// The player's boat.
+        unit: UnitId,
+        /// The heaviest fog sets in (else it lifts).
+        setting_in: bool,
+    },
+    /// A boat's renewable air is spent and the oxygen bottles are opened (the packs' air
+    /// model, `supplies`); once per opening (again after the air was renewed surfaced).
+    BottlesOpened {
+        /// The boat.
+        unit: UnitId,
     },
 }

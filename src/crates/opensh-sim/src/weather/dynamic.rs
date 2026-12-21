@@ -235,7 +235,8 @@ impl DynamicWeather {
     /// Takes `levels` as the new target; an event when the weather turns noticeably.
     pub(super) fn retarget(&mut self, levels: Levels, tick: Tick, events: &mut Vec<SimEvent>) {
         let before = severity(&self.target);
-        let fog_before = self.target.fog > 0;
+        let level_before = self.target.fog;
+        let fog_before = level_before > 0;
         self.target = Levels {
             wind_speed: clean_wind(levels.wind_speed),
             wind_heading_deg: clean_heading(levels.wind_heading_deg),
@@ -243,6 +244,15 @@ impl DynamicWeather {
             clouds: levels.clouds.clamp(0, 2),
             precip: levels.precip.clamp(0, 2),
         };
+        if self.target.fog != level_before {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::WeatherLevelChanged {
+                    from: level_before,
+                    to: self.target.fog,
+                },
+            });
+        }
         let fog = self.target.fog > 0;
         if fog != fog_before {
             events.push(SimEvent {

@@ -75,13 +75,16 @@ reset instead, so the air comes back at the next 10-minute step, not gradually.
   mission's boat). The men aboard, the hull's
   size, silent running, reloading and repairs change nothing. A reset clears it. The
   type-39 dial (`Dials.cfg` "CO2 level", 0..1) shows the share used.
-- **OAE and GWX (oxygen)**: a step uses the type's rate times the men aboard over the
-  type's reference crew (II 25, VII 37, IX 44, XXI 50; a boat without a crew model counts
-  as the reference crew), times a load: 1.5 while the crew repairs or fights flooding, else
-  1.3 while torpedoes are reloaded, else 0.7 under silent running, else 1. The renewable
-  air, shown as the oxygen falling from 21 % to 17 %, lasts the type's 5½ / 6¼ / 7 / 7¾ h
-  times the renewable factor, then the bottles the type's 35½ / 44 / 49 / 98 h times the
-  bottled factor; they are never refilled at sea. Factors (profile `[AIR]`): OAE 3.5 / 1
+- **OAE and GWX (oxygen)**: a step uses the type's rate times the healthy men aboard over
+  the type's reference crew (II 25, VII 37, IX 44, XXI 50; the wounded and the dead use
+  none; a boat without a crew model counts as the reference crew), times a load: 1.5 while
+  the crew repairs or fights flooding, else 1.3 while torpedoes are reloaded, else 0.7
+  under silent running, else 1. The renewable air, shown as the oxygen falling from 21 % to
+  17.5 % (`O2_BOTTLED`, *reference*), lasts the type's 5½ / 6¼ / 7 / 7¾ h times the
+  renewable factor, then the bottles the type's 35½ / 44 / 49 / 98 h times the bottled
+  factor; they are never refilled at sea. When the bottles open the boat raises
+  `SimEventKind::BottlesOpened` once (again only after the air was renewed surfaced), and
+  for a player's boat the compression drops to ×1 (`attention.md`). Factors (profile `[AIR]`): OAE 3.5 / 1
   (Type VII with 37 men 21.9 h and 44 h), GWX 2 / 2.5 (12.5 h and 110 h). A reset restores
   21 %, not the bottles. The type-39 dial shows the bottles used (0 = full; GWX names it "O2
   level" and runs it backwards, `RealVal=1,0`; *Likely*).
@@ -108,9 +111,10 @@ launch by default and the launch's air with `air_costs`);
 `tests/it/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
 and without air, compressor refill surfaced and snorkelling, the refill at the compressor's
 health (half at half, none wrecked, no leak) and an empty bank blown again once refilled, the diesel start's air with `air_costs`, stock air by
-type and its reset, the packs' timelines, the whole crew lost when the air is spent); real data `real_supplies_viic_fuel_range`
+type and its reset, the packs' timelines, the whole crew lost when the air is spent, only
+healthy men breathing towards the packs' use, the bottles opening once with one drop to ×1); real data `real_supplies_viic_fuel_range`
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
-VIIC's roster crew: stock 42 men, spent after 36.0 h; OAE 34 men, 17 % after 23.8 h, then the
+VIIC's roster crew: stock 42 men, spent after 36.0 h; OAE 34 men, 17.5 % after 23.8 h, then the
 bottles 47.9 h; GWX 42 men, 11.0 h and 96.9 h).
 
 **Engineer's reports** (`opensh-gamesound`: `events.rs`, `speech.rs`; text only, the data has no
@@ -124,7 +128,7 @@ reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Under the packs' 
 model the chief also reports the oxygen content (`EventLog::observe_oxygen`, strings
 4815–4817 of both packs, not in stock's file): the shown value, the oxygen rounded to the
 nearest whole percent (half to even, as the line's `%02.0f` prints it), each time it falls
-(4815, "20", "19", "18"; the first "20" below 20.5 %), the limit at 17 % where the bottles take over (4817: OAE asks whether to surface
+(4815, "20", "19", "18"; the first "20" below 20.5 %), the limit at 17.5 % where the bottles take over (4817: OAE asks whether to surface
 or use the breathing cartridges, GWX says the supply is in use; the bottles open on their
 own either way), each further percent once they are empty, and the return to 21 % after
 venting (4816); rising he says nothing until normal (*our choice*). Asked through stock's and
