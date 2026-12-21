@@ -800,11 +800,12 @@ impl Crew {
     /// - only the quarters rest, in every data set (an idle engine room does not, 4.4 (A)):
     ///   there he recovers `FatigueStep`, and a healthy man regains `MoraleStep` of morale
     ///   up to `MoraleMax`;
-    /// - the ceiling of the hit points is always the rank's `Hp`: in a quarters with a
-    ///   healthy medic (a petty officer or officer holding the medic qualification) a
-    ///   wounded man regains [`WOUND_RECOVERY_HP`] and is healthy again at that value; a
-    ///   healthy man in a quarters gains [`HEALTHY_RECOVERY_HP`] and is cut back to it,
-    ///   medic or not, so points above the rank's `Hp` (`HpStep`) are lost there (8.2 (A));
+    /// - the ceiling of the hit points is the man's own
+    ///   ([`super::CrewMember::max_hit_points`]: the rank's `Hp` plus his decorations'
+    ///   `HpStep`): in a quarters with a healthy medic (a petty officer or officer holding
+    ///   the medic qualification) a wounded man regains [`WOUND_RECOVERY_HP`] and is
+    ///   healthy again at that value; a healthy man in a quarters below it gains
+    ///   [`HEALTHY_RECOVERY_HP`] up to it, medic or not (8.2 (A));
     /// - a holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0
     ///   (5.3 (A)).
     ///
@@ -830,15 +831,15 @@ impl Crew {
             let rank = rules.rank(m.grade);
             if c.is_quarters() {
                 let with_medic = medic[usize::from(c == Compartment::SternQuarters)];
+                let ceiling = m.max_hit_points(&rank);
                 if with_medic && m.health == Health::Wounded {
                     m.hit_points += WOUND_RECOVERY_HP * units;
-                    if m.hit_points >= rank.hit_points {
-                        m.hit_points = rank.hit_points;
+                    if m.hit_points >= ceiling {
+                        m.hit_points = ceiling;
                         m.health = Health::Healthy;
                     }
-                } else if m.health == Health::Healthy {
-                    m.hit_points =
-                        (m.hit_points + HEALTHY_RECOVERY_HP * units).min(rank.hit_points);
+                } else if m.health == Health::Healthy && m.hit_points < ceiling {
+                    m.hit_points = (m.hit_points + HEALTHY_RECOVERY_HP * units).min(ceiling);
                 }
                 if m.health == Health::Healthy {
                     let top = rank.morale_max.max(rank.morale_min);
@@ -878,7 +879,7 @@ impl Crew {
         }
     }
 
-    /// Morale from the tick's events: a hit by one of the boat's torpedoes (`TorpedoImpact`),
+    /// Morale from the tick's events: a hit by one of the boat's torpedoes (`TorpedoHit`),
     /// a ship it hit sinking (`SunkShips`).
     fn morale_events(&mut self, unit: UnitId, events: &[SimEvent]) {
         for e in events {
@@ -893,9 +894,7 @@ impl Crew {
                     if !self.hit.contains(&target) {
                         self.hit.push(target);
                     }
-                    // The original reads `TorpedoImpact`, which no set has: 0
-                    // (twoteam/crew_spec_two_team.md 5.1 (A)).
-                    self.change_morale(|r| r.torpedo_impact);
+                    self.change_morale(|r| r.torpedo_hit);
                 }
                 SimEventKind::TorpedoDud { torpedo, .. }
                 | SimEventKind::TorpedoRanOut { torpedo } => {

@@ -34,7 +34,13 @@
   the rank: the qualification list is kept as it was, never replaced or cut), `award` (the
   Iron Cross 2nd, 1st, German Cross and Knight's Cross are a ladder, each needing the one
   below; the clasp, the badge and the wound badge once each in any order; the wound badge by
-  the last patrol's wounds; the Oak Leaves grades never awarded). A man's figure shows one qualification badge
+  the last patrol's wounds; the Oak Leaves grades never awarded). Every decoration adds
+  `[MEDALS_CREW] HpStep` hit points, `HpStep1stClass` for the first-class ones (5 / 10 in every set,
+  *data*), to the man's `Crewman::hp_bonus`; the bonus stays his through placement changes,
+  patrols and saves, and reaches the patrol crew (`Crewman::roster_entry`: his hit points and
+  his ceiling aboard are the rank's `Hp` plus the bonus, `CrewMember::hp_bonus`), where the
+  bunks heal him back to it (`simulation/crew.md`, "Wounded"; test
+  `medal_hit_points_reach_the_patrol_crew`). A man's figure shows one qualification badge
   (`Qualification::badge`: his compartment's when he holds it, else his first; *ours*). The man's personnel file (`opensh::campaign::desk` `file_bars`, shown by
   `ui/screens/career.md`, "Career pages"; tests `bars_follow_the_rank_and_the_medals`,
   `a_nearly_empty_bar_keeps_a_sliver`, `medals_pick_their_picture`) gives four bars: **morale**

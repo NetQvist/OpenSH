@@ -291,6 +291,10 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
         };
         let ruined = arrange::ruined_rooms(state, unit);
         let team_at = state.damage.repair_state(unit).at;
+        let room_points = super::roster::room_hit_points_of(
+            state.damage.compartment_zones(unit),
+            &state.damage.outer_zones(unit),
+        );
         let driving = state.physics.helm(unit).telegraph != crate::command::EngineOrder::Stop;
         let tick = state.tick;
         let mut short = Vec::new();
@@ -313,6 +317,13 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
                 }
             }
             crew.set_ruined(&ruined);
+            // The next damage hits the men by these (`Crew::hit_by_damage`).
+            crew.set_room_hit_points(room_points);
+            crew.set_team_at(team_at);
+            // Above the compression that holds fatigue the wounded go to free bunks.
+            if env.fatigue_held {
+                crew.wounded_to_bunks(&ruined);
+            }
             crew.tick(&env, unit, events.get(first..).unwrap_or(&[]));
             crew.follow_deck(deck, men);
             // "Not enough crew in %s compartment, sir!" (716; twoteam/crew_spec_two_team.md

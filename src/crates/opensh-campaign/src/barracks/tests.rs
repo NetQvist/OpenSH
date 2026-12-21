@@ -335,3 +335,36 @@ fn patrol_experience_is_whole_points() {
     assert_eq!(t(19_999.0, 0, 0), 2.0);
     assert_eq!(t(20_000.0, 1, 0), 4.0);
 }
+
+/// A man's medal hit points stay his: through a placement change, a patrol's return and
+/// the barracks after it, a save round trip, and into the patrol crew, where they are his
+/// hit points and his ceiling.
+#[test]
+fn medal_hit_points_reach_the_patrol_crew() {
+    let (mut c, r) = setup();
+    let id = 4;
+    c.barracks
+        .men
+        .iter_mut()
+        .find(|m| m.id == id)
+        .unwrap()
+        .hp_bonus = 10.0;
+    assert_eq!(c.assign(id, Compartment::BowTorpedo), Ok(()));
+    c.crew_returned(&[(id, Health::Wounded)]);
+    c.crew_after_patrol(&r, &tally());
+    let man = c.barracks.man(id).unwrap().clone();
+    assert_eq!(man.hp_bonus, 10.0);
+    let saved = opensh_save::to_value(&man);
+    let man: Crewman = opensh_save::from_value(&saved).unwrap();
+    assert_eq!(man.hp_bonus, 10.0);
+    // Patrol start: the seaman's `Hp` 10 and his 10.
+    let entry = man.roster_entry(&r.crew);
+    assert_eq!(
+        (entry.member.hit_points, entry.member.hp_bonus),
+        (20.0, 10.0)
+    );
+    let crew = opensh_sim::crew::Crew::new(r.crew.clone(), BoatLayout::full(1), vec![entry]);
+    let m = &crew.members[0];
+    assert_eq!(m.hit_points, 20.0);
+    assert_eq!(m.max_hit_points(&r.crew.rank(m.grade)), 20.0);
+}

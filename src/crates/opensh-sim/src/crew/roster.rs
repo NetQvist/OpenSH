@@ -1,6 +1,44 @@
 //! A boat's crew: built from the roster, strength by compartment, the deck watch, wounds and morale.
 
 use super::*;
+use crate::damage::{BOAT_COMPARTMENTS, CompartmentZone, OUTER_ZONES, OuterZone};
+
+/// Draw numbers each pool of [`Crew::hit_by_damage`] may use (the fraction's and the picks').
+const POOL_DRAWS: u16 = 0x200;
+
+/// Most hits one location deals in one tick (a bound on a bad share; far more than any
+/// crew can take).
+const MAX_HITS: f64 = 1.0e6;
+
+/// The zone hit points of each crew location (by compartment id): a pressure-hull room's
+/// from `rooms` (stern first, `damage::BOAT_COMPARTMENTS` order), the bridge's, deck gun's
+/// and flak's from `outer` (0 for an outer zone the boat lacks), 0 for the team; a room
+/// `rooms` lacks takes the stock value.
+pub(super) fn room_hit_points_of(
+    rooms: &[CompartmentZone],
+    outer: &[Option<OuterZone>; 3],
+) -> [f64; COMPARTMENTS] {
+    use crate::damage::equipment::{hull_index, outer_index};
+    std::array::from_fn(|id| {
+        let c = Compartment::ALL[id];
+        if let Some(i) = hull_index(c) {
+            rooms
+                .get(i)
+                .or(BOAT_COMPARTMENTS.get(i))
+                .map_or(0.0, |z| z.hit_points)
+        } else if let Some(k) = outer_index(c) {
+            outer[k].map_or(0.0, |z| z.hit_points)
+        } else {
+            0.0
+        }
+    })
+}
+
+/// The stock zone hit points of every location (`damage::BOAT_COMPARTMENTS`,
+/// `damage::OUTER_ZONES`: 200 each, *data*), for a crew whose boat has not been read yet.
+pub(super) fn stock_room_hit_points() -> [f64; COMPARTMENTS] {
+    room_hit_points_of(&BOAT_COMPARTMENTS, &OUTER_ZONES.map(Some))
+}
 
 impl Crew {
     /// Places roster men: each in his `NrComp` compartment while it has a free slot; men of
@@ -29,6 +67,8 @@ impl Crew {
             ruined: [false; COMPARTMENTS],
             sensor_switches: CrewSensorSwitches::default(),
             short_warned: [false; 2],
+            room_hit_points: stock_room_hit_points(),
+            team_at: None,
         };
         for entry in roster {
             if entry.compartment < 0 {
@@ -270,40 +310,37 @@ impl Crew {
         self.repairing = repairing;
     }
 
-    /// Hurts a man by `damage` hit points. A first hit that would take all his hit points
-    /// wounds him instead (he keeps [`WOUNDED_HIT_POINTS`], twoteam/
-    /// behaviour_spec_two_team.md 1.5 (A)); a hit on a wounded man that takes what he has
-    /// left kills him. The crew's morale changes by the rank's `Wounded` / `Dead`. Returns
-    /// his health afterwards (`None`: no such man).
+    /// Takes `damage` hit points from a man (one hit is one). At [`WOUNDED_AT`] or below he
+    /// is wounded, at [`DEAD_AT`] or below dead (held there); above 0 his health stays as it
+    /// was (a wounded man mends only in the quarters). When his health changes the crew's
+    /// morale changes by the rank's `Wounded` / `Dead`. Returns his health afterwards
+    /// (`None`: no such man).
     pub fn wound(&mut self, member: u16, damage: f64) -> Option<Health> {
         let m = self.members.get_mut(usize::from(member))?;
         if !m.alive() {
             return Some(Health::Dead);
         }
-        let damage = damage.max(0.0);
-        if damage >= m.hit_points && m.health == Health::Healthy {
-            m.hit_points = WOUNDED_HIT_POINTS.min(m.hit_points);
+        let was = m.health;
+        m.hit_points = (m.hit_points - damage.max(0.0)).max(DEAD_AT);
+        if m.hit_points <= DEAD_AT {
+            m.health = Health::Dead;
+        } else if m.hit_points <= WOUNDED_AT {
             m.health = Health::Wounded;
-        } else {
-            m.hit_points = (m.hit_points - damage).max(0.0);
-            m.health = if m.hit_points <= 0.0 {
-                Health::Dead
-            } else {
-                Health::Wounded
-            };
         }
         let health = m.health;
-        let dead = health == Health::Dead;
-        self.change_morale(|r| if dead { r.dead } else { r.wounded });
-        self.recompute();
+        if health != was {
+            let dead = health == Health::Dead;
+            self.change_morale(|r| if dead { r.dead } else { r.wounded });
+            self.recompute();
+        }
         Some(health)
     }
 
-    /// Kills a man (a hit point loss of all he has).
+    /// Kills a man (his hit points to [`DEAD_AT`]).
     pub fn kill(&mut self, member: u16) -> Option<Health> {
         let m = self.members.get_mut(usize::from(member))?;
         if m.alive() {
-            m.hit_points = 0.0;
+            m.hit_points = m.hit_points.min(DEAD_AT);
             m.health = Health::Dead;
             self.change_morale(|r| r.dead);
             self.recompute();
@@ -330,36 +367,123 @@ impl Crew {
         lost
     }
 
-    /// Damage to compartment `c` (`share`: the part of its hit points it lost) hits the men
-    /// in it: each is hit with the chance `share` times the compartment's exposure
-    /// (`[DAMAGE]`: the share of his compartment's damage that reaches a man), so a room
-    /// wrecked from whole costs about one man in ten and an exposed gun crew nearly all.
-    /// `draw(k)` is a uniform number in [0, 1) for the k-th man. A first hit wounds, a second
-    /// kills ([`Crew::wound`], twoteam/behaviour_spec_two_team.md 1.5 (A)). Returns the men
-    /// hit.
+    /// Damage to location `c` (`share`: the rise in its damage, as a share of its hit
+    /// points) hits the men in it (*reference*). The hits are the share × the place's
+    /// exposure (`Basic.cfg [DAMAGE]`, [`Exposure::of`]) × the room's zone hit points
+    /// ([`Crew::room_hit_points`], the per-room count), one hit point each ([`Crew::wound`]):
+    /// a stock room (200) wrecked from whole deals 20 hits to its crew, a stock gun position
+    /// 200. A fraction of a hit is one more with that chance. They are dealt round-robin over
+    /// the men in roster order while they are at least as many as the men, the rest one
+    /// each to men drawn at random; a man below [`WOUNDED_AT`] takes no more
+    /// ([`CrewMember::takes_hits`]), and hits nobody can take are dropped. The men up on deck
+    /// from the quarters stand with the deck-gun crew. The damage-control team's men share
+    /// the hits of the room it works in, every one of them, at the enclosed exposure: with
+    /// that room's men inside the pressure hull, as a pool of their own outside it.
+    /// `draw(k)` is a uniform number in [0, 1) for draw number `k` (the same `k` gives the
+    /// same number within one call). Returns the men hit.
     pub fn hit_by_damage(
         &mut self,
         c: Compartment,
         share: f64,
         mut draw: impl FnMut(u16) -> f64,
     ) -> u32 {
-        let chance = (self.rules.exposure.of(c) * share).clamp(0.0, 1.0);
-        if chance <= 0.0 {
+        if share.is_nan() || share <= 0.0 {
             return 0;
         }
-        let mut hit = 0;
+        let exposure = self.rules.exposure.of(c);
+        let enclosed = self.rules.exposure.enclosed;
+        let points = self.room_hit_points[c.id()];
         let mut men = self.members_in(c);
         if c == Compartment::DeckGun {
-            // The men up on deck from the quarters stand with the gun crew.
             men.extend_from_slice(self.on_deck());
         }
-        for k in men {
-            if self.members[usize::from(k)].alive() && draw(k) < chance {
-                self.wound(k, f64::INFINITY);
-                hit += 1;
-            }
+        let team = if self.team_at == Some(c) && c != Compartment::DamageControl {
+            self.members_in(Compartment::DamageControl)
+        } else {
+            Vec::new()
+        };
+        let mut pools = vec![(men, exposure)];
+        if !c.is_outside() {
+            pools[0].0.extend(team);
+        } else {
+            pools.push((team, enclosed));
         }
-        hit
+        let mut struck: Vec<u16> = Vec::new();
+        for (k, (men, exposure)) in pools.into_iter().enumerate() {
+            let hits = share * exposure.max(0.0) * points.max(0.0);
+            if men.is_empty() || !hits.is_finite() || hits <= 0.0 {
+                continue;
+            }
+            // Each pool draws from its own block of numbers, counted down from the top.
+            let base = u16::MAX - (k as u16) * POOL_DRAWS;
+            let whole = hits.floor();
+            let extra = u64::from(draw(base) < hits - whole);
+            let n = (whole.min(MAX_HITS) as u64) + extra;
+            struck.extend(self.deal(&men, n, |j| draw(base - 1 - j.min(POOL_DRAWS - 2))));
+        }
+        struck.sort_unstable();
+        struck.dedup();
+        struck.len() as u32
+    }
+
+    /// Deals `hits` single hit points over `men` (indices into [`Crew::members`]): a round
+    /// of one each to every man who still takes hits while the hits are at least as many,
+    /// then the rest one each to distinct men picked with `draw(j)` (the j-th pick). Returns
+    /// the men hit.
+    fn deal(&mut self, men: &[u16], mut hits: u64, mut draw: impl FnMut(u16) -> f64) -> Vec<u16> {
+        let mut struck = Vec::new();
+        while hits > 0 {
+            let mut open: Vec<u16> = men
+                .iter()
+                .copied()
+                .filter(|&k| {
+                    self.members
+                        .get(usize::from(k))
+                        .is_some_and(CrewMember::takes_hits)
+                })
+                .collect();
+            if open.is_empty() {
+                break;
+            }
+            if hits >= open.len() as u64 {
+                hits -= open.len() as u64;
+                for &k in &open {
+                    self.wound(k, 1.0);
+                }
+                struck.extend(open);
+                continue;
+            }
+            for j in 0..hits {
+                let pick = (draw(j as u16) * open.len() as f64) as usize;
+                let k = open.swap_remove(pick.min(open.len() - 1));
+                self.wound(k, 1.0);
+                struck.push(k);
+            }
+            hits = 0;
+        }
+        struck
+    }
+
+    /// The zone hit points of each location ([`Crew::hit_by_damage`]).
+    pub fn room_hit_points(&self, c: Compartment) -> f64 {
+        self.room_hit_points[c.id()]
+    }
+
+    /// Sets the zone hit points of each location (by compartment id; `crew::update` reads
+    /// them from the boat's damage row).
+    pub fn set_room_hit_points(&mut self, points: [f64; COMPARTMENTS]) {
+        self.room_hit_points = points;
+    }
+
+    /// Where the damage-control team works, whose room's hits its men share.
+    pub fn team_at(&self) -> Option<Compartment> {
+        self.team_at
+    }
+
+    /// Sets where the damage-control team works (`crew::update` reads it from the damage
+    /// state each tick).
+    pub fn set_team_at(&mut self, at: Option<Compartment>) {
+        self.team_at = at;
     }
 
     /// Changes every living man's morale by his rank's value, clamped to the rank.
@@ -454,5 +578,345 @@ mod tests {
         let plain = crew.worth(&m);
         assert!((crew.effect(&m, Compartment::RadioRoom) - 3.0 * plain).abs() < 1e-9);
         assert!((crew.effect(&m, Compartment::Bridge) - plain).abs() < 1e-9);
+    }
+
+    /// Rules of our own for the hit model: every rank 10 hit points, morale 0.1..0.9,
+    /// `Wounded` −0.02, `Dead` −0.05, `TorpedoHit` 0.05; the exposures of every set's
+    /// `[DAMAGE]` (1 / 0.5 / 0.1).
+    fn hit_rules() -> CrewRules {
+        let rank = RankParams {
+            hit_points: 10.0,
+            morale_min: 0.1,
+            morale_max: 0.9,
+            wounded: -0.02,
+            dead: -0.05,
+            torpedo_hit: 0.05,
+            ..RankParams::default()
+        };
+        CrewRules {
+            ranks: vec![rank; 9],
+            ..CrewRules::default()
+        }
+    }
+
+    /// A Type VII crew of [`hit_rules`] seamen, `n` in each listed place; every room has
+    /// the stock 200 zone hit points.
+    fn hit_crew(places: &[(Compartment, usize)]) -> Crew {
+        let rules = hit_rules();
+        let mut roster = Vec::new();
+        for &(c, n) in places {
+            for _ in 0..n {
+                roster.push(RosterEntry {
+                    member: CrewMember::new("m", CrewType::Sailor, 0, &rules.rank(0)),
+                    compartment: c.id() as i64,
+                });
+            }
+        }
+        Crew::new(rules, BoatLayout::full(1), roster)
+    }
+
+    fn hp(crew: &Crew, m: u16) -> f64 {
+        crew.members[usize::from(m)].hit_points
+    }
+
+    /// One hit is one hit point: a man is wounded at 0, dead at −1 and held there; the
+    /// crew's morale changes once per change of health.
+    #[test]
+    fn wounded_at_zero_and_dead_at_minus_one() {
+        let mut crew = hit_crew(&[(Compartment::RadioRoom, 2)]);
+        let men = crew.members_in(Compartment::RadioRoom);
+        let (m, other) = (men[0], usize::from(men[1]));
+        let morale = crew.members[other].morale;
+        for _ in 0..9 {
+            assert_eq!(crew.wound(m, 1.0), Some(Health::Healthy));
+        }
+        assert_eq!(hp(&crew, m), 1.0);
+        assert_eq!(crew.members[other].morale, morale);
+        assert_eq!(crew.wound(m, 1.0), Some(Health::Wounded));
+        assert_eq!(hp(&crew, m), 0.0);
+        assert!((crew.members[other].morale - (morale - 0.02)).abs() < 1e-12);
+        assert_eq!(crew.wound(m, 0.5), Some(Health::Wounded));
+        assert!((crew.members[other].morale - (morale - 0.02)).abs() < 1e-12);
+        assert_eq!(crew.wound(m, 0.5), Some(Health::Dead));
+        assert_eq!(hp(&crew, m), DEAD_AT);
+        assert!((crew.members[other].morale - (morale - 0.07)).abs() < 1e-12);
+        assert_eq!(crew.wound(m, 5.0), Some(Health::Dead));
+        assert_eq!(hp(&crew, m), DEAD_AT);
+    }
+
+    /// A stock seaman (`Hp` 10) in a stock room (200 zone hit points, enclosed 0.1) is
+    /// wounded by his tenth hit: ten rises of a twentieth of the room's hit points.
+    #[test]
+    fn about_ten_hits_wound_a_stock_seaman() {
+        let rules = CrewRules::from_ini(&opensh_formats::ini::Ini::parse_str(
+            "[CREW_0]\nHp=10\n[DAMAGE]\nOpenComp=1\nPartiallyOpenComp=0.5\nEnclosedComp=0.1\n",
+            opensh_formats::ini::Comments::Inline,
+        ));
+        let seaman = CrewMember::new("s", CrewType::Sailor, 0, &rules.rank(0));
+        let roster = vec![RosterEntry {
+            member: seaman,
+            compartment: Compartment::DieselEngines.id() as i64,
+        }];
+        let mut crew = Crew::new(rules, BoatLayout::full(1), roster);
+        let mut hits = 0;
+        while crew.members[0].health == Health::Healthy && hits < 100 {
+            crew.hit_by_damage(Compartment::DieselEngines, 0.05, |_| 0.99);
+            hits += 1;
+        }
+        assert_eq!(hits, 10);
+        assert_eq!(crew.members[0].health, Health::Wounded);
+        crew.hit_by_damage(Compartment::DieselEngines, 0.05, |_| 0.99);
+        assert_eq!(crew.members[0].health, Health::Dead);
+    }
+
+    /// Hits go round-robin while they are at least as many as the men, the rest one each to
+    /// men drawn at random; a fraction of a hit is one more with its chance.
+    #[test]
+    fn hits_are_dealt_round_robin_then_at_random() {
+        let mut crew = hit_crew(&[(Compartment::BowTorpedo, 3)]);
+        let men = crew.members_in(Compartment::BowTorpedo);
+        // 0.35 × 0.1 × 200 = 7 hits: two rounds of three, the seventh to the first man drawn.
+        assert_eq!(
+            crew.hit_by_damage(Compartment::BowTorpedo, 0.35, |k| if k == u16::MAX {
+                0.5
+            } else {
+                0.0
+            }),
+            3
+        );
+        let lost: Vec<f64> = men.iter().map(|&m| 10.0 - hp(&crew, m)).collect();
+        assert_eq!(lost, vec![3.0, 2.0, 2.0]);
+        // Drawn last instead.
+        let mut crew = hit_crew(&[(Compartment::BowTorpedo, 3)]);
+        crew.hit_by_damage(Compartment::BowTorpedo, 0.35, |k| {
+            if k == u16::MAX { 0.5 } else { 0.99 }
+        });
+        let lost: Vec<f64> = men.iter().map(|&m| 10.0 - hp(&crew, m)).collect();
+        assert_eq!(lost, vec![2.0, 2.0, 3.0]);
+        // Half a hit: one with a draw under 0.5, none above.
+        let mut crew = hit_crew(&[(Compartment::BowTorpedo, 3)]);
+        assert_eq!(
+            crew.hit_by_damage(Compartment::BowTorpedo, 0.025, |_| 0.6),
+            0
+        );
+        assert_eq!(
+            crew.hit_by_damage(Compartment::BowTorpedo, 0.025, |_| 0.4),
+            1
+        );
+        let lost: f64 = men.iter().map(|&m| 10.0 - hp(&crew, m)).sum();
+        assert_eq!(lost, 1.0);
+    }
+
+    /// A man below 0 takes no more: the others take his share, and hits nobody can take
+    /// are dropped.
+    #[test]
+    fn a_man_below_zero_takes_no_more_hits() {
+        let mut crew = hit_crew(&[(Compartment::BowTorpedo, 2)]);
+        let men = crew.members_in(Compartment::BowTorpedo);
+        crew.wound(men[0], 10.5);
+        assert_eq!(hp(&crew, men[0]), -0.5);
+        // 0.25 × 0.1 × 200 = 5 hits, all to the second man.
+        crew.hit_by_damage(Compartment::BowTorpedo, 0.25, |_| 0.99);
+        assert_eq!((hp(&crew, men[0]), hp(&crew, men[1])), (-0.5, 5.0));
+        // A wrecked gun position (200 hits) kills its crew and stops there.
+        let mut crew = hit_crew(&[(Compartment::DeckGun, 3)]);
+        assert_eq!(crew.hit_by_damage(Compartment::DeckGun, 1.0, |_| 0.5), 3);
+        assert!(crew.members.iter().all(|m| m.health == Health::Dead));
+    }
+
+    /// The damage-control team's men, every one of them, share the hits of the room they
+    /// work in at the enclosed exposure: with its men inside the pressure hull, on their own
+    /// outside it.
+    #[test]
+    fn damage_control_men_share_their_rooms_hits() {
+        let mut crew = hit_crew(&[
+            (Compartment::BowTorpedo, 2),
+            (Compartment::Bridge, 2),
+            (Compartment::DamageControl, 3),
+        ]);
+        let team = crew.members_in(Compartment::DamageControl);
+        let room = crew.members_in(Compartment::BowTorpedo);
+        // Elsewhere the team is not hit.
+        crew.hit_by_damage(Compartment::BowTorpedo, 1.0, |_| 0.99);
+        assert!(team.iter().all(|&m| hp(&crew, m) == 10.0));
+        let mut crew = hit_crew(&[
+            (Compartment::BowTorpedo, 2),
+            (Compartment::Bridge, 2),
+            (Compartment::DamageControl, 3),
+        ]);
+        crew.set_team_at(Some(Compartment::BowTorpedo));
+        // A room wrecked from whole: 20 hits over its two men and the team's three.
+        assert_eq!(
+            crew.hit_by_damage(Compartment::BowTorpedo, 1.0, |_| 0.99),
+            5
+        );
+        assert!(room.iter().chain(&team).all(|&m| hp(&crew, m) == 6.0));
+        // On the bridge (0.5) the team's men take their own 0.1: 0.2 × 0.1 × 200 = 4.
+        crew.set_team_at(Some(Compartment::Bridge));
+        let bridge = crew.members_in(Compartment::Bridge);
+        crew.hit_by_damage(Compartment::Bridge, 0.2, |_| 0.99);
+        assert!(bridge.iter().all(|&m| hp(&crew, m) == 0.0));
+        let lost: f64 = team.iter().map(|&m| 6.0 - hp(&crew, m)).sum();
+        assert_eq!(lost, 4.0);
+    }
+
+    /// The rooms' hit points are the boat's zones' (the per-room count of the hits).
+    #[test]
+    fn the_rooms_hit_points_follow_the_zones() {
+        let mut rooms = BOAT_COMPARTMENTS;
+        rooms[7].hit_points = 450.0;
+        let mut outer = OUTER_ZONES.map(Some);
+        outer[2] = None;
+        let points = room_hit_points_of(&rooms, &outer);
+        assert_eq!(points[Compartment::BowTorpedo.id()], 450.0);
+        assert_eq!(points[Compartment::Bridge.id()], 200.0);
+        assert_eq!(points[Compartment::Flak.id()], 0.0);
+        assert_eq!(points[Compartment::DamageControl.id()], 0.0);
+        let mut crew = hit_crew(&[(Compartment::BowTorpedo, 1)]);
+        crew.set_room_hit_points(points);
+        // 0.1 × 0.1 × 450 = 4.5 hits: four and the half drawn.
+        crew.hit_by_damage(Compartment::BowTorpedo, 0.1, |_| 0.25);
+        assert_eq!(crew.members[0].hit_points, 5.0);
+    }
+
+    /// A hit by one of the boat's torpedoes changes every man's morale by the rank's
+    /// `TorpedoHit`, a dud does not.
+    #[test]
+    fn a_torpedo_hit_raises_morale_by_the_datas_torpedo_hit() {
+        use crate::event::{SimEvent, SimEventKind};
+        let mut crew = hit_crew(&[(Compartment::RadioRoom, 2)]);
+        for m in &mut crew.members {
+            m.morale = 0.5;
+        }
+        let env = model::Env {
+            surfaced: true,
+            rough: false,
+            guns_rough: false,
+            reloading: [false; 2],
+            fatigue_held: false,
+        };
+        let at = |kind| SimEvent {
+            tick: crate::time::Tick(0),
+            kind,
+        };
+        let me = crate::state::UnitId(0);
+        let events = [
+            at(SimEventKind::TorpedoFired {
+                shooter: me,
+                torpedo: crate::state::UnitId(5),
+                tube: 0,
+            }),
+            at(SimEventKind::TorpedoFired {
+                shooter: me,
+                torpedo: crate::state::UnitId(6),
+                tube: 1,
+            }),
+            at(SimEventKind::TorpedoHit {
+                torpedo: crate::state::UnitId(5),
+                target: crate::state::UnitId(7),
+                position: glam::DVec3::ZERO,
+            }),
+            at(SimEventKind::TorpedoDud {
+                torpedo: crate::state::UnitId(6),
+                target: crate::state::UnitId(7),
+            }),
+        ];
+        crew.tick(&env, me, &events);
+        assert!(crew.members.iter().all(|m| (m.morale - 0.55).abs() < 1e-12));
+    }
+
+    /// The decorations' hit points are the man's ceiling in the bunks: a whole man keeps
+    /// them, a hurt one heals up to them, not to the rank's `Hp`.
+    #[test]
+    fn medal_hit_points_survive_a_bunk_watch() {
+        let mut crew = hit_crew(&[(Compartment::BowQuarters, 2)]);
+        for m in &mut crew.members {
+            m.hp_bonus = 10.0;
+        }
+        crew.members[0].hit_points = 20.0;
+        crew.members[1].hit_points = 15.0;
+        let env = model::Env {
+            surfaced: true,
+            rough: false,
+            guns_rough: false,
+            reloading: [false; 2],
+            fatigue_held: false,
+        };
+        // Ten minutes in the bunks: +2 for the hurt man.
+        for _ in 0..(600 * crate::time::TICKS_PER_SECOND) {
+            crew.tick(&env, crate::state::UnitId(0), &[]);
+        }
+        assert_eq!(crew.members[0].hit_points, 20.0);
+        assert!((crew.members[1].hit_points - 17.0).abs() < 1e-6);
+        assert_eq!(crew.members[0].max_hit_points(&crew.rules.rank(0)), 20.0);
+    }
+
+    /// Wounded men outside the quarters go to free bunks, a quarters with a medic first;
+    /// a destroyed quarters is passed over and with no bunk free they stay.
+    #[test]
+    fn the_wounded_move_to_free_bunks() {
+        let mut crew = hit_crew(&[
+            (Compartment::DieselEngines, 3),
+            (Compartment::SternQuarters, 1),
+            (Compartment::DamageControl, 1),
+        ]);
+        let diesel = crew.members_in(Compartment::DieselEngines);
+        let team = crew.members_in(Compartment::DamageControl)[0];
+        let medic = crew.members_in(Compartment::SternQuarters)[0];
+        let m = &mut crew.members[usize::from(medic)];
+        m.crew_type = CrewType::PettyOfficer;
+        m.add_qualification(Qualification::Medic);
+        crew.wound(diesel[0], 10.0);
+        crew.wound(team, 10.0);
+        crew.wound(diesel[2], 11.0);
+        assert_eq!(crew.wounded_to_bunks(&[]), 2);
+        for k in [diesel[0], team] {
+            assert_eq!(
+                crew.members[usize::from(k)].compartment,
+                Some(Compartment::SternQuarters)
+            );
+        }
+        // The healthy and the dead stay.
+        assert_eq!(
+            crew.members[usize::from(diesel[1])].compartment,
+            Some(Compartment::DieselEngines)
+        );
+        assert_eq!(
+            crew.members[usize::from(diesel[2])].compartment,
+            Some(Compartment::DieselEngines)
+        );
+        // The stern quarters destroyed: the bow's.
+        crew.wound(diesel[1], 10.0);
+        assert_eq!(crew.wounded_to_bunks(&[Compartment::SternQuarters]), 1);
+        assert_eq!(
+            crew.members[usize::from(diesel[1])].compartment,
+            Some(Compartment::BowQuarters)
+        );
+        // A wounded officer at his post keeps it (the helm's orders stay his).
+        let mut crew = hit_crew(&[(Compartment::CommandRoom, 2)]);
+        let room = crew.members_in(Compartment::CommandRoom);
+        let ce = &mut crew.members[usize::from(room[0])];
+        ce.crew_type = CrewType::Officer;
+        ce.post = 3;
+        crew.wound(room[0], 10.0);
+        crew.wound(room[1], 10.0);
+        assert_eq!(crew.wounded_to_bunks(&[]), 1);
+        assert_eq!(
+            crew.members[usize::from(room[0])].compartment,
+            Some(Compartment::CommandRoom)
+        );
+        assert!(crew.at_post(Post::Helm));
+        // No free bunk: he stays.
+        let mut crew = hit_crew(&[(Compartment::Bridge, 1)]);
+        let m = crew.members_in(Compartment::Bridge)[0];
+        crew.wound(m, 10.0);
+        assert_eq!(
+            crew.wounded_to_bunks(&[Compartment::BowQuarters, Compartment::SternQuarters]),
+            0
+        );
+        assert_eq!(
+            crew.members[usize::from(m)].compartment,
+            Some(Compartment::Bridge)
+        );
     }
 }

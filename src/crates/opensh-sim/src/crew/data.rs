@@ -47,12 +47,9 @@ pub struct RankParams {
     pub dead: f64,
     /// `SunkShips`: morale change when the boat sinks a ship.
     pub sunk_ships: f64,
-    /// `TorpedoHit` as the data writes it (0.05 in every set); not used: the original reads
-    /// the torpedo-hit morale from `TorpedoImpact` ([`RankParams::torpedo_impact`]).
+    /// `TorpedoHit`: morale change when one of the boat's torpedoes hits (0.05 for every
+    /// rank in every set, *data*).
     pub torpedo_hit: f64,
-    /// `TorpedoImpact`: morale change when one of the boat's torpedoes hits; no set has the
-    /// key, so 0 (twoteam/crew_spec_two_team.md 5.1 (A)).
-    pub torpedo_impact: f64,
     /// `Experience`: experience of a man of this rank (promotion threshold).
     pub experience: f64,
 }
@@ -75,7 +72,6 @@ impl Default for RankParams {
             dead: 0.0,
             sunk_ships: 0.0,
             torpedo_hit: 0.0,
-            torpedo_impact: 0.0,
             experience: 0.0,
         }
     }
@@ -190,7 +186,6 @@ impl CrewRules {
                 dead: f("Dead", d.dead),
                 sunk_ships: f("SunkShips", d.sunk_ships),
                 torpedo_hit: f("TorpedoHit", d.torpedo_hit),
-                torpedo_impact: f("TorpedoImpact", d.torpedo_impact),
                 experience: f("Experience", d.experience),
             });
         }
@@ -689,7 +684,7 @@ mod tests {
     #[test]
     fn rules_tables() {
         let rules = CrewRules::from_ini(&ini(
-            "[CREW_0]\nQualEffect=1\nFatigueMax=0.4\n[CREW_1]\nQualEffect=2.5\n\
+            "[CREW_0]\nQualEffect=1\nFatigueMax=0.4\nTorpedoHit=0.05\n[CREW_1]\nQualEffect=2.5\n\
              [COMPARTMENT]\nNumberOfCrew0=4\nInterval1_0=2\nInterval2_0=3\nInterval3_0=5\n\
              NumberOfCrew1=8\nInterval1_1=4\nInterval2_1=6\nInterval3_1=9\n\
              [FATIGUE_COEF]\nRegularFactor30=0.5\nSpecificFactor31=0.25\nBadWeather3=0.125\n\
@@ -699,6 +694,8 @@ mod tests {
         assert_eq!(rules.rank(1).qual_effect, 2.5);
         assert_eq!(rules.rank(7).qual_effect, 2.5);
         assert_eq!(rules.rank(0).fatigue_max, 0.4);
+        // The torpedo-hit morale is the data's `TorpedoHit`.
+        assert_eq!(rules.rank(0).torpedo_hit, 0.05);
         assert_eq!(rules.row(4).unwrap().intervals, [2.0, 3.0, 5.0]);
         assert_eq!(rules.row(5).unwrap().crew, 8);
         assert_eq!(rules.row(20).unwrap().crew, 8);

@@ -1,10 +1,12 @@
 //! Patrol-save of the crews (`crate::save`).
 //!
 //! Saved, per unit with a crew: every man (name, rank, qualifications, experience, renown,
-//! patrols, morale, fatigue, health, hit points, place, post, roster slot), the men ashore,
-//! the cached compartment status, the surfaced flag, the gun and repair flags, the men's
-//! movement lists (watch below, engine moved), the torpedoes and hits the crew has seen,
-//! the last refusal and the full-strength sums, the men on deck; whether fatigue is held.
+//! patrols, morale, fatigue, health, hit points and the decorations' bonus, place, post,
+//! roster slot), the men ashore, the cached compartment status, the surfaced flag, the gun
+//! and repair flags, the men's movement lists (watch below, engine moved), the torpedoes and
+//! hits the crew has seen, the last refusal and the full-strength sums, the men on deck, the
+//! rooms' hit points and where the team works; whether fatigue is held. Loading sets every
+//! value as saved and applies no morale change of its own.
 //!
 //! Left out: the rules and the boat's layout (read from the data when the crew is made).
 //! A saved crew needs the rebuilt scenario to have a crew for that unit as well (the
@@ -40,6 +42,7 @@ impl CrewMember {
             fatigue: 0.0,
             health: Health::Healthy,
             hit_points: 0.0,
+            hp_bonus: 0.0,
             compartment: None,
             post: 0,
             roster_slot: 0,
@@ -142,6 +145,33 @@ mod tests {
         let mut state_b = CrewState::default();
         state_b.rows = vec![None, Some(Box::new(crew(1)))];
         assert_eq!(round_trip(&state_a, &mut state_b).unwrap(), None);
+    }
+
+    /// A loaded crew is the saved one: morale, hit points and the decorations' bonus, the
+    /// torpedoes in the water, the rooms' hit points and the team's room come back as saved,
+    /// and loading changes no morale.
+    #[test]
+    fn loading_makes_no_morale_jump() {
+        let mut a = crew(2);
+        a.members[0].morale = 0.37;
+        a.members[1].hp_bonus = 10.0;
+        a.members[1].hit_points = 17.0;
+        a.torpedoes = vec![UnitId(3)];
+        a.room_hit_points[Compartment::BowTorpedo.id()] = 450.0;
+        a.team_at = Some(Compartment::CommandRoom);
+        let mut state_a = CrewState::default();
+        state_a.rows = vec![Some(Box::new(a))];
+        let mut state_b = CrewState::default();
+        state_b.rows = vec![Some(Box::new(crew(2)))];
+        assert_eq!(round_trip(&state_a, &mut state_b).unwrap(), None);
+        let b = state_b.get(UnitId(0)).unwrap();
+        assert_eq!(b.members[0].morale, 0.37);
+        assert_eq!(
+            (b.members[1].hp_bonus, b.members[1].hit_points),
+            (10.0, 17.0)
+        );
+        assert_eq!(b.room_hit_points(Compartment::BowTorpedo), 450.0);
+        assert_eq!(b.team_at(), Some(Compartment::CommandRoom));
     }
 
     #[test]

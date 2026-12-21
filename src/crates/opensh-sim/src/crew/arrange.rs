@@ -211,6 +211,67 @@ impl Crew {
     }
 }
 
+impl Crew {
+    /// Moves every wounded man outside the quarters to a free bunk (`crew::update` runs it
+    /// while fatigue is held: the time compression above the data's `3DRender`, *ours* for
+    /// the trigger): in roster order, each to a quarters with a free slot that is not
+    /// `skip` (destroyed or flooded), the one with a healthy medic first, else bow first
+    /// (*ours*); while no bunk is free the rest stay. A wounded man holding a post (an
+    /// officer's, or a radio-room place: [`Crew::post_holder`]) stays at it, since a wounded
+    /// man still holds his post and his orders would otherwise be refused (*ours*). A moved
+    /// man leaves the watch's and the engine crew's return lists. Returns the men moved.
+    pub fn wounded_to_bunks(&mut self, skip: &[Compartment]) -> u32 {
+        let holders: Vec<usize> = super::posts::Post::ALL
+            .into_iter()
+            .filter_map(|p| self.post_holder(p))
+            .filter_map(|h| self.members.iter().position(|m| std::ptr::eq(m, h)))
+            .collect();
+        let wounded: Vec<u16> = self
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| {
+                m.health == super::Health::Wounded
+                    && m.compartment.is_some_and(|c| !c.is_quarters())
+                    && !holders.contains(i)
+            })
+            .filter_map(|(i, _)| u16::try_from(i).ok())
+            .collect();
+        let mut moved = 0;
+        for i in wounded {
+            let Some(q) = self.free_bunk(skip) else {
+                break;
+            };
+            self.put(i, q);
+            self.watch_below.retain(|&k| k != i);
+            self.engine_moved.retain(|&k| k != i);
+            moved += 1;
+        }
+        moved
+    }
+
+    /// A quarters with a free slot that is not `skip`: one with a healthy medic (a petty
+    /// officer or officer holding the qualification) first, else bow first.
+    fn free_bunk(&self, skip: &[Compartment]) -> Option<Compartment> {
+        let open: Vec<Compartment> = [C::BowQuarters, C::SternQuarters]
+            .into_iter()
+            .filter(|q| self.layout.has(*q) && !skip.contains(q) && self.free(*q) > 0)
+            .collect();
+        let medic = |q: Compartment| {
+            self.members.iter().any(|m| {
+                m.compartment == Some(q)
+                    && m.health == super::Health::Healthy
+                    && m.crew_type != CrewType::Sailor
+                    && m.has(super::Qualification::Medic)
+            })
+        };
+        open.iter()
+            .copied()
+            .find(|q| medic(*q))
+            .or(open.first().copied())
+    }
+}
+
 /// The bridge officer leads the watch and is not drawn away.
 pub(super) fn is_leader(m: &super::CrewMember) -> bool {
     m.compartment == Some(C::Bridge) && m.crew_type == CrewType::Officer

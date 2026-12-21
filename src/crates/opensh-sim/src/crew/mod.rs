@@ -245,8 +245,13 @@ pub struct CrewMember {
     pub fatigue: f64,
     /// Health.
     pub health: Health,
-    /// Hit points (the rank's `Hp` when healthy).
+    /// Hit points: the rank's `Hp` plus [`CrewMember::hp_bonus`] when whole; one hit takes
+    /// one ([`Crew::wound`]): wounded at [`WOUNDED_AT`] or below, dead at [`DEAD_AT`].
     pub hit_points: f64,
+    /// Hit points his decorations add above the rank's `Hp` (`Basic.cfg [MEDALS_CREW]
+    /// HpStep` / `HpStep1stClass`, *data*; the career's medals): his ceiling is
+    /// [`CrewMember::max_hit_points`], kept through the bunks' healing.
+    pub hp_bonus: f64,
     /// Where he is; `None` once buried.
     pub compartment: Option<Compartment>,
     /// Roster `Index`: the officer's post (non-zero for the officers of the bridge and the
@@ -285,6 +290,7 @@ impl CrewMember {
             fatigue: rank.fatigue_min,
             health: Health::Healthy,
             hit_points: rank.hit_points,
+            hp_bonus: 0.0,
             compartment: None,
             post: 0,
             roster_slot: 0,
@@ -338,6 +344,17 @@ impl CrewMember {
     /// Alive (wounded or healthy).
     pub fn alive(&self) -> bool {
         self.health != Health::Dead
+    }
+
+    /// His hit points when whole: the rank's `Hp` plus his decorations' [`Self::hp_bonus`].
+    pub fn max_hit_points(&self, rank: &RankParams) -> f64 {
+        rank.hit_points + self.hp_bonus.max(0.0)
+    }
+
+    /// Whether a hit in his room still reaches him: alive and not yet below
+    /// [`WOUNDED_AT`] (a man below it takes no more, [`Crew::hit_by_damage`]).
+    pub fn takes_hits(&self) -> bool {
+        self.alive() && self.hit_points >= WOUNDED_AT
     }
 }
 
@@ -642,11 +659,22 @@ pub struct Crew {
     /// The "not enough crew" warning (716) was given for the diesel / electric room and the
     /// level has not recovered since (saved).
     short_warned: [bool; 2],
+    /// Each location's zone hit points (`Zones.cfg` `HitPoints` of the boat's compartment
+    /// or outer zone, *data*; by compartment id, 0 for the team): the per-room count a
+    /// rise in its damage share is multiplied by for the hits its men take
+    /// ([`Crew::hit_by_damage`]). Read from the boat's damage row each update; saved.
+    room_hit_points: [f64; COMPARTMENTS],
+    /// Where the damage-control team works (`damage::RepairState::at`), read each update:
+    /// its men share that room's hits ([`Crew::hit_by_damage`]). Saved.
+    team_at: Option<Compartment>,
 }
 
-/// Hit points a man keeps when a first hit wounds him (he then mends in the quarters; the
-/// next hit kills him). twoteam/behaviour_spec_two_team.md 1.5 (A): "just above 0".
-pub const WOUNDED_HIT_POINTS: f64 = 1.0;
+/// Hit points at or below which a man is wounded (while above [`DEAD_AT`]); one hit takes
+/// one hit point, so a stock seaman (`Hp` 10) is wounded by his tenth hit (*reference*).
+pub const WOUNDED_AT: f64 = 0.0;
+
+/// Hit points at or below which a man is dead (*reference*); the dead are held there.
+pub const DEAD_AT: f64 = -1.0;
 
 /// Effect of a wounded man relative to a healthy one: none, a wounded man stops working
 /// (twoteam/behaviour_spec_two_team.md 1.4 (A)).

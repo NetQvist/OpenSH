@@ -280,7 +280,10 @@ impl Crewman {
         }
         m.experience = self.experience;
         m.patrols = self.patrols;
-        m.hit_points = rank.hit_points + self.hp_bonus;
+        // The decorations' hit points are his own ceiling aboard (`CrewMember::hp_bonus`):
+        // the bunks heal him back to it.
+        m.hp_bonus = self.hp_bonus.max(0.0);
+        m.hit_points = m.max_hit_points(&rank);
         m.morale = rank.morale_max;
         m.health = if self.wounded {
             Health::Wounded

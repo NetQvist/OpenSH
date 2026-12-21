@@ -485,28 +485,51 @@ fn crew_orders() {
     assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::SameCompartment));
 }
 
-/// Damage to a room hits its men by the room's exposure; a first hit wounds, a second kills
-/// (twoteam/behaviour_spec_two_team.md 1.5 (A)).
+/// Damage to a room hits its men: the rise in its damage × its exposure × its zone hit
+/// points (stock 200), one hit point each, round-robin; wounded at 0, dead at −1.
 #[test]
-fn damage_hits_men_by_exposure_wound_then_kill() {
+fn damage_hits_men_one_hit_point_at_a_time() {
     let mut w = world();
     let crew = w.state.crew.get_mut(w.boat).unwrap();
     let men = crew.members_in(Compartment::RadioRoom);
-    // A wrecked enclosed room (exposure 0.1) with draws below the chance hits every man...
+    // A wrecked enclosed room (exposure 0.1): 20 hits over its two men, ten each.
     assert_eq!(
-        crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.05),
+        crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.99),
         men.len() as u32
     );
-    assert!(
-        men.iter()
-            .all(|&m| crew.members[usize::from(m)].health == Health::Wounded)
-    );
-    // ...and a draw above it hits none; the second hit kills the wounded.
-    assert_eq!(crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.5), 0);
-    crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.05);
+    assert!(men.iter().all(|&m| {
+        let m = &crew.members[usize::from(m)];
+        m.health == Health::Wounded && m.hit_points == 0.0
+    }));
+    // A tenth of the room more: two hits, one each, kills them.
+    crew.hit_by_damage(Compartment::RadioRoom, 0.1, |_| 0.99);
     assert!(
         men.iter()
             .all(|&m| crew.members[usize::from(m)].health == Health::Dead)
+    );
+}
+
+/// Above the compression that holds fatigue the wounded go to free bunks.
+#[test]
+fn the_wounded_go_to_the_bunks_while_fatigue_is_held() {
+    let mut w = world();
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    let m = crew.members_in(Compartment::BowTorpedo)[0];
+    crew.wound(m, 10.0);
+    run(&mut w, 2);
+    assert_eq!(
+        c(&w).members[usize::from(m)].compartment,
+        Some(Compartment::BowTorpedo)
+    );
+    let hold = Order {
+        unit: w.boat,
+        command: Command::HoldFatigue(true),
+    };
+    step(&mut w.state, &[hold], &mut Vec::new());
+    assert!(
+        c(&w).members[usize::from(m)]
+            .compartment
+            .is_some_and(Compartment::is_quarters)
     );
 }
 
@@ -516,7 +539,10 @@ fn wounds_deaths_and_burial() {
     let crew = w.state.crew.get_mut(w.boat).unwrap();
     let m = crew.members_in(Compartment::RadioRoom)[0];
     let morale = crew.members[0].morale;
-    assert_eq!(crew.wound(m, 4.0), Some(Health::Wounded));
+    // Four hit points of ten leave him healthy; his tenth wounds him.
+    assert_eq!(crew.wound(m, 4.0), Some(Health::Healthy));
+    assert_eq!(crew.members[0].morale, morale);
+    assert_eq!(crew.wound(m, 6.0), Some(Health::Wounded));
     assert!((crew.members[0].morale - (morale - 0.1)).abs() < 1e-12);
     // A wounded man counts for nothing (twoteam/behaviour_spec_two_team.md 1.4 (A)).
     assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.0);
@@ -534,7 +560,8 @@ fn wounds_deaths_and_burial() {
     let medic = &mut crew.members[usize::from(medic)];
     medic.crew_type = CrewType::PettyOfficer;
     medic.add_qualification(Qualification::Medic);
-    crew.wound(q, 0.5);
+    crew.wound(q, 10.0);
+    crew.members[usize::from(q)].hit_points = 9.5;
     run(&mut w, 3 * 60 * 10 * 20 + 20);
     assert_eq!(c(&w).members[usize::from(q)].health, Health::Healthy);
 }
