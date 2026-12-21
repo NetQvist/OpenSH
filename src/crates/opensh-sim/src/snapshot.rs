@@ -505,6 +505,12 @@ pub struct PlayerView {
     /// The damage page: locations, equipment, the damage-control team, pumps (`None` for
     /// a ship).
     pub damage: Option<damage::BoatDamageView>,
+    /// The hull's structural hit points when whole (`DamageState::hull_hit_points`; 0
+    /// without a hull): the hit points behind [`damage::BoatDamageView::hull`].
+    pub hull_hit_points: f64,
+    /// The run's seed (`SimState::seed`), for the presentation's draws that must come out
+    /// the same in every replay of the run (the rooms' damage reactions).
+    pub seed: u64,
     /// Torpedoes of a TDC salvo still to be launched (fire is refused while > 0).
     pub salvo_pending: usize,
     /// Torpedoes left in the bow and stern room reserves.
@@ -578,6 +584,8 @@ impl Default for PlayerView {
             systems: Vec::new(),
             crush_depth: None,
             damage: None,
+            hull_hit_points: 0.0,
+            seed: 0,
             salvo_pending: 0,
             reserves: (0, 0),
             realism: Realism::default(),
@@ -982,6 +990,8 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         systems: state.damage.systems(id),
         crush_depth: state.damage.crush_depth(id),
         damage: damage::repair::view(state, id),
+        hull_hit_points: state.damage.hull_hit_points(id),
+        seed: state.seed,
         salvo_pending: state.tdc.salvo_pending(id),
         reserves: state.weapons.reserves(id),
         realism: state.effective_realism(),

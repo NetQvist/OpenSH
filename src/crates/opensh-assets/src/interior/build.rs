@@ -69,6 +69,8 @@ pub(super) fn load(
         glass,
     } = scan_sim(vfs, &mut builder, boat, room, &scene, &index);
 
+    let mut reactions = scan_reactions(vfs, builder.cache(), boat, room, &scene, (&index, &world));
+
     // Eyes and hidden nodes (`.cam`), with the camera library.
     let library = CameraLibrary::load(vfs, builder.cache());
     let CamScan {
@@ -110,6 +112,12 @@ pub(super) fn load(
         .unwrap_or(Vec3::ZERO);
     rebase(&mut model, origin);
     shift_to_origin(origin, &mut eyes, &mut lamps, &mut dials, &mut clickables);
+    for g in &mut reactions.generators {
+        g.position -= origin;
+        for e in &mut g.emitters {
+            e.position -= origin;
+        }
+    }
     let free_index = library
         .index_named(room.free_camera_name())
         .unwrap_or_else(|| room.free_camera_index());
@@ -132,9 +140,135 @@ pub(super) fn load(
         light,
         fog,
         flicker,
+        reactions,
         hidden,
         clickables,
     })
+}
+
+/// The room's damage reactions: its effect graphs (`StateMachineWrapper` of the `.sim` or
+/// the `.dat`, found by `GraphName` among the library's state graphs), its `$Gen`
+/// generators (nodes of the `.dat` whose names start with `$Gen`, case-insensitive, at most
+/// [`MAX_ROOM_GENERATORS`], with the particle generators on them and their children) and
+/// the effect categories (`InteriorEffectsManager`). Positions are model space.
+fn scan_reactions(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    boat: &str,
+    room: Room,
+    scene: &Scene,
+    (index, world): (&HashMap<ObjectId, usize>, &[Mat4]),
+) -> RoomReactions {
+    let position = |id: ObjectId| {
+        index
+            .get(&id)
+            .and_then(|&n| world.get(n))
+            .map(|m| m.w_axis.truncate())
+    };
+    let emitter = |id: ObjectId| -> Option<RoomEmitter> {
+        let c = scene
+            .controllers
+            .iter()
+            .find(|c| c.target == id && c.class == "ParticleGenerator")?;
+        Some(RoomEmitter {
+            name: scene.name(id).unwrap_or("").trim().to_string(),
+            position: position(id).unwrap_or(Vec3::ZERO),
+            generator: crate::particle_gen::ParticleGen::of_controller(c)?,
+        })
+    };
+    let mut ids = Vec::new();
+    let mut generators = Vec::new();
+    for n in &scene.nodes {
+        let Some(name) = scene.name(n.id).map(str::trim) else {
+            continue;
+        };
+        if !name.to_ascii_lowercase().starts_with("$gen") {
+            continue;
+        }
+        if generators.len() == MAX_ROOM_GENERATORS {
+            break;
+        }
+        let emitters: Vec<RoomEmitter> = std::iter::once(n.id)
+            .chain(
+                scene
+                    .nodes
+                    .iter()
+                    .filter(|k| k.parent == n.id)
+                    .map(|k| k.id),
+            )
+            .filter_map(emitter)
+            .collect();
+        ids.push(n.id);
+        generators.push(RoomGenerator {
+            name: name.to_string(),
+            node: index.get(&n.id).copied(),
+            position: position(n.id)
+                .or_else(|| emitters.first().map(|e| e.position))
+                .unwrap_or(Vec3::ZERO),
+            emitters,
+        });
+    }
+    let sim = optional_scene(vfs, cache, &room_path(boat, room, "sim"));
+    let mut graphs = Vec::new();
+    let mut categories = Vec::new();
+    let mut total_to_play = 0;
+    let controllers = scene
+        .controllers
+        .iter()
+        .chain(sim.iter().flat_map(|s| s.controllers.iter()));
+    for c in controllers {
+        match c.class.as_str() {
+            "StateMachineWrapper" => {
+                let Some(name) = tree_of(c).and_then(|t| {
+                    t.get("GraphName")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }) else {
+                    continue;
+                };
+                match cache.state_graph(vfs, name.trim()) {
+                    Some(g) => graphs.push(g),
+                    None => tracing::debug!("room effect graph {name} not in the library"),
+                }
+            }
+            "InteriorEffectsManager" if categories.is_empty() => {
+                let Some(t) = tree_of(c) else { continue };
+                total_to_play = t
+                    .get("TotalToPlay")
+                    .and_then(Value::as_i32)
+                    .map_or(0, |v| v.max(0) as u32);
+                categories = t
+                    .get("Categories")
+                    .and_then(Value::as_array)
+                    .map(|cats| {
+                        cats.iter()
+                            .map(|cat| {
+                                cat.get("Objects")
+                                    .and_then(Value::as_array)
+                                    .map(|objects| {
+                                        objects
+                                            .iter()
+                                            .filter_map(|o| match o {
+                                                Value::Id(id) => ids.iter().position(|g| g == id),
+                                                _ => None,
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+    RoomReactions {
+        graphs,
+        generators,
+        categories,
+        total_to_play,
+    }
 }
 
 /// Controllers of the room file itself: light, fog, flicker, billboards, lamps.

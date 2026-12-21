@@ -11,7 +11,8 @@
 //! - [`Dial`]s: animated needles and sliders, driven by an [`InteriorState`],
 //! - [`Pendulum`]s: hanging items that swing with the hull,
 //! - the room light (day and night colours), the room fog, lamp positions and flicker
-//!   patterns.
+//!   patterns,
+//! - [`RoomReactions`]: the room's damage effect graphs and `$Gen` generators.
 //! - the room's [`FreeCamera`] (how the free camera moves) and, built on demand, a
 //!   [`RoomCollider`] that keeps a moving eye inside the room.
 //! - [`Clickable`]s: the room's clickable objects (`.cam` `Focusable3DObj`) with their
@@ -564,6 +565,65 @@ impl GlowSprite {
     }
 }
 
+/// Most `$Gen` generators a room collects (*reference*; the stock command rooms have
+/// 20 to 22).
+pub const MAX_ROOM_GENERATORS: usize = 30;
+
+/// A room's damage effect generator: a node named `$Gen…` with the particle generators on
+/// it or on its children (steam `$Gen_Aburi`, fuse sparks `$Gen_Sigurante`, flange spray
+/// `$Gen_Flansha_01..03`, glass shards `$Gen_GL_Cioburi..`). Off until the room's graphs
+/// start it ([`RoomReactions`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomGenerator {
+    /// The node's name (`$Gen_Aburi`).
+    pub name: String,
+    /// Its node (index into [`Model::nodes`]), if the model kept it.
+    pub node: Option<usize>,
+    /// Where it sits (room space, as [`Lamp::position`]).
+    pub position: Vec3,
+    /// Its emitters: the node's own `ParticleGenerator` and its children's, with their
+    /// nodes and room-space positions.
+    pub emitters: Vec<RoomEmitter>,
+}
+
+/// One particle generator of a [`RoomGenerator`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomEmitter {
+    /// Its node's name (`$Abur`, `$Flansha03_00`).
+    pub name: String,
+    /// Where it sits (room space).
+    pub position: Vec3,
+    /// The generator's record.
+    pub generator: crate::particle_gen::ParticleGen,
+}
+
+/// What a room does when the boat is damaged (`notes/formats/sim/generic.md`,
+/// `StateMachineWrapper` and `InteriorEffectsManager`): its effect graphs, its `$Gen`
+/// generators and their random-pick categories. Run by `opensh_present::room_effects`.
+#[derive(Debug, Clone, Default)]
+pub struct RoomReactions {
+    /// The room's effect graphs (`StateMachineWrapper.GraphName`, found among the library's
+    /// state graphs), in file order.
+    pub graphs: Vec<std::sync::Arc<crate::crew::StateGraph>>,
+    /// The `$Gen` generators, in node order, at most [`MAX_ROOM_GENERATORS`].
+    pub generators: Vec<RoomGenerator>,
+    /// The effect categories (`InteriorEffectsManager.Categories[].Objects`) as indices into
+    /// [`Self::generators`] (objects that are no collected generator are left out).
+    pub categories: Vec<Vec<usize>>,
+    /// `InteriorEffectsManager.TotalToPlay` (0 in every set: the default applies).
+    pub total_to_play: u32,
+}
+
+impl RoomReactions {
+    /// The generator named `name` (case-insensitive).
+    pub fn generator(&self, name: &str) -> Option<usize> {
+        let name = name.trim();
+        self.generators
+            .iter()
+            .position(|g| g.name.eq_ignore_ascii_case(name))
+    }
+}
+
 /// The room's light (`InteriorLight` on the ambient light node): colours are linear RGB.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RoomLight {
@@ -638,6 +698,9 @@ pub struct Interior {
     pub fog: Option<RoomFog>,
     /// Light flicker patterns (`LightEffect.Categories`): (level, seconds) steps.
     pub flicker: Vec<Vec<(f32, f32)>>,
+    /// What the room does when the boat is damaged: effect graphs and `$Gen` generators
+    /// (empty for a room without them: the stock conning towers and radio rooms).
+    pub reactions: RoomReactions,
     /// Nodes hidden from some cameras (`HideObj`): node index and camera indices (crew
     /// sockets of the station the player takes).
     pub hidden: Vec<(usize, Vec<i32>)>,

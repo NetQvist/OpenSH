@@ -22,8 +22,8 @@
   departure hour is ours (08:00); a new career is saved only when its first patrol starts; academy: no tutorial video, the
   which middle level starts Average is ours; loading pictures of the mod packs are drawn by the stock
   frame position.
-- Interiors: the 3D objects' tooltips show in the HUD's strip (*ours*), no
-  flicker on damage; the planes' angles read 0 (fuel, air and the CO2 dial show the simulation's
+- Interiors: the 3D objects' tooltips show in the HUD's strip (*ours*), the damage
+  generators' particles are not drawn (their rules run); the planes' angles read 0 (fuel, air and the CO2 dial show the simulation's
   supplies, the air dial full at the larger end of its own `RealVal` range); the telegraph step order (stop 5, ahead 6-10, astern
   2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
   back of Shift+F2.

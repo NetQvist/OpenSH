@@ -449,8 +449,9 @@ impl GraphRunner {
             "IsWatchActive" => self.watch_active(),
             "IsWatchNotActive" => !self.watch_active(),
             "IsAtMargin" => self.at_margin(),
-            // Not modelled: timers, flooding and damage of single systems (the rooms'
-            // effect graphs).
+            // Timers, flooding, hull integrity and damage of single parts belong to the
+            // rooms' effect graphs, which run in their own runner over the boat's damage
+            // ([`RoomCue`], `opensh_present::room_effects`); no figure's graph asks them.
             _ => false,
         }
     }
@@ -607,5 +608,189 @@ impl GraphRunner {
             }
             None => false,
         }
+    }
+}
+
+/// What a room's effect graph asks (the `StateMachineWrapper` graphs of a room's `.sim`:
+/// `GraphAburi`, `GraphFl_01`..`03`, `GraphHitPointsAll`, `GraphLight_Dial`, …): the cue
+/// sources of the rooms' damage reactions, read from a branch's condition. The game
+/// answers them from the boat's damage (`opensh_present::room_effects`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RoomCue {
+    /// `true`: always.
+    Always,
+    /// `HasDamageOn <part>`: the named compartment, equipment or system is damaged.
+    HasDamageOn(String),
+    /// `NoDamageOn <part>`: it is not.
+    NoDamageOn(String),
+    /// `HasFloodIn <compartment>`: water stands in the named compartment.
+    HasFloodIn(String),
+    /// `NoFloodIn <compartment>`: no water stands in it (the room's water, never its
+    /// damage).
+    NoFloodIn(String),
+    /// `HasFlood`: water stands in any compartment.
+    HasFlood,
+    /// `NoFlood`: no water stands anywhere.
+    NoFlood,
+    /// `HullIntegrity <p>`: the hull's hit points left are at most `p` % of its full
+    /// hit points (an empty argument: 0).
+    HullIntegrity(f64),
+    /// `HitPointsLostGreaterThan <n>`: the hull lost more than `n` hit points since the
+    /// previous tick.
+    HitPointsLostGreaterThan(f64),
+    /// `OnHitGreaterThan <n>`: the strongest hit since the previous tick took more than
+    /// `n` hull hit points.
+    OnHitGreaterThan(f64),
+    /// `OnCollision`: the boat struck a hull or ran hard aground since the previous tick.
+    OnCollision,
+    /// `TimerElapsed <name>`: the graph's timer of that name ran out (it is cleared).
+    TimerElapsed(String),
+    /// `random <p>`: true with chance `p` each time it is asked.
+    Random(f64),
+    /// Anything else (never holds).
+    Other(String),
+}
+
+impl RoomCue {
+    /// The cue a branch's condition asks.
+    pub fn of(b: &GraphBranch) -> RoomCue {
+        let arg = b.condition_arg().trim();
+        let num = || arg.parse::<f64>().unwrap_or(0.0);
+        match b.condition_name() {
+            "true" => RoomCue::Always,
+            "HasDamageOn" => RoomCue::HasDamageOn(arg.to_string()),
+            "NoDamageOn" => RoomCue::NoDamageOn(arg.to_string()),
+            "HasFloodIn" => RoomCue::HasFloodIn(arg.to_string()),
+            "NoFloodIn" => RoomCue::NoFloodIn(arg.to_string()),
+            "HasFlood" => RoomCue::HasFlood,
+            "NoFlood" => RoomCue::NoFlood,
+            "HullIntegrity" => RoomCue::HullIntegrity(num()),
+            "HitPointsLostGreaterThan" => RoomCue::HitPointsLostGreaterThan(num()),
+            "OnHitGreaterThan" => RoomCue::OnHitGreaterThan(num()),
+            "OnCollision" => RoomCue::OnCollision,
+            "TimerElapsed" => RoomCue::TimerElapsed(arg.to_string()),
+            "random" => RoomCue::Random(num()),
+            other => RoomCue::Other(other.to_string()),
+        }
+    }
+}
+
+/// What a room's effect graph does when a branch is taken (its actions).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RoomCommand {
+    /// `StartEffect <$Gen…>`: start a generator of the room.
+    StartEffect(String),
+    /// `StopEffect <$Gen…>`: stop it.
+    StopEffect(String),
+    /// `StopAllEffects`: stop every generator the graph started (no graph of the three
+    /// sets uses it; *our reading* of the name).
+    StopAll,
+    /// `StartTimer <name>,<seconds>`: (re)start the graph's timer of that name.
+    StartTimer(String, f64),
+    /// `PlayLightEffect`: play a lamp flicker pattern of the room's light, unless one plays.
+    PlayLightEffect,
+    /// `PlayRandomEffects <n0>,<n1>,…`: play `n_i` generators drawn from the room's
+    /// effect category `i` (`InteriorEffectsManager.Categories`).
+    PlayRandomEffects(Vec<u32>),
+    /// Anything else (ignored).
+    Other(String),
+}
+
+impl RoomCommand {
+    /// The command of a branch's action.
+    pub fn of(a: &GraphAction) -> RoomCommand {
+        let arg = a.arg().trim();
+        match a.command.as_str() {
+            "StartEffect" => RoomCommand::StartEffect(arg.to_string()),
+            "StopEffect" => RoomCommand::StopEffect(arg.to_string()),
+            "StopAllEffects" | "StopAll" => RoomCommand::StopAll,
+            "StartTimer" => {
+                let mut parts = arg.split(',');
+                let name = parts.next().unwrap_or("").trim().to_string();
+                let seconds = parts
+                    .next()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                RoomCommand::StartTimer(name, seconds)
+            }
+            "PlayLightEffect" => RoomCommand::PlayLightEffect,
+            "PlayRandomEffects" => RoomCommand::PlayRandomEffects(
+                arg.split(',')
+                    .filter_map(|s| s.trim().parse::<u32>().ok())
+                    .collect(),
+            ),
+            other => RoomCommand::Other(other.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod room_cue_tests {
+    use super::*;
+
+    fn branch(cond: &[&str], actions: &[(&str, &str)]) -> GraphBranch {
+        GraphBranch {
+            to: 1,
+            kind: KIND_POLL,
+            condition: cond.iter().map(|s| s.to_string()).collect(),
+            actions: actions
+                .iter()
+                .map(|(c, a)| GraphAction {
+                    command: c.to_string(),
+                    args: vec![a.to_string()],
+                })
+                .collect(),
+        }
+    }
+
+    /// The rooms' conditions and actions read from a branch as the graphs write them.
+    #[test]
+    fn room_cues_and_commands_read_from_branches() {
+        let cue = |c: &[&str]| RoomCue::of(&branch(c, &[]));
+        assert_eq!(cue(&["true"]), RoomCue::Always);
+        assert_eq!(
+            cue(&["HasDamageOn", "Compressor"]),
+            RoomCue::HasDamageOn("Compressor".into())
+        );
+        assert_eq!(
+            cue(&["NoFloodIn", "Engines_Room"]),
+            RoomCue::NoFloodIn("Engines_Room".into())
+        );
+        assert_eq!(cue(&["HasFlood"]), RoomCue::HasFlood);
+        assert_eq!(cue(&["HullIntegrity", "90"]), RoomCue::HullIntegrity(90.0));
+        // The last threshold has no argument: 0.
+        assert_eq!(cue(&["HullIntegrity"]), RoomCue::HullIntegrity(0.0));
+        assert_eq!(
+            cue(&["HitPointsLostGreaterThan", "1"]),
+            RoomCue::HitPointsLostGreaterThan(1.0)
+        );
+        assert_eq!(cue(&["OnCollision"]), RoomCue::OnCollision);
+        assert_eq!(
+            cue(&["TimerElapsed", "Fl_03"]),
+            RoomCue::TimerElapsed("Fl_03".into())
+        );
+        let b = branch(
+            &["true"],
+            &[
+                ("StartTimer", "Multiple,5"),
+                ("StartEffect", "$Gen_Aburi"),
+                ("StopEffect", "$Gen_Aburi"),
+                ("PlayLightEffect", ""),
+                ("PlayRandomEffects", "1,1"),
+                ("PlayAnim", "x"),
+            ],
+        );
+        let commands: Vec<RoomCommand> = b.actions.iter().map(RoomCommand::of).collect();
+        assert_eq!(
+            commands,
+            vec![
+                RoomCommand::StartTimer("Multiple".into(), 5.0),
+                RoomCommand::StartEffect("$Gen_Aburi".into()),
+                RoomCommand::StopEffect("$Gen_Aburi".into()),
+                RoomCommand::PlayLightEffect,
+                RoomCommand::PlayRandomEffects(vec![1, 1]),
+                RoomCommand::Other("PlayAnim".into()),
+            ]
+        );
     }
 }

@@ -17,7 +17,10 @@ the keel, the local clock, tube switches lit for loaded tubes. The room sways wi
 hull's roll and pitch; the night colour (red in stock) when the sun is below −6°. The
 room's compartment's flooding, as the damage screen reports it, shows as water in the room
 with its lamps flickering as it reaches them (`opensh_present::room_flood`, the graphics
-option `FloodWater`; `rendering/interiors.md`, "Flood water"). Headless:
+option `FloodWater`; `rendering/interiors.md`, "Flood water"). The rooms' damage reactions
+run from each publish (`Interiors::on_events`, every loaded room shown or not): their
+effect graphs start and stop the `$Gen` generators and flicker the room's light on hits
+(`rendering/interiors.md`, "Damage reactions"). Headless:
 `--station command-room|command-free|radio-room --screenshot` renders the room
 (`command-aft` is an old name of `command-free`).
 

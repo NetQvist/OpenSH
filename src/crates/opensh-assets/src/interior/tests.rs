@@ -161,6 +161,7 @@ fn empty() -> Interior {
         light: RoomLight::default(),
         fog: None,
         flicker: Vec::new(),
+        reactions: Default::default(),
         hidden: Vec::new(),
         free_camera: None,
         clickables: Vec::new(),

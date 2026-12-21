@@ -18,11 +18,15 @@
 //!   The simulation has no fuel, air or CO₂ yet: full tanks and air, no CO₂.
 //! - Night lighting (the room's night colour, red in stock) when the sun is below the
 //!   game's night elevation.
+//! - Damage reactions (`opensh_present::room_effects`): every loaded room runs its effect
+//!   graphs over the boat's damage from each publish ([`Interiors::on_events`]), shown or
+//!   not; the shown room's light follows the flicker they play.
 
 use anyhow::{Context, Result, bail};
 use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room, RoomCollider};
 use opensh_assets::{AssetCache, FEW_MODELS_CACHE_BYTES};
+use opensh_present::room_effects::{ReactionLog, RoomEffects};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
     SceneDesc, SceneUpload, UploadedScene,
@@ -127,6 +131,8 @@ struct Loaded {
     clicks: Vec<crate::room_pick::RoomClick>,
     /// The room's sound sources by sound-table name, in the camera's frame.
     sounds: Vec<(String, glam::Vec3)>,
+    /// The room's damage reactions, kept up with the boat's [`ReactionLog`].
+    effects: RoomEffects,
 }
 
 /// The interior shown. The boat's rooms load behind the loading screen
@@ -150,6 +156,10 @@ pub struct Interiors {
     /// The graphics option "Flood water" is off: the rooms stay dry and their lamps steady
     /// ([`Self::set_flood_water`]).
     dry: bool,
+    /// The boat's damage over game time for the rooms' reactions ([`Self::on_events`]).
+    reaction_log: ReactionLog,
+    /// A jolt (collision, hard grounding) was counted since the last [`Self::record`].
+    jolt_pending: bool,
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
@@ -415,6 +425,9 @@ impl Interiors {
         view.bind(&uploaded);
         let instances = uploaded.instances.clone();
         let clicks = crate::room_pick::room_clicks(view.interior());
+        // A room loaded late replays the boat's damage so far.
+        let mut effects = RoomEffects::of(view.interior());
+        effects.catch_up(&self.reaction_log);
         self.rooms.push(Loaded {
             boat,
             room,
@@ -425,6 +438,7 @@ impl Interiors {
             collider: None,
             clicks,
             sounds,
+            effects,
         });
         self.rooms.len() - 1
     }
@@ -590,7 +604,21 @@ impl Interiors {
     /// whatever the player looked at before.
     /// A shock near the boat (`CrewCues::shock`) also pushes the rooms' hanging items
     /// ([`blast_push`]).
+    /// While the rooms follow the boat's damage ([`Self::on_events`]), the crew's
+    /// collision cue in the rooms is the reactions' jolt: a collision or a hard grounding,
+    /// at most once per `room_effects::JOLT_REPEAT_S`.
     pub fn record(&mut self, cues: &opensh_assets::crew::CrewCues, hull: HullAttitude, time: f64) {
+        let jolt = std::mem::take(&mut self.jolt_pending);
+        let jolted;
+        let cues = if self.reaction_log.active() && cues.collision != jolt {
+            jolted = opensh_assets::crew::CrewCues {
+                collision: jolt,
+                ..cues.clone()
+            };
+            &jolted
+        } else {
+            cues
+        };
         let push = cues.shock.map(|s| blast_push(s, time));
         for l in &mut self.rooms {
             l.view.record(time, cues, hull);
@@ -598,6 +626,31 @@ impl Interiors {
                 l.view.record_blast(time, p);
             }
         }
+    }
+
+    /// Takes in a publish: the player's boat's damage from the snapshot and the events
+    /// since the previous publish (its collisions and damaging groundings) for the rooms'
+    /// damage reactions; every loaded room, shown or not, runs its rules up to the
+    /// snapshot's time (`opensh_present::room_effects`).
+    pub fn on_events(&mut self, events: &[opensh_sim::SimEvent], snap: &opensh_sim::Snapshot) {
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let r = self.reaction_log.record(snap.tick.seconds(), p, events);
+        self.jolt_pending |= r.jolt;
+        for l in &mut self.rooms {
+            if r.reset {
+                l.effects.reset();
+            }
+            l.effects.catch_up(&self.reaction_log);
+        }
+    }
+
+    /// The shown room's damage reactions (the generators running, the flicker); `None`
+    /// when no room is shown.
+    pub fn room_effects(&self) -> Option<&RoomEffects> {
+        self.place?;
+        self.rooms.get(self.shown?).map(|l| &l.effects)
     }
 
     /// Records the player's boat's place from the simulation snapshot of game time `time`
@@ -651,7 +704,8 @@ impl Interiors {
                 camera: &l.camera,
                 night,
                 time,
-                light_level: 1.0,
+                // The lamp flicker the room's graphs play (1 without).
+                light_level: l.effects.light_level(time),
                 flood,
             },
             &mut l.instances,

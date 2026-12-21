@@ -184,8 +184,84 @@ from other materials, while the folder holds 256×256 copies (gauge legends were
 
 Not yet: the glow's `LocalMovement` and `DepthTest false` (drawn depth-tested, set towards the
 eye instead), the glow's exact size unit (the intended glow looks tighter than the 1.52 m
-outer sprite's tail) and flicker on damage (`Interior::flicker_level` gives the level; pass it as
-`light_level`). The rooms' camera sway and free cameras exist (`game/interiors.md`).
+outer sprite's tail) and drawing the damage generators' particles ("Damage reactions"). The
+rooms' camera sway and free cameras exist (`game/interiors.md`).
+
+## Damage reactions
+
+The rooms answer the boat's damage with the effect graphs their `.sim` names
+(`StateMachineWrapper.GraphName`; stock, OAE and GWX alike: only the command rooms have
+them) and the `$Gen` generators of their `.dat`.
+
+- **Loading** (`opensh-assets` `interior/build.rs`, `Interior::reactions`, `RoomReactions`):
+  the graphs found by name among the library's state graphs (`AssetCache::state_graph`:
+  `Graph_$Gen_Aburi`, `Graph_$Gen_Sigurante`, `Graph_$Gen_Flansha_01..03`,
+  `Graph_$Gen_CutieElectrica`, `HitPointsAll`, `GraphLight_Dial`); the nodes named `$Gen…`
+  (at most 30, `MAX_ROOM_GENERATORS`, *reference*) with the `ParticleGenerator`s on them and
+  their children (`RoomGenerator`, `RoomEmitter`: name, room-space position, the generator's
+  record); the `InteriorEffectsManager` categories as generator indices (the stock command
+  rooms: the gauge-glass shards, then the three flanges) and `TotalToPlay`.
+- **Cues and commands** (`opensh-assets` `crew::graph::RoomCue`, `RoomCommand`): damage on a
+  named part (`HasDamageOn` / `NoDamageOn`), water in a named compartment or anywhere
+  (`HasFloodIn` / `NoFloodIn`, `HasFlood` / `NoFlood`), the hull at or under p % of its hit
+  points (`HullIntegrity p`: share left ≤ p / 100), hull hit points lost since the previous
+  tick (`HitPointsLostGreaterThan n`, `OnHitGreaterThan n`), a jolt (`OnCollision`), a
+  timer run out (`TimerElapsed`, which clears it); start and stop a generator, start a
+  timer (`StartTimer name,seconds`), play a flicker pattern (`PlayLightEffect`), play random
+  generators (`PlayRandomEffects n0,n1,…`).
+- **Inputs** (`opensh_present::room_effects::ReactionLog`, one per boat, fed by
+  `opensh::interior::Interiors::on_events` from each publish): the player view's
+  compartments (damaged: structure damage above 0; flooded: water above 0.1 %,
+  `FLOOD_MIN`), the damage page's equipment and the systems (damaged below full health),
+  the hull's share (`BoatDamageView::hull`) and full hit points
+  (`PlayerView::hull_hit_points`); the jolts: a collision with another hull or a grounding
+  that did damage (`SimEventKind::SeabedContact` with `damaged`), counted at most once per
+  3 s (`JOLT_REPEAT_S`). The graphs' part names match the damage model's word by word
+  (`Command_Room` the `CommandRoom`, `Engines_Room` both engine rooms, `Batteries` both
+  batteries and the battery system, `Compressor` the compressor). The samples are kept where
+  they change.
+- **Rules** (`RoomEffects`, one per loaded room): each graph compiled against the room's
+  generators; per graph its state, its own timers and the generators it holds. Each tick of
+  a fixed 0.1 s lattice of game time (`REACTION_TICK`, the crew's), every graph's timers
+  count down a tick, then the first branch of its state whose cue holds runs its actions and
+  moves it on (one branch per graph per tick). A generator runs while any graph holds it
+  or a random pick plays it, so one graph's stop never ends another's effect (the hull
+  graph's 5 s burst stops the steam it started, not the compressor's). A random pick draws
+  `n_i` generators of category `i` without replacement, at most `TotalToPlay` (0 in every
+  set: 10, `DEFAULT_TOTAL_TO_PLAY`, *reference*), each for 3 s (`RANDOM_BURST_S`). A
+  flicker pattern starts only when none plays: drawn at random among the room's
+  `LightEffect` patterns, each step's `Value` held for its `Time`, the light back to 1 after
+  the last step (`RoomEffects::light_level`; the game passes it as `InteriorInput::light_level`,
+  which scales the room light, the lamps' point lights and their glows).
+- **Same shown or not**: every loaded room runs its rules on each publish whether drawn or
+  not, and a room loaded later replays the boat's log from its first tick (ticks where
+  nothing can change are skipped), so the generators and the flicker at a game time do not
+  depend on what the player looked at. Draws come from the run's seed
+  (`PlayerView::seed`) and the tick. A load, another run or another boat starts the log and
+  the rules over.
+- **Crew**: while the rooms follow the boat, the rooms' crews take the reactions' jolts as
+  their collision cue (`OnCollision`: the stumble), so a hard grounding shakes them too and a
+  grinding hull at most once per 3 s.
+- Fixed behaviour: a flood cue tests the compartment's water, never its damage (a flooded
+  but undamaged engine room keeps its flange leaking until the water is gone); collisions,
+  hard groundings and any flooding start the reactions (fuse sparks, the flange spray, the
+  stumble).
+- In the data: compressor damage steams (`$Gen_Aburi`) until repaired; a jolt sparks the
+  fuse panel for 3 s (`$Gen_Sigurante`) and sprays the third flange for 5 s; any flood sprays
+  it until the water is gone; command-room damage leaks the first flange, engine-room water
+  the second; command-room or battery damage sparks the electric box for 1 s; each 10 % of
+  hull lost restarts a 5 s burst of box sparks and steam and a 3 s flange spray (50 %: the
+  first flange 5 s and the fuses 3 s); hull hit points lost above 1 in a tick flicker the
+  lamps and play one glass shard and one flange.
+- Not yet: the generators' particles are not drawn (interior frames draw no particle
+  effects); `RoomEffects::active` and `Interiors::room_effects` give the generators running.
+- Unit tests (`opensh-present` `room_effects::tests`): a hull drop to 85 % starts the 5 s and
+  3 s bursts at 10.1 s and ends them at 15.1 s and 13.1 s whether the room ran all along or
+  caught up later; flicker steps and restores; a flood cue follows the water, not the damage;
+  a collision and a grounding start the sparks at most once per repeat limit, a gentle
+  bottoming not; a timer cue that clears its timer is no quiet tick (the skipped ticks
+  change nothing); (`opensh-assets` `crew::graph::runner::room_cue_tests`) the cues and
+  commands read from branches.
 
 ## Flood water
 
