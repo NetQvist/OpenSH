@@ -25,6 +25,7 @@ mod guns;
 mod guns_hand;
 mod hydrophone;
 mod mission;
+mod mission_faults;
 mod mission_script;
 mod multiplayer;
 mod periscope;

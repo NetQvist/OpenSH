@@ -171,7 +171,11 @@ has it nowhere within 3 x the radius (`STILL_THERE_FACTOR`, *ours*: its route en
 exit date passed). A group of wrecks only stays while its wrecks are near, so sunk ships do
 not vanish in sight when the campaign's reckoning moves on. Groups the game has nothing of
 (land groups, aircraft) go by the campaign's dead reckoning; `forget` drops a group the
-game removed.
+game removed. Removing a group (sunk, streamed out, forgotten) never moves another:
+every group's place and route step is a function of its template, the time and the seed
+alone, so the next group of the same layer on the same route enters at the same update, at
+the same place and with the same rest of its route as when nothing was removed (test
+`stream::removing_a_group_mid_route_moves_the_next_on_its_route_not_a_step`).
 
 **What the player holds never leaves.** A group with a living unit the player holds
 (`InPlay::held`: a contact of the boat's lookouts, radar, hydrophone or sonar, or a unit

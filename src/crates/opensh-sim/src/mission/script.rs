@@ -19,7 +19,8 @@
 //!    changes, so an objective completed by an event can fire the triggers that wait for
 //!    it in the same tick;
 //! 5. delivers messages (a message to be repeated until received waits until the boat can
-//!    listen: surfaced or at periscope depth);
+//!    listen: surfaced or at periscope depth; every message waiting is delivered on the
+//!    first tick she can, all together);
 //! 6. settles the mission's status (boat lost, failed, accomplished).
 //!
 //! The player boats are the units flagged `player` at the first tick: the first is the
@@ -259,7 +260,8 @@ impl CrewCount {
 enum Condition {
     /// Inside a zone (index into `zones`).
     Zone(usize),
-    /// Minutes since the start, in ticks.
+    /// Minutes since the script's first tick, in ticks: the clock's time of day plays no
+    /// part, so a time past midnight fires on its tick like any other.
     Time(u64),
     /// An objective (index) in a state (`ObjState`).
     Objective(usize, i64),
@@ -400,7 +402,8 @@ pub struct MissionScript {
     pub kills: Vec<KillRecord>,
     /// Messages received, in order.
     pub messages: Vec<MissionMessage>,
-    /// Messages waiting for the boat to listen (event index).
+    /// Messages waiting for the boat to listen (event index, file order), all delivered on
+    /// the first tick she can.
     pending: Vec<usize>,
     /// The mission's state.
     pub status: MissionStatus,

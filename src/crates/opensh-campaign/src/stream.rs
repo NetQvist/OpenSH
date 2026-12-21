@@ -493,6 +493,83 @@ mod tests {
         assert!(s.split_stays(centre, &InPlay { held: true, ..gone }));
     }
 
+    /// Removing a traffic group from play mid-route (sunk, its wrecks then streamed out)
+    /// leaves the next group of its layer on the same route where it was: it enters at the
+    /// same update, at the same place, with the same rest of the route, as when nothing was
+    /// removed (a placement is a function of the template, the time and the seed alone).
+    #[test]
+    fn removing_a_group_mid_route_moves_the_next_on_its_route_not_a_step() {
+        let campaign = || {
+            let file = parse_layer(RND.as_bytes(), Layer::Random).unwrap();
+            Campaign::from_layers(vec![(Layer::Random, file)], Roster::default())
+        };
+        let (c, c_ref) = (campaign(), campaign());
+        let centre = GeoPos::new(300_000.0 / METRES_PER_DEGREE, 50.0, 0.0);
+        let mut s = Streamer::new(50_000.0, 1);
+        let mut reference = Streamer::new(50_000.0, 1);
+        let mut t = CampaignTime::from_codes(19410101, 0).unwrap();
+        let end = CampaignTime::from_codes(19410106, 0).unwrap();
+        // The first group in play: its key and when it entered.
+        let mut first: Option<(GroupKey, CampaignTime)> = None;
+        let mut wreck: Option<WorldPos> = None;
+        let mut first_left = false;
+        let (mut entered, mut entered_ref) = (Vec::new(), Vec::new());
+        while t < end {
+            entered_ref.extend(
+                reference
+                    .update(&c_ref, t, centre)
+                    .entered
+                    .into_iter()
+                    .map(|g| (t, g)),
+            );
+            // An hour after it entered it is sunk where it then is; two hours later its
+            // wrecks are out of play.
+            if let Some((key, at)) = first
+                && wreck.is_none()
+                && t >= at.plus_minutes(60.0)
+            {
+                let all = Area::around(centre, 1_000_000.0);
+                let g = c.spawns_in(t, &all, 1).into_iter().find(|g| g.key == key);
+                wreck = Some(g.expect("mid-route").position);
+            }
+            let sunk = |k: GroupKey| {
+                let (key, at) = first?;
+                let position = if t >= at.plus_minutes(180.0) {
+                    WorldPos::from_geo(GeoPos::new(20.0, 50.0, 0.0))
+                } else {
+                    wreck?
+                };
+                (k == key).then_some(InPlay {
+                    position,
+                    alive: false,
+                    held: false,
+                })
+            };
+            let u = s.update_with(&c, t, centre, sunk);
+            first_left |= first.is_some_and(|(k, _)| u.left.contains(&k));
+            for g in u.entered {
+                if first.is_none() {
+                    first = Some((g.key, t));
+                }
+                entered.push((t, g));
+            }
+            t = t.plus_minutes(30.0);
+        }
+        let (key, _) = first.expect("a group entered");
+        assert!(first_left && wreck.is_some(), "the first group was removed");
+        let others = |v: Vec<(CampaignTime, SpawnGroup)>| -> Vec<(CampaignTime, SpawnGroup)> {
+            v.into_iter().filter(|(_, g)| g.key != key).collect()
+        };
+        let (entered, entered_ref) = (others(entered), others(entered_ref));
+        assert!(
+            entered_ref.iter().any(|(_, g)| g.key.layer == key.layer
+                && g.key.index == key.index
+                && g.key.instance > key.instance),
+            "the next group of the route enters"
+        );
+        assert_eq!(entered, entered_ref);
+    }
+
     #[test]
     fn the_straggle_rule_is_the_tunables_defaults() {
         use opensh_sim::tunables::Tunable;

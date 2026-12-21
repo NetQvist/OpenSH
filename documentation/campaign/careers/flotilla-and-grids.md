@@ -57,7 +57,8 @@
 - `radio::RadioSchedule` holds the headquarters messages
   (`data/Campaigns/Campaign/messages_<lang>.txt`) by date, with a probability roll and
   repeats. Messages are received only while the boat can listen (surfaced or within 1 m of
-  periscope depth) with her radio aerial up (`simulation/fittings.md`).
+  periscope depth) with her radio aerial up (`simulation/fittings.md`); every message held
+  meanwhile is received together the moment she can, never one per step.
 - `career::CareerRules` reads `Basic.cfg`: `[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]
   NbDaysInBase` (the stay in base, `base_days`), `[SUBMARINE<n>]` (with `DaysSpentInBase`,
   `new_boat_days`) and `[SUBMARINE_AMMO<n>]` (the torpedo load by year),

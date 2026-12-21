@@ -1172,3 +1172,136 @@ fn real_missions_narvik_starts_with_the_ships_under_way() {
         assert!(axis < 14_000.0, "{label}: Axis {axis:.0} m");
     });
 }
+
+/// `bytes` (a mission file) with its `[Mission]` start moved to `hour:minute`.
+fn with_start(bytes: &[u8], hour: u32, minute: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut in_header = false;
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let text = line.trim_ascii();
+        if text.starts_with(b"[") {
+            in_header = text.eq_ignore_ascii_case(b"[Mission]");
+        }
+        let key = |k: &[u8]| text.len() > k.len() && text[..k.len()].eq_ignore_ascii_case(k);
+        if in_header && key(b"Hour=") {
+            out.extend_from_slice(format!("Hour={hour}\r\n").as_bytes());
+        } else if in_header && key(b"Minute=") {
+            out.extend_from_slice(format!("Minute={minute}\r\n").as_bytes());
+        } else {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
+/// A time trigger whose time falls on the next day fires at its minute, never at the first
+/// check after the start, never a tick early, and its event runs. Per set: the single
+/// mission with the shortest time trigger (at least a minute) that an event waits on alone,
+/// else (a set with no time trigger) the first single mission with such a trigger and a
+/// message added; started at 23:59, so the trigger's time lands after midnight. Also lists
+/// the missions whose time triggers fall on a later day as written.
+#[test]
+#[ignore]
+fn real_missions_day_crossing_time_trigger() {
+    use opensh_sim::mission::mis::TriggerKind;
+    use opensh_sim::mission_info::MissionInfo;
+    const ADDED: &str = "\r\n[Trigger 900]\r\nTrigName=Day check\r\nType=1\r\nTime=5\r\n\
+        \r\n[Event 900]\r\nEventName=Day check event\r\nType=0\r\nTriggersNo=1\r\n\
+        Trigger1=Day check\r\nMessage=Day check\r\nRepeatedUntilReceived=false\r\n\
+        Critical=false\r\n";
+    opensh_testkit::par_sets(|label, vfs| {
+        let mut paths = scripted_missions(vfs);
+        paths.sort();
+        let mut crossing = Vec::new();
+        // (path, trigger, event, minutes) of the shortest time trigger an event waits on alone.
+        let mut pick: Option<(String, String, String, f64)> = None;
+        for path in &paths {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
+            let start = f64::from(f.header.hour * 60 + f.header.minute);
+            for t in &f.triggers {
+                let TriggerKind::Time { minutes } = t.kind else {
+                    continue;
+                };
+                if start + minutes >= 24.0 * 60.0 {
+                    crossing.push(format!("{path}: '{}' at {minutes} min", t.name));
+                }
+                let single = path.starts_with("data/SingleMissions");
+                let shorter = pick.as_ref().is_none_or(|p| minutes < p.3);
+                if single
+                    && minutes >= 1.0
+                    && shorter
+                    && let Some(e) = f.events.iter().find(|e| e.triggers == [t.name.clone()])
+                {
+                    pick = Some((path.clone(), t.name.clone(), e.name.clone(), minutes));
+                }
+            }
+        }
+        println!("{label}: time triggers on a later day as written: {crossing:?}");
+        let (path, trigger, event, minutes, mut bytes) = match pick {
+            Some((path, trigger, event, minutes)) => {
+                let bytes = vfs.read(&path).unwrap();
+                (path, trigger, event, minutes, bytes)
+            }
+            None => {
+                let path = single_missions(vfs)
+                    .into_iter()
+                    .min()
+                    .expect("a single mission");
+                let mut bytes = vfs.read(&path).unwrap();
+                bytes.extend_from_slice(ADDED.as_bytes());
+                let (t, e) = ("Day check".to_string(), "Day check event".to_string());
+                (path, t, e, 5.0, bytes)
+            }
+        };
+        bytes = with_start(&bytes, 23, 59);
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let mut s = mission::load_mission_bytes(
+            vfs,
+            &catalog,
+            &path,
+            &bytes,
+            1,
+            mission::LoadOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+        let info = MissionInfo::of(&s).unwrap();
+        assert_eq!((info.start.hour, info.start.minute), (23, 59), "{label}");
+        let t0 = s.state.tick.0;
+        let tps = u64::from(opensh_sim::TICKS_PER_SECOND);
+        let due = t0 + (minutes * 60.0 * tps as f64).round() as u64;
+        let fired = |state: &opensh_sim::SimState| {
+            state
+                .mission
+                .as_deref()
+                .unwrap()
+                .fired_triggers()
+                .into_iter()
+                .find(|(n, _)| *n == trigger)
+                .map(|(_, at)| at)
+        };
+        let mut events = Vec::new();
+        while s.state.tick.0 < due {
+            events.clear();
+            opensh_sim::step(&mut s.state, &[], &mut events);
+            assert_eq!(fired(&s.state), None, "{label} {path}: early");
+        }
+        events.clear();
+        opensh_sim::step(&mut s.state, &[], &mut events);
+        assert_eq!(
+            fired(&s.state),
+            Some(opensh_sim::Tick(due)),
+            "{label} {path}"
+        );
+        let script = s.state.mission.as_deref().unwrap();
+        assert!(
+            script.events_run().contains(&event.as_str()),
+            "{label} {path}: event '{event}' did not run"
+        );
+        let at = info.time_at((due - t0) as f64 / tps as f64);
+        assert_ne!(at.day, info.start.day, "{label}: due on the next day");
+        println!(
+            "{label}: {path} '{trigger}' ({minutes} min) fired at {:02}:{:02} the next day; '{event}' ran",
+            at.hour, at.minute
+        );
+    });
+}

@@ -209,7 +209,9 @@ with 1, 4 and 8 seats (fewer where it has fewer), every seat a crewed player boa
 ### Mission script
 
 The mission script (objectives, triggers, events, messages, the credit for kills, the
-debriefing) has its own file: `mission-script.md`.
+debriefing) has its own file: `mission-script.md`. Its time triggers count minutes from the script's
+first tick, whatever the clock reads, so a mission starting before midnight fires a trigger
+due after it on its minute the next day.
 
 ### Slice scenario
 `slice_scenario(vfs, seed)`: origin 50 N 20 W, 1941-06-01 12:00 UTC; finished like a mission

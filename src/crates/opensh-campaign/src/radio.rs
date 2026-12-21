@@ -8,8 +8,9 @@
 //! [`RadioSchedule`] decides which messages a patrol receives: a message is sent at its
 //! begin time if its probability roll (seeded per message) succeeds; a boat receives it
 //! when it can listen (surfaced or at periscope depth, *ours*) between the begin and end
-//! times, at the first retransmission slot it can listen at. Messages already running when
-//! the patrol starts are received at the first chance.
+//! times, at the first moment it can listen. Every message held while the boat could not
+//! listen is received together at that moment, never one per step. Messages already
+//! running when the patrol starts are received at the first chance.
 
 use opensh_vfs::Vfs;
 
@@ -132,10 +133,11 @@ impl RadioSchedule {
         self.pending.retain(|(i, _)| indices.contains(i));
     }
 
-    /// The messages received at `now` when the boat `can_listen`: those whose
-    /// transmission has begun and not ended. A message sent once (type 0) is lost when the
-    /// boat cannot listen at its begin time (within one retransmission interval); a message
-    /// that ended unreceived is dropped.
+    /// The messages received at `now` when the boat `can_listen`: every one whose
+    /// transmission has begun and not ended, all in one call (begin order), so messages
+    /// held while she could not listen arrive together. A message sent once (type 0) is
+    /// lost when the boat cannot listen at its begin time (within one retransmission
+    /// interval); a message that ended unreceived is dropped.
     pub fn receive(&mut self, now: CampaignTime, can_listen: bool) -> Vec<RadioMessage> {
         let mut got = Vec::new();
         self.pending.retain(|(_, m)| {
@@ -208,5 +210,29 @@ mod tests {
         assert!(s.receive(t("1939-09-10T12:30"), false).is_empty());
         assert!(s.receive(t("1939-09-10T13:30"), true).is_empty());
         assert_eq!(s.pending(), 0);
+    }
+
+    /// Three repeated messages sent while the boat is deep all arrive at the first moment
+    /// she can listen, in begin order; none is left for a later step.
+    #[test]
+    fn held_messages_arrive_together_when_the_boat_can_listen() {
+        let table = parse_messages(
+            b"19390903\t1200\t19390904\t1200\t1\t100\t30\tFirst\r\n\
+              19390903\t1215\t19390904\t1200\t1\t100\t60\tSecond\r\n\
+              19390903\t1300\t19390904\t1200\t1\t100\t20\tThird\r\n",
+        );
+        let t = |s: &str| CampaignTime::parse(s).unwrap();
+        let mut s = RadioSchedule::new(&table, t("1939-09-03T08:00"), 1);
+        assert_eq!(s.pending(), 3);
+        let mut now = t("1939-09-03T12:00");
+        while now < t("1939-09-03T16:00") {
+            assert!(s.receive(now, false).is_empty(), "deep at {now:?}");
+            now = now.plus_minutes(1.0);
+        }
+        let got = s.receive(now, true);
+        let texts: Vec<&str> = got.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, vec!["First", "Second", "Third"]);
+        assert_eq!(s.pending(), 0);
+        assert!(s.receive(now.plus_minutes(1.0), true).is_empty());
     }
 }
