@@ -246,9 +246,14 @@ bases search after the player's contact report (`friendly_target`), the CAM ship
 launched (`cam_spent`; missing in older saves: none), the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, the other boats'
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
-the port docked at, the pack boats brought into play, its message log and counts,
-`campaign/living-world.md` "The living world"). The AI torpedoes in the water and the ships
-they struck are not saved.
+the port docked at, the pack boats brought into play, its message log and counts, the AI
+boats' torpedoes running (`ai_torpedoes`: torpedo, boat, last position), the ships they
+struck (`struck`: ship, boat) and each AI boat's last shot (`last_shots`),
+`campaign/living-world.md` "The living world"; missing in older saves: none). At the first
+tick after a load a saved AI torpedo whose torpedo the restored simulation does not hold
+(no such unit, not a torpedo, or released) is dropped with a log line, as is a struck pair
+whose ship or boat it does not hold; a torpedo still running hits and credits its boat as
+it would have without the load.
 
 A **career patrol** adds `career` (the career run: the career file's name, never a
 path, found again in the careers folder; the language of the headquarters messages; the

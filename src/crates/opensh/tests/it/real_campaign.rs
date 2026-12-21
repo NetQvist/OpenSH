@@ -161,3 +161,177 @@ fn real_campaign_slow_ticks_read_no_files() {
     }
     assert!(coast_sites > 0, "no land sites met along the coast");
 }
+
+/// An AI boat of the player's side fires at a merchant in play; the game is saved while
+/// the torpedo runs and loaded: after the load the hit is recorded against the AI boat,
+/// and the merchant's sinking is the AI boat's kill, never the player's. The boat is
+/// placed 800 m abeam of the merchant nearest the start (*ours*: well inside the 3 km the
+/// AI boats fire at). Should she still float 20 minutes after the hit, her hull is broken
+/// by script (the sinking itself is the damage model's; the kill's credit is tested here).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_campaign_ai_torpedo_credit_survives_a_load() {
+    use opensh::saves::{self, Source};
+    use opensh_core::coords::WorldPos;
+    use opensh_sim::mission::mis::{MisGroup, MisUnit};
+    use opensh_sim::state::{ShipCategory, Side, UnitKind};
+    use opensh_sim::{SimState, UnitId};
+
+    fn run_until(
+        state: &mut SimState,
+        patrol: &mut opensh::campaign::PatrolStreamer,
+        seconds: u64,
+        credit: &mut opensh_sim::credit::PlayerCredit,
+        mut done: impl FnMut(
+            &SimState,
+            &opensh::campaign::PatrolStreamer,
+            &[opensh_sim::SimEvent],
+        ) -> bool,
+    ) -> bool {
+        let end = state.tick.0 + seconds * u64::from(opensh_sim::TICKS_PER_SECOND);
+        let mut events = Vec::new();
+        while state.tick.0 < end {
+            events.clear();
+            opensh_sim::step(state, &[], &mut events);
+            patrol.after_tick(state, &events, &[]);
+            if let Some(player) = state.player() {
+                credit.note(state, player, &events);
+            }
+            if done(state, patrol, &events) {
+                return true;
+            }
+        }
+        false
+    }
+
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let rules = opensh::profile::SetRules::detect(&vfs);
+    let start = PatrolStart::parse("1941-06-01T12:00", "49.0N,8.0W", "SSTypeVIIC", 200.0).unwrap();
+    let (scenario, patrol) = patrol_scenario(&vfs, &start, 3, rules.world.clone()).unwrap();
+    let (mut state, mut patrol) = (scenario.state, patrol);
+    let mut credit = opensh_sim::credit::PlayerCredit::default();
+    // A merchant of a group in play.
+    let merchant = |state: &SimState, patrol: &opensh::campaign::PatrolStreamer| {
+        let player = state.bodies[state.player()?.index()].position;
+        patrol
+            .active_groups()
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .filter(|id| {
+                let u = &state.units[id.index()];
+                u.alive
+                    && !u.removed
+                    && u.kind == UnitKind::Ship
+                    && u.side == Side::Allies
+                    && state.class_of(*id).category() == ShipCategory::Merchant
+            })
+            .min_by(|a, b| {
+                let d = |id: &UnitId| (state.bodies[id.index()].position - player).length();
+                d(a).total_cmp(&d(b))
+            })
+    };
+    assert!(
+        merchant(&state, &patrol).is_some()
+            || run_until(&mut state, &mut patrol, 3600, &mut credit, |s, p, _| {
+                merchant(s, p).is_some()
+            }),
+        "no merchant came into play"
+    );
+    let target = merchant(&state, &patrol).unwrap();
+    // The AI boat 800 m on the merchant's starboard beam, bows on her.
+    let tb = state.bodies[target.index()];
+    let beam = opensh_core::angle::heading_vector(tb.heading + std::f64::consts::FRAC_PI_2);
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    let at = origin.offset(tb.position + beam * 800.0);
+    let [long, lat, _] = at.to_mission();
+    let group = MisGroup {
+        name: "Test boat".into(),
+        command_unit_name: "U-Test".into(),
+        units: vec![MisUnit {
+            section: "Test boat".into(),
+            name: "U-Test".into(),
+            class: "SSTypeVIIC".into(),
+            type_code: 200,
+            origin: "German".into(),
+            side: 2,
+            long,
+            lat,
+            heading_deg: at.bearing_to(origin.offset(tb.position)),
+            speed_kn: 0.0,
+            crew_rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
+            ..Default::default()
+        }],
+        start_radius_km: 0.0,
+        category: 0,
+    };
+    let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+    let date = start.time.date_code();
+    let (ids, _) = opensh_sim::mission::spawn_group(&mut state, &vfs, &catalog, &group, date);
+    let boat = *ids.first().expect("the AI boat spawned");
+    // She fires at the next streaming update.
+    assert!(
+        run_until(&mut state, &mut patrol, 180, &mut credit, |_, p, _| {
+            p.world().ai_torpedoes().any(|(_, b)| b == boat)
+        }),
+        "the AI boat did not fire"
+    );
+    let (torpedo, _) = patrol
+        .world()
+        .ai_torpedoes()
+        .find(|&(_, b)| b == boat)
+        .unwrap();
+    // Saved while it runs, loaded.
+    let profile = opensh_save::SaveProfile::new("test");
+    let body = saves::capture(&state, Some(&patrol)).unwrap();
+    let text = saves::compose(&Source::Campaign(start), "", &body, &profile);
+    let file = saves::parse(&text, &profile).unwrap();
+    let loaded = saves::rebuild(&vfs, &rules, None, &file).unwrap();
+    let mut state = loaded.scenario.state;
+    let mut patrol = loaded.patrol.expect("the patrol");
+    assert!(
+        patrol.world().ai_torpedoes().any(|t| t == (torpedo, boat)),
+        "the running torpedo was not restored"
+    );
+    // The hit after the load.
+    let mut hit = None;
+    run_until(&mut state, &mut patrol, 300, &mut credit, |_, p, events| {
+        for e in events {
+            if let opensh_sim::SimEventKind::TorpedoHit {
+                torpedo: t, target, ..
+            } = e.kind
+                && t == torpedo
+            {
+                hit = Some(target);
+            }
+        }
+        !p.world().ai_torpedoes().any(|(t, _)| t == torpedo)
+    });
+    let struck = hit.expect("the AI torpedo missed; move the boat");
+    assert_eq!(patrol.world().struck_by(struck), Some(boat));
+    // The sinking.
+    let name = state.units[struck.index()].name.clone();
+    let sunk_by = |p: &opensh::campaign::PatrolStreamer| {
+        p.world()
+            .attacks
+            .kills
+            .iter()
+            .find(|k| k.name == name)
+            .map(|k| k.boat.clone())
+    };
+    if !run_until(&mut state, &mut patrol, 1200, &mut credit, |_, p, _| {
+        sunk_by(p).is_some()
+    }) {
+        assert!(state.damage.script_damage(struck, 1.0));
+        run_until(&mut state, &mut patrol, 3600, &mut credit, |_, p, _| {
+            sunk_by(p).is_some()
+        });
+    }
+    assert_eq!(sunk_by(&patrol).as_deref(), Some("U-Test"));
+    assert!(
+        !credit.hit.get(struck.index()).copied().unwrap_or(false),
+        "the player is credited with the AI boat's kill"
+    );
+}

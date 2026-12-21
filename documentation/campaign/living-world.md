@@ -17,7 +17,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `end_page_base`, `DockKind` (`tanker`, `docks`, `refits`, `ends_patrol`), `ResupplyState` (`end_page_tanker` → `TankerOutcome`, `tanker_check`, `take_tanker`; the extra's refit: `beside`, `start_operation`, `operation_step`, `ask_beside`, `take_port`), `ResupplyRules` (`pack()`; the profile's `[RESUPPLY]` values), `TankerSupply` (`fuel_after`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
-| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; the groups in play unit by unit (`world::stragglers`: `held_units`, `in_play`, `split_stragglers`, `stream_stragglers`, `carry_out`, `entering`, `carry_in`; `campaign/layers.md`, "Streaming"), its stragglers and the damage of the units out of play saved with it; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
+| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick (`ai_torpedoes`, `struck_by`), `ship_sunk`, `spawn_pack`, `player_report`, `port`; the groups in play unit by unit (`world::stragglers`: `held_units`, `in_play`, `split_stragglers`, `stream_stragglers`, `carry_out`, `entering`, `carry_in`; `campaign/layers.md`, "Streaming"), its stragglers, the damage of the units out of play and the AI torpedoes running and the ships they struck saved with it; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
 **Air traffic.** The air sessions of "Air patrols" run in a patrol: before each update
 `WorldRun` sets the sessions' targets besides the boat (`air_targets`: the live ships and
@@ -365,7 +365,9 @@ aims). Each AI torpedo is followed every tick; one that ends within 120 m of a s
 that ship is the boat's kill when it sinks (radioed as "<boat>: <ship> sunk, T tons." only
 with `BoatKillReports`) and is the player's only if the player also hit it (`opensh_sim::credit`; careers/flotilla-and-grids.md, "Kills"). The pack boats of an order whose attack is ordered and whose convoy is
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
-the last report scan). The AI torpedoes running and the ships they struck are not saved.
+the last report scan). The AI torpedoes running, the ships they struck and each boat's last
+shot are saved with the world (`saves.md`, "Patrol saves"), so a hit or a
+sinking after a load is still the boat's kill, never the player's.
 
 The requests reach the interface through the data's own buttons (`game/hud.md`, "Requests
 from the radio room"; `careers/requests-at-sea.md`, "Requests and outcomes at sea"): the radio man's report

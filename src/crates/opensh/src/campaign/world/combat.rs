@@ -13,14 +13,18 @@ impl WorldRun {
         t: CampaignTime,
     ) {
         let u = &state.units[id.index()];
-        let Some(&(_, boat)) = self.struck.iter().find(|(s, _)| *s == id) else {
+        let boat = self
+            .struck_by(id)
+            .and_then(|b| state.units.get(b.index()))
+            .map(|b| b.name.clone());
+        let Some(boat) = boat else {
             self.attacks.mark_gone(group, &u.name);
             return;
         };
         let class = state.class_of(id).name.clone();
         let tonnage = self.class_tonnage(vfs, catalog, &class);
         let ship = SunkShip {
-            boat: state.units[boat.index()].name.clone(),
+            boat,
             group,
             name: u.name.clone(),
             class,
@@ -41,9 +45,26 @@ impl WorldRun {
         }
     }
 
+    /// The AI boats' torpedoes running: (torpedo, the boat that fired it).
+    pub fn ai_torpedoes(&self) -> impl Iterator<Item = (UnitId, UnitId)> + '_ {
+        self.ai_torpedoes.iter().map(|r| (r.torpedo, r.boat))
+    }
+
+    /// The AI boat whose torpedo struck ship `ship` last, if any.
+    pub fn struck_by(&self, ship: UnitId) -> Option<UnitId> {
+        self.struck
+            .iter()
+            .find(|(s, _)| *s == ship)
+            .map(|&(_, boat)| boat)
+    }
+
     /// Follows the AI boats' torpedoes (call after every tick): one that ended beside a
-    /// ship struck it.
+    /// ship struck it. The first call after a load drops what the restored simulation no
+    /// longer holds (`drop_gone`).
     pub fn track_torpedoes(&mut self, state: &SimState) {
+        if std::mem::take(&mut self.check_loaded) {
+            self.drop_gone(state);
+        }
         if self.ai_torpedoes.is_empty() {
             return;
         }
@@ -72,6 +93,42 @@ impl WorldRun {
                 self.struck.push((id, r.boat));
             }
         }
+    }
+
+    /// After a load: drops each saved AI torpedo whose torpedo the restored simulation does
+    /// not hold (no such unit, not a torpedo, or released for good) or whose boat it does
+    /// not hold, and each struck pair whose ship (a ship unit) or boat it does not hold,
+    /// each with a log line. A torpedo that ended in the first tick after the load is no
+    /// such case: it ends as any other.
+    fn drop_gone(&mut self, state: &SimState) {
+        let of_kind =
+            |id: UnitId, kind: UnitKind| state.units.get(id.index()).filter(|u| u.kind == kind);
+        let is_unit = |id: UnitId| id.index() < state.units.len();
+        self.ai_torpedoes.retain(|r| {
+            let running = of_kind(r.torpedo, UnitKind::Torpedo).is_some_and(|u| !u.released);
+            let keep = running && is_unit(r.boat);
+            if !keep {
+                tracing::warn!(
+                    "campaign: a saved AI torpedo (unit {}, boat {}) is gone after the load; \
+                     dropped",
+                    r.torpedo.0,
+                    r.boat.0
+                );
+            }
+            keep
+        });
+        self.struck.retain(|&(ship, boat)| {
+            let keep = of_kind(ship, UnitKind::Ship).is_some() && is_unit(boat);
+            if !keep {
+                tracing::warn!(
+                    "campaign: a saved struck ship (unit {}, boat {}) is gone after the load; \
+                     dropped",
+                    ship.0,
+                    boat.0
+                );
+            }
+            keep
+        });
     }
 
     /// The AI U-boats in the bubble fire at merchants in reach.

@@ -216,12 +216,29 @@ pub fn wind_speed(state: &SimState) -> f64 {
         .map_or(0.0, |c| c.wind_speed)
 }
 
-/// A torpedo an AI U-boat fired, followed until it ends.
-#[derive(Debug, Clone, Copy)]
+/// A torpedo an AI U-boat fired, followed until it ends (saved with the world's patrol
+/// state, [`WorldRun::saved`]).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct AiTorpedo {
+    /// The torpedo's unit.
     torpedo: UnitId,
+    /// The boat that fired it.
     boat: UnitId,
+    /// Where it was at the last tick (mission frame).
     last: DVec3,
+}
+
+impl Default for AiTorpedo {
+    /// No unit: a saved torpedo missing its keys is dropped at the load's check
+    /// ([`WorldRun::track_torpedoes`]).
+    fn default() -> Self {
+        AiTorpedo {
+            torpedo: UnitId(u32::MAX),
+            boat: UnitId(u32::MAX),
+            last: DVec3::ZERO,
+        }
+    }
 }
 
 /// The campaign's data an update reads ([`WorldRun::update`]): the layers, the files and
@@ -301,12 +318,15 @@ pub struct WorldRun {
     radio_cut: bool,
     /// Pack boats brought into the bubble (names).
     pack_spawned: Vec<String>,
-    /// AI torpedoes running.
+    /// AI torpedoes running (saved).
     ai_torpedoes: Vec<AiTorpedo>,
-    /// Ships an AI torpedo struck, and the boat (not the player's kills).
+    /// Ships an AI torpedo struck, and the boat (not the player's kills; saved).
     struck: Vec<(UnitId, UnitId)>,
-    /// Each AI boat's last shot (simulation seconds).
+    /// Each AI boat's last shot (simulation seconds; saved).
     last_shot: HashMap<UnitId, f64>,
+    /// A save was just loaded: the next [`Self::track_torpedoes`] first drops the AI
+    /// torpedoes and struck ships the restored simulation no longer holds.
+    check_loaded: bool,
     /// The fog level at the boat at the last update ([`fog_level`]; the U-tanker's weather
     /// rule).
     fog: i64,
@@ -419,6 +439,7 @@ impl WorldRun {
             ai_torpedoes: Vec::new(),
             struck: Vec::new(),
             last_shot: HashMap::new(),
+            check_loaded: false,
             fog: 0,
             wind: 0.0,
             air_weather: Default::default(),
