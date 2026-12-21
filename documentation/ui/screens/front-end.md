@@ -133,7 +133,8 @@ lines' option block 90460–90479, past the graphics rows' full block; the cloud
 "Underwater visibility" follows sea reflections. It starts off and applies to the
 submerged external orbit camera (`[Video] UnderwaterVisibility`, lines 90465 and 90475).
 "Crew look at you" follows flood water (`Row::CrewLook`, `[Video] CrewLook`, on by default,
-lines 90466 and 90476; Defaults turns it on again).
+lines 90466 and 90476; Defaults turns it on again). "Distant rain" follows the clouds
+(`Row::DistantRain`, `[Video] DistantRain`, on by default, lines 90467 and 90477).
 The last three rows are OpenSH's autosave options (`Row::Autosave`, `Row::AutosaveHours`,
 `Row::AutosaveSlots`, `[Saves]`, kept in the page's own `SaveOptions`; lines 91660–91666;
 `game/saving.md`, "Autosaves").

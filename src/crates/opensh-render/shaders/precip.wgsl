@@ -35,8 +35,16 @@ struct FlashSprite {
 
 // The storm's draws (src/storm.rs `StormUniforms`).
 struct Storm {
-    // x: lightning sprites, y: rain splash instances, z: splash strength, w: unused.
+    // x: lightning sprites, y: rain splash instances, z: splash strength, w: rain drops
+    // round the eye (the instances after them are the distant rain's).
     counts: vec4<f32>,
+    // xyz: the render origin's world position modulo 768 m (a whole number of every box
+    // below): everything here stands in the world, not in the render frame.
+    anchor: vec4<f32>,
+    // How far the wind has carried the rain: xy a drop's (x, z), zw times its weight.
+    drift: vec4<f32>,
+    // xy: how far it has carried the flakes.
+    flakes: vec4<f32>,
     sprites: array<FlashSprite, 16>,
 };
 @group(1) @binding(2) var<uniform> storm: Storm;
@@ -47,10 +55,19 @@ struct Storm {
 // farther away are too thin to see; the fog stands in for them.
 const RAIN_BOX: f32 = 24.0;
 const SNOW_BOX: f32 = 16.0;
+// The distant rain (documentation/rendering/storm.md, "Distant rain"): the box's edge (m),
+// the distances (m) over which it fades in behind the near drops, and its streaks' width
+// over a drop's (each stands for the drops round it). *Our choice*.
+const FAR_RAIN_BOX: f32 = 64.0;
+const FAR_RAIN_NEAR: vec2<f32> = vec2<f32>(5.0, 11.0);
+const FAR_RAIN_WIDTH: f32 = 4.0;
 // Exposure time a rain streak stands for (s): a drop at 7 m/s draws about 0.2 m, a
 // streak of a few per cent of the picture's height at a few metres (tuned: rain is
 // many short thin streaks).
 const STREAK_TIME: f32 = 0.03;
+// The distant rain's: the eye joins a far drop's path into a longer, fainter line (*our
+// choice*, after how heavy rain reads against a grey sky).
+const FAR_STREAK_TIME: f32 = 0.075;
 // Distance (m) from the eye over which streaks fade in: nearer ones would draw as long
 // strokes across the picture.
 const RAIN_NEAR: vec2<f32> = vec2<f32>(1.5, 4.0);
@@ -81,7 +98,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     let snow = w.precip.x > 1.5;
     let r = wx_hash(vec3<u32>(ii, 17u, 3u));
     let r2 = wx_hash(vec3<u32>(ii, 91u, 5u));
-    let box_size = select(RAIN_BOX, SNOW_BOX, snow);
+    let far = !snow && ii >= u32(storm.counts.w);
+    let box_size = select(select(RAIN_BOX, FAR_RAIN_BOX, far), SNOW_BOX, snow);
     let t = w.precip.w;
     // Fall speeds (physics): rain drops 5-9 m/s, snow flakes about 1 m/s.
     var vel: vec3<f32>;
@@ -92,17 +110,25 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         // response fixed per drop so advancing time never changes its path.
         vel = wx_rain_velocity(w.wind, r2.x);
     }
-    var p = r.xyz * box_size + vel * t;
+    // The way fallen and drifted (src/storm.rs `RainDrift`: summed over the clock, as the
+    // wind of the moment times the clock jumped the drops when the wind changed).
+    var way = vec3<f32>(storm.drift.x + storm.drift.z * r2.x, vel.y * t, storm.drift.y + storm.drift.w * r2.x);
+    if snow {
+        way = vec3<f32>(storm.flakes.x, vel.y * t, storm.flakes.y);
+    }
+    var p = r.xyz * box_size + way;
     if snow {
         let phase = r2.zw * 6.2831853;
         p += vec3<f32>(sin(t * (1.1 + r2.y) + phase.x), 0.0, cos(t * (0.9 + r2.y) + phase.y)) * 0.3;
     }
     let cam = frame.camera_pos.xyz;
-    let rel = (fract((p - cam) / box_size) - 0.5) * box_size;
+    // (Wrapped round the eye's place in the world: `anchor` keeps the drops where they are
+    // when the render origin moves with the view.)
+    let rel = (fract((p - cam - storm.anchor.xyz) / box_size) - 0.5) * box_size;
     let head = cam + rel;
     var tail = head;
     if !snow {
-        tail = head - vel * STREAK_TIME;
+        tail = head - vel * select(STREAK_TIME, FAR_STREAK_TIME, far);
     }
     var out: VsOut;
     out.clip = vec4<f32>(0.0);
@@ -125,7 +151,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         dir = along / len;
     }
     let perp = vec2<f32>(-dir.y, dir.x);
-    let size = select(DROP_WIDTH * (0.65 + 0.7 * r2.x), FLAKE_SIZE, snow);
+    let drop = DROP_WIDTH * select(1.0, FAR_RAIN_WIDTH, far);
+    let size = select(drop * (0.65 + 0.7 * r2.x), FLAKE_SIZE, snow);
     let real = size * px.viewport.w / ch.w;
     let width = max(real, MIN_WIDTH);
     // Corners: end 0 = tail, 1 = head; side -1 / +1. The quad reaches half a width past
@@ -164,7 +191,8 @@ fn shade(in: VsOut) -> vec4<f32> {
     let snow = w.precip.x > 1.5;
     // Fade in from the eye and out towards the box's edge.
     let box_half = 0.5 * in.params.z;
-    let near = select(RAIN_NEAR, vec2<f32>(0.25, 1.2), snow);
+    let far = !snow && in.params.z > RAIN_BOX;
+    let near = select(select(RAIN_NEAR, FAR_RAIN_NEAR, far), vec2<f32>(0.25, 1.2), snow);
     let fade = smoothstep(near.x, near.y, dist) * (1.0 - smoothstep(0.7 * box_half, box_half, dist));
     var shape: f32;
     var alpha: f32;
@@ -217,25 +245,37 @@ fn fs_reactive(in: VsOut) -> ReactiveOut {
     return ReactiveOut(c, vec4<f32>(0.0, c.a, 0.0, 0.0));
 }
 
-// ---- Rain splashes on decks (documentation/rendering/storm.md, "Rain splashes") ------
+// ---- Rain splashes on decks and the sea (documentation/rendering/storm.md, "Rain splashes") ------
 //
-// Instance i is a splash that comes back every SPLASH_PERIOD seconds at a new hashed point
-// of the picture; the vertex stage reads the scene depth there and keeps the splash only
-// on a near, upward-facing surface (a deck, a tower's top, a ship's deck nearby, the sea).
+// Instance i is a splash that comes back every SPLASH_PERIOD seconds at a new hashed place
+// of a square of the world that wraps ahead of the eye (four sizes, denser near), so a
+// splash stays where it fell while the view turns and moves. The vertex stage finds the
+// surface there from the scene depth and keeps the splash only on a visible, upward-facing
+// one (the sea, a deck, a tower's top).
+// Far ones stand for the largest drops of a patch and are drawn larger: rain covers the
+// sea with white crowns well past the boat.
 // A crown that widens and fades over SPLASH_LIFE, lit like the drops. *Our choice*: the
-// data has no rain splash; sizes and times are those of real drops.
+// data has no rain splash; near sizes and times are those of real drops.
 
 const SPLASH_PERIOD: f32 = 0.35;
+// The squares' edges (m): whole parts of the anchor's period.
+const SPLASH_BOX: array<f32, 4> = array<f32, 4>(24.0, 64.0, 128.0, 256.0);
 const SPLASH_LIFE: f32 = 0.12;
 // Nearest and farthest splash (m; nearer ones fade in over the next 2 m) and its width at
 // full size (m).
 const SPLASH_NEAR: f32 = 3.0;
-const SPLASH_FAR: f32 = 25.0;
+const SPLASH_FAR: f32 = 140.0;
 const SPLASH_SIZE: f32 = 0.10;
+// Width and life of a far splash, reached between these distances (m).
+const SPLASH_FAR_SIZE: f32 = 0.42;
+const SPLASH_FAR_LIFE: f32 = 0.22;
+const SPLASH_GROW: vec2<f32> = vec2<f32>(8.0, 35.0);
 // Widest splash on screen (pixels).
 const SPLASH_MAX_PX: f32 = 24.0;
 // Brightness over the rain streaks' (a crown covers more of its quad than a streak).
 const SPLASH_GAIN: f32 = 0.5;
+// Least brightness by day over the haze band's.
+const SPLASH_OVER_HAZE: f32 = 1.6;
 
 struct SplashOut {
     @builtin(position) clip: vec4<f32>,
@@ -267,20 +307,52 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let phase = wx_hash(vec3<u32>(ii, 29u, 7u)).x;
     let cycle_f = floor(t / SPLASH_PERIOD + phase);
     let age = (t / SPLASH_PERIOD + phase - cycle_f) * SPLASH_PERIOD;
-    if age > SPLASH_LIFE {
+    if age > SPLASH_FAR_LIFE {
         return out;
     }
     let cycle = u32(i32(cycle_f) & 0x7fffffff);
     let r = wx_hash(vec3<u32>(ii, cycle, 41u));
-    let pixel = vec2<i32>(r.xy * px.viewport.xy);
-    let p = scene_point(pixel);
-    // The sky (depth 0) or too far.
-    if p.w <= 0.0 {
-        return out;
-    }
     let cam = frame.camera_pos.xyz;
+    let edge = SPLASH_BOX[ii % 4u];
+    // The square's middle lies ahead of the eye, most of it in view.
+    let ahead = frame.camera_forward.xz / max(length(frame.camera_forward.xz), 1e-3) * 0.35 * edge;
+    let mid = cam.xz + ahead;
+    let place = wx_hash(vec3<u32>(ii, cycle, 97u)).xy * edge;
+    let off = (fract((place - mid - storm.anchor.xz) / edge) - 0.5) * edge;
+    let at = mid + off;
+    // From the mean sea level, or a deck's height for one in three, to the surface seen
+    // over that place.
+    var y = frame.water.z;
+    if ii % 3u == 0u {
+        y += 1.5 + 4.0 * r.x;
+    }
+    var p = vec4<f32>(0.0);
+    var pixel = vec2<i32>(0);
+    for (var i = 0; i < 4; i++) {
+        let c = frame.view_proj * vec4<f32>(at.x, y, at.y, 1.0);
+        if c.w <= 0.0 || any(abs(c.xy) > vec2<f32>(c.w)) {
+            return out;
+        }
+        pixel = vec2<i32>((vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5) * px.viewport.xy);
+        p = scene_point(pixel);
+        // The sky.
+        if p.w <= 0.0 {
+            return out;
+        }
+        y = p.y;
+    }
     let dist = distance(p.xyz, cam);
     if dist > SPLASH_FAR || dist < SPLASH_NEAR {
+        return out;
+    }
+    // Not the surface over that place: something in front of it, or a crest hiding it.
+    if distance(p.xz, at) > 0.2 + 0.02 * dist {
+        return out;
+    }
+    let within = 1.0 - smoothstep(0.38, 0.5, max(abs(off.x), abs(off.y)) / edge);
+    let grown = smoothstep(SPLASH_GROW.x, SPLASH_GROW.y, dist);
+    let life = mix(SPLASH_LIFE, SPLASH_FAR_LIFE, grown);
+    if age > life {
         return out;
     }
     // Upward-facing: the surface's normal from the neighbouring depths.
@@ -290,8 +362,8 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     if abs(n.y) < 0.7 {
         return out;
     }
-    let share = age / SPLASH_LIFE;
-    let width = SPLASH_SIZE * (0.6 + 0.8 * r.z) * (0.4 + 0.6 * share);
+    let share = age / life;
+    let width = mix(SPLASH_SIZE, SPLASH_FAR_SIZE, grown) * (0.6 + 0.8 * r.z) * (0.4 + 0.6 * share);
     let height = width * (0.7 + 0.6 * r.w) * (1.0 - 0.4 * share);
     let to_cam = cam - p.xyz;
     var right = normalize(vec3<f32>(to_cam.z, 0.0, -to_cam.x));
@@ -311,7 +383,7 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     out.clip = frame.view_proj * vec4<f32>(pos, 1.0);
     out.uv = vec2<f32>(side, up);
     let near = smoothstep(SPLASH_NEAR, SPLASH_NEAR + 2.0, dist);
-    out.params = vec4<f32>(share, dist, near / (grow * grow), 0.0);
+    out.params = vec4<f32>(share, dist, within * near / (grow * grow), r.w);
     return out;
 }
 
@@ -326,14 +398,21 @@ fn shade_splash(in: SplashOut) -> vec4<f32> {
     let ax = abs(x) - 0.7;
     let rim = exp(-ax * ax / 0.03) * (1.0 - y) * (1.0 - y);
     let base = (1.0 - smoothstep(0.0, 0.2, y)) * (1.0 - x * x) * 0.5;
-    let shape = clamp(max(rim, base), 0.0, 1.0);
+    // The jet thrown up in the middle, off centre by the splash.
+    let jx = x - 0.5 * (in.params.w - 0.5);
+    let jet = exp(-jx * jx / 0.02) * (1.0 - y);
+    let shape = clamp(max(max(rim, base), jet), 0.0, 1.0);
     let fade = (1.0 - in.params.x) * (1.0 - smoothstep(0.6 * SPLASH_FAR, SPLASH_FAR, in.params.y));
     let a = RAIN_ALPHA * shape * fade * in.params.z * storm.counts.z;
     if a < 1e-4 {
         discard;
     }
     let night = smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
-    let radiance = SPLASH_GAIN * (1.6 + RAIN_NIGHT_GAIN * night) * frame.sky_color.rgb;
+    var radiance = SPLASH_GAIN * (1.6 + RAIN_NIGHT_GAIN * night) * frame.sky_color.rgb;
+    // White water under the sky the picture shows, by day (as the streaks, `shade`).
+    if frame.data_sky.tiles.w > 0.5 {
+        radiance = mix(max(radiance, frame.data_sky.band_color.rgb * SPLASH_OVER_HAZE), radiance, night);
+    }
     return vec4<f32>(radiance * a, a);
 }
 

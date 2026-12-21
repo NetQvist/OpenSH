@@ -1,8 +1,58 @@
-# Rendering: lightning, rain splashes, lens droplets, cloud transition
+# Rendering: storm colours, distant rain, lightning, splashes, lens droplets, cloud transition
 
 The storm's extras on top of the weather (`weather.md`). Crates: `opensh_world::storm` (data, the lightning schedule),
 `opensh_app::storm` (the game's look: sprites, light, lens wetness), `opensh_render::storm`
 (the draws), `opensh::sky::MissionSky::apply_storm` and `thunders` (per frame).
+
+## Storm colours
+
+The data's colour tables have one overcast set for a dry grey day and a storm alike. Its
+haze (`FogColor`) at noon is dark in stock (84, 97, 107) and GWX (62, 72, 80) and pale in
+OAE (179, 204, 208). `opensh_app::storm_look::storm_colors` darkens a pale set with the rain:
+the haze is held to linear luminance 0.3 (about sRGB 149) under a dry overcast and falls,
+evenly in stops, to at most 0.11 (about sRGB 94) in heavy rain, turning greyer as it does; the clouds, water,
+foam and ambient colours fall by the same factor, so the sea keeps its relation to the
+horizon. A set at least that dark is shown as stored by day. *Our choice*.
+
+**Rainy night** (`rain_night`, in from the sun 2° above to 6° below the horizon, by the
+rain): the sky, cloud, ambient, foam and sea colours keep at most a saturation of 0.35 at
+the same brightness, and the sea colours at most 0.45 of the haze's luminance: a dark slate
+sea under a lighter slate sky. The near sea takes no night gain in rain (`ocean.wgsl`
+`NIGHT_SEA_GAIN`) and loses 0.6 of its tint (`NIGHT_RAIN_GREY`). *Our choice*, after an agent
+playing the original with OAE on a rainy night; the night tables' near-pure blues drew a navy
+sea brighter than its sky.
+
+Used by `MissionSky::apply` for the sky and the water look alike.
+
+**Rain shafts** (`weather.wgsl` `wx_storm_light`): the light under the deck follows the
+cloud map where the rain along the view ray fell from, at 3.2 km or the cloud base, whichever
+is nearer. The map is read at a repeat of about 13 km in every set (a whole number of
+repeats of the data's tile, which is 63 km in OAE), so the shafts have one size.
+
+Fog in front of a shaft hides it (`thin.y` × the drawn fog's depth to the shaft).
+
+The sea in a storm: `ocean/shading.md`, "Gale sea".
+
+## Distant rain
+
+The data's drop count (2000) fills only the 24 m round the eye (`weather.md`, "Rain and
+snow"). With `[Video] DistantRain` (`WeatherSettings::distant_rain`, on by default) the rain
+pass draws up to 14 000 more streaks (`DISTANT_RAIN_DROPS` × the rain's strength) in a 64 m
+box, fading in from 5 to 11 m, four times a drop's width and 75 ms of fall long (the near
+drops 30 ms): each stands for the drops round it. They stand in the world as the near drops
+do ("Rain in the world"). They fall, slant and are lit as the near drops (`precip.wgsl`, instances past
+`storm.counts.w`). No buffers, no CPU work per drop.
+
+## Rain in the world
+
+Drops, flakes and splashes stand in the world, not round the camera: moving or turning the
+view moves past them. Their boxes wrap round the eye at world positions: the shader takes the
+render origin's world position reduced by 768 m (`RAIN_PERIOD_M`, a whole number of every
+box), `StormUniforms::anchor`. The way the wind has carried them is summed step by step
+(`storm::RainDrift`), so a change of wind turns the rain and does not make it jump. Drops on the lens
+stay on the lens. Tests: `gpu_sea_and_wake_do_not_move_with_the_render_origin` (every
+weather), `gpu_rain_and_snow_stay_put_when_the_view_turns`,
+`rain_does_not_jump_when_the_wind_changes`.
 
 ## Lightning
 
@@ -76,25 +126,37 @@ frame or a default while the weather is set (tests `weather::storm_set_tests`,
 ## Rain splashes
 
 On near upward-facing surfaces in rain (`precip.wgsl` `vs_splash`, *our choice*: the data
-has no rain splash). Instance *i* comes back every 0.35 s at a new hashed pixel; the vertex
-stage reads the scene depth there and two neighbours, keeps it within 25 m on a surface
-facing up (normal y ≥ 0.7: decks, tower tops, the ships near, the sea near the camera),
-at least 3 m from the eye (fading in over the next 2 m) and at most 24 px wide on screen,
-and draws a 10 cm crown that widens and fades over 0.12 s, lit like the rain. Instances:
-6000 × the rain's intensity × `precipitation_density`; strength √intensity. Nothing is
-uploaded per frame; splashes need no geometry list, so they fall on any deck in view.
+has no rain splash; the look after an agent playing the original with OAE: rain covers the
+sea with white crowns well past the boat). Each instance owns a spot in a world square
+(`SPLASH_BOX`: 24, 64, 128 or 256 m, wrapping ahead of the eye) and comes back every 0.35 s
+at a new place in it. The vertex stage finds the surface under the spot in the scene depth
+(four steps from the sea's level, one in three from deck height), keeps it within 140 m on a
+surface facing up (normal y ≥ 0.7: the sea, decks, tower tops, the ships near), at least 3 m
+from the eye (fading in over the next 2 m) and at most 24 px wide on screen, and draws a
+crown with a jet in the middle that widens and fades, lit like the rain (by day at least
+1.6 × the haze band). Near ones are 10 cm wide and live 0.12 s; from 8 to 35 m they grow to
+42 cm and 0.22 s, each standing for the largest drops of its patch. Instances: 12 000 × the
+rain's intensity × `precipitation_density`; strength √intensity. Splashes need no geometry
+list, so they fall on any deck in view.
 
 ## Lens droplets
 
-Water drops on the lens in the tonemap pass (`tonemap.wgsl` `through_drops`), for the main
-view only, not in a room. Two layers of cells half a drop-map tile wide (the map repeated 10 × over the picture's
-height, `DROPLET_TILES`, so a drop is about a fortieth of it; the second layer 1.6 × finer);
-each cell shows the data's map
-(`WaterDroplets.tga`, a tile of packed drops: R, G the shift, A the water) at its own offset through a soft round window about one drop wide, and lives 4–8 s: wets,
-holds, runs down (`WaterSpeed` × 0.016 picture heights per second, `RUN_OFF_PER_SPEED`,
-*our choice*) and dries. The share of wet cells is the lens's wetness × 0.45 (`LENS_COVER`). Inside a drop the
-picture is shifted by the map × `DifractionCoef` of the picture's height and blurred by a
-ring of six samples at the data's `MaxBlurMipMap` texel size.
+Water on the lens in the tonemap pass (`tonemap.wgsl` `through_drops`), for the main view
+only, not in a room. The look is *our choice* after an agent playing the original at the
+periscope in rain: beads of mixed sizes that sit still, and now and then a heavy drop that
+runs down the glass and leaves a trail.
+- **Beads**: three layers of cells (13 over the picture's height, each next 1.9 × finer),
+  up to 0.62 of the cells wet on a fully wet lens (`BEAD_COVER`). Few large, many small, none
+  quite round; each lands at once, sits 8–20 s and dries.
+- **Running drops**: at most one to a column (5.5 over the height); it sticks and slips down
+  a wavering way at `WaterSpeed` × 0.016 picture heights per second (`RUN_OFF_PER_SPEED`)
+  × 8 (`RUN_SPEED`, the heavy drop's), wipes the beads off its way and leaves a thin trail
+  for about 5 s.
+- **Optics**: a drop is a small lens: the picture inside it is turned over, shifted by the
+  data's `DifractionCoef` × 1.6 at the rim, dark along the upper rim and light along the
+  lower, softened by the data's `MaxBlurMipMap` texel size. Between the drops the data's map
+  (`WaterDroplets.tga`: R, G the shift, A the water) ripples the picture faintly
+  (`FILM_BEND`).
 
 Wetness (`opensh::sky::LensWater`): the rain's intensity in the views through a lens in the
 open — the periscopes, the bridge (camera and binoculars), the UZO, the guns' sights (*our
@@ -162,14 +224,22 @@ stores none). Without the mask the deck blends as a whole.
 
 | Constant | Value | Source |
 |---|---|---|
+| `STORM_HAZE_LUMA`, `OVERCAST_HAZE_LUMA`, `STORM_GREY`, `STORM_FULL_RAIN` | 0.11, 0.3, 0.6, 0.9 | our choice |
+| `WX_SHAFT_TILE` | 13 km | stock's cloud tile |
+| `DISTANT_RAIN_DROPS`, `FAR_RAIN_BOX`, `FAR_RAIN_NEAR`, `FAR_RAIN_WIDTH`, `FAR_STREAK_TIME` | 14 000, 64 m, 5–11 m, 4, 75 ms | our choice |
 | Flash height, distance, interval | 200 m, 1.2–1.8 km, 10–20 s | data (`Flash`) |
 | Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data |
 | `FLASH_SPRITE_RADIANCE`, `FLASH_AMBIENT`, `FLASH_DECK_GAIN` | 20, 0.15, 2 | our choice |
 | `FLASH_GLOW_RADIANCE`, `FLASH_GLOW_RIM`, `FLASH_FOG_SHARE`, deck mip | 2.5, 0.35, 0.5, 3 | our choice |
 | Storm strength | full overcast share (deck × cover ramp), in the season | our choice |
-| `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
+| `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 140 m, 0.1 m, 24 px, 12 000 | our choice (real drops) |
+| `SPLASH_FAR_SIZE`, `SPLASH_FAR_LIFE`, `SPLASH_GROW`, `SPLASH_OVER_HAZE` | 0.42 m, 0.22 s, 8–35 m, 1.6 | our choice |
+| `SPLASH_BOX`, `RAIN_PERIOD_M` | 24, 64, 128, 256 m; 768 m | our choice |
+| `RAIN_NIGHT_SATURATION`, `RAIN_NIGHT_SEA`, `RAIN_NIGHT_SUN_DEG`, `NIGHT_RAIN_GREY` | 0.35, 0.45, 2° → −6°, 0.6 | our choice |
 | `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |
-| `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life | 10, 0.45, 0.016, 4–8 s | our choice |
+| `BEAD_LAYERS`, `BEAD_CELLS`, `BEAD_FINER`, `BEAD_LIFE`, `BEAD_COVER` | 3, 13, 1.9, 14 s, 0.62 | our choice |
+| `RUN_COLUMNS`, `RUN_SPEED`, `RUN_TRAIL`, `RUN_PAUSE`, `RUN_OFF_PER_SPEED` | 5.5, 8, 5 s, 9 s, 0.016 | our choice |
+| `DROP_BEND`, `FILM_BEND`, `DROPLET_TILES` | 1.6, 0.08, 10 | our choice |
 | `CameraEffects` `DropsDuration`, `BlurDuration`, `Radius` | per camera (above) | data (`Cameras.dat`) |
 | Drop and dip-blur rule | full on crossing, `1 ∓ depth / Radius` near the surface | reference |
 | `LENS_SPRAY_FULL`, `LENS_SPRAY_DRY_S` | 2, 4 s | our choice |
@@ -203,3 +273,8 @@ a lightning flash (bolt and both glows) and drops on the lens 2.42–2.45 ms, ab
 more. `frame_bench` `sea-storm` and `rain` (stock, two runs each way) show no change (GPU
 2.43–2.84 / 2.55–2.58 ms), but their forced weather is still building up in the measured
 20 s, so they hardly load these draws.
+
+`frame.json` GPU times (2560×1440, RTX 4090 shared with other work, each three runs, set
+against the bloom pass, which none of this changes, because the clock varied): distant rain
+within the noise; the drops on a wet lens about 0.07 ms, only in the views through a lens.
+`[Video] DistantRain` off and a lower precipitation density take the rain's share away.

@@ -359,6 +359,11 @@ fn hull_lod(spacing: f32, texel: f32) -> f32 {
     return clamp(log2(spacing / texel) - HULL_MESH_LOD_BIAS, 0.0, HULL_MAP_LEVELS - 1.0);
 }
 
+// Share of the sea's tint lost on a rainy night, which also takes no NIGHT_SEA_GAIN. *Our
+// choice*, after an agent playing the original with OAE on a rainy night: a dark slate sea
+// under a lighter sky.
+const NIGHT_RAIN_GREY: f32 = 0.6;
+
 const TAU: f32 = 6.28318531;
 // Normal-incidence reflectance of water: ((1.33 - 1) / (1.33 + 1))^2.
 const WATER_F0: f32 = 0.02;
@@ -382,6 +387,19 @@ const WHITECAP_TEXEL: f32 = 4.0;
 const WHITECAP_TEXTURE_WEIGHT: f32 = 0.4;
 // Most a whitecap hides of the water under it (thin foam: the water shows through).
 const WHITECAP_OPACITY: f32 = 0.5;
+// The same in a gale under a full deck (`gale_share`): thick, freshly broken foam.
+const WHITECAP_GALE_OPACITY: f32 = 0.9;
+// The water body in a gale under a full deck: the share of its light it keeps and the share
+// of its tint it loses (documentation/rendering/ocean/shading.md, "Gale sea").
+const GALE_BODY: f32 = 0.5;
+const GALE_GREY: f32 = 0.5;
+// How far rain alone goes towards the gale's sea, and the brightness of a gale's foam over
+// the haze round it: fresh foam is the brightest thing in the picture.
+const GALE_RAIN: f32 = 0.6;
+const GALE_FOAM_OVER_HAZE: f32 = 1.45;
+// The torn foam's second reading of the data's frames: tiles across a whitecap tile, turned
+// so the two do not line up.
+const GALE_LACE_TILES: vec2<f32> = vec2<f32>(2.3, 1.1);
 // Foam streaks along the wind (high winds): length (m) over which the streak noise is
 // averaged along the axis, and how far beyond the whitecaps (in foam ramps) the streaks
 // reach over the wave faces.
@@ -822,6 +840,8 @@ fn data_sky_over(pic: vec4<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32> {
     }
     if wx_on() && w.precip.y > 0.0 {
         sky = wx_fog_ray(sky, dir, WX_FAR);
+    } else {
+        sky = wx_sky_fog(sky, dir);
     }
     return sky;
 }
@@ -846,6 +866,11 @@ fn glint_of(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, a2: f32, n_dot_v: f32, e: 
         vec3<f32>(GLINT_MAX),
     );
 }
+
+// The fog layer's depth counts this much for the sun's glitter: light the fog scatters
+// even a little off the sun's direction no longer flashes on the facets (*our choice*;
+// heavy fog under a clear sky left a warm sheen on every wave face).
+const FOG_GLITTER_LOSS: f32 = 2.5;
 
 // The data's reflection paints the broad sky glow. Resolve the direct
 // solar image on wave facets separately, with a Gaussian slope density.
@@ -1862,11 +1887,35 @@ fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32
         let windrow = reach * streak * (0.25 + 0.45 * breaking);
         lacy = max(lacy, ocean.wind.z * max(windrow, spill * torn));
         lacy *= 1.0 + ocean.wind.z * (gaps - 0.5);
+        // Near the eye a gale's foam is torn into a lace of the data's foam frames, two
+        // sizes across each other (soft blots as wide as the fold's texels otherwise).
+        let near = 1.0 - smoothstep(0.03, 0.25, footprint);
+        if tile > 0.0 && near > 0.0 {
+            let fine = tile * GALE_LACE_TILES;
+            let q = vec2<f32>(p.x * fine.x - p.y * fine.y, p.x * fine.y + p.y * fine.x);
+            let gq = length(fine) * footprint;
+            let a = foam_layer(q, vec2<f32>(gq, 0.0), vec2<f32>(0.0, gq), ocean.whitecap[1].x);
+            let z = (a - wakes.foam[5].w) / max(wakes.foam[0].x, 0.02);
+            let hole = smoothstep(-0.9, 0.7, z + 2.4 * (local - 0.45));
+            lacy *= mix(1.0, hole, near * ocean.wind.z);
+        }
     }
     // Far away the mean cover: the whitecaps' coverage, more with their halo and streaks.
     let far_cover = ocean.micro.z * (1.2 + 2.0 * ocean.wind.z);
     let foam = clamp(mix(lacy, far_cover, filtered) * ocean.surface.z, 0.0, 1.0);
     return vec2<f32>(foam, wpat);
+}
+
+// How far the sea shows as a gale's (0 ... 1): the foam streaks' share of the wind, or a
+// share of the rain in lighter winds, under an overcast deck, by day (the night's sea keeps
+// its own fit).
+fn gale_share(sun_y: f32) -> f32 {
+    if !wx_on() {
+        return 0.0;
+    }
+    let deck = clamp(frame.weather.clouds.x * frame.weather.clouds.w, 0.0, 1.0);
+    let rough = max(ocean.wind.z, GALE_RAIN * frame.weather.precip.y);
+    return rough * deck * smoothstep(-0.05, 0.15, sun_y);
 }
 
 // Distance (m) from the mirrored eye to what the reflection picture shows at `uv` along the
@@ -1905,6 +1954,10 @@ fn reflected_banks(behind: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     return wx_banks_over(behind, b, dir, wx_deck_point(dir).z);
 }
 
+// How far (m) before the water an object may stand and still be mirrored in it: the waves
+// lift the surface over the mean level the picture is mirrored at (*our choice*).
+const REFLECTION_BEHIND: f32 = 1.0;
+
 // The objects the sea reflects at surface point `p` (local) along the reflected ray `r`
 // (unit, from the shading normal), seen at screen position `frag` (px): the reflection
 // pass's picture read where the ray meets them (planar reflection, distorted by the
@@ -1923,14 +1976,31 @@ fn reflected_objects(p: vec3<f32>, r: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     if total0 > 0.0 {
         d = clamp(total0 - eye_p, 0.0, reflection.params.w);
     }
-    // (The mirrored view's matrix mirrors the point itself.)
-    let aim = p + r * d;
-    let q = reflection.view_proj * vec4<f32>(aim, 1.0);
-    if q.w <= 1e-4 {
-        return vec4<f32>(0.0);
+    // Aimed at that distance, then once more at the distance of what was found there: a ray
+    // aimed far past a near hull read it where it never passes.
+    var uv = uv0;
+    var dist = d;
+    for (var step = 0; step < 2; step++) {
+        // (The mirrored view's matrix mirrors the point itself.)
+        let aim = p + r * dist;
+        let q = reflection.view_proj * vec4<f32>(aim, 1.0);
+        if q.w <= 1e-4 {
+            return vec4<f32>(0.0);
+        }
+        let ndc = q.xy / q.w;
+        uv = vec2<f32>(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
+        let total = reflection_distance(uv, normalize(aim - eye));
+        if total <= 0.0 {
+            // Nothing there (or only the picture's soft edge).
+            break;
+        }
+        // An object nearer than the water itself stands in front of it, not in it: the
+        // water behind a boat does not mirror the boat.
+        if total < eye_p - REFLECTION_BEHIND {
+            return vec4<f32>(0.0);
+        }
+        dist = clamp(total - eye_p, 0.0, reflection.params.w);
     }
-    let ndc = q.xy / q.w;
-    let uv = vec2<f32>(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
     // Fade out over the picture's outer 2 % (the ray leaves the screen: the sky probe).
     let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     let keep = clamp(edge / 0.02, 0.0, 1.0);
@@ -1943,11 +2013,6 @@ fn reflected_objects(p: vec3<f32>, r: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     }
     // The air between the surface and the object.
     var seen = c.rgb / c.a;
-    let total = reflection_distance(uv, normalize(aim - eye));
-    var dist = d;
-    if total > 0.0 {
-        dist = max(total - eye_p, 0.0);
-    }
     if frame.sun_illuminance.w > 0.5 {
         let l = frame.sun_dir.xyz;
         let s = integrate_scattering(EARTH_RADIUS + MIN_ALTITUDE, r.y, l.y, dot(r, l), dist, AERIAL_STEPS);
@@ -2379,7 +2444,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // through the fog layer along its own direction: a low sun in heavy fog leaves no
         // glitter (*our fit* to an agent playing the original with GWX).
         let w = frame.weather;
-        glint *= exp(-w.thin.y * wx_layer_depth(w.fog.x, w.fog.y, frame.camera_pos.y, max(l.y, 0.0), WX_FAR));
+        glint *= exp(-w.thin.y * FOG_GLITTER_LOSS * wx_layer_depth(w.fog.x, w.fog.y, eye_height(), max(l.y, 0.0), WX_FAR));
     }
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
     let lm = frame.weather.moon_dir.xyz;
@@ -2418,7 +2483,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // (Looking steeply down the water keeps most of the light colour: the original's sea
     // close below the camera is grey-teal, not dark; the dark colour is mostly for faces
     // turned from the light.)
-    let albedo = mix(ocean.look[1].rgb, ocean.look[0].rgb, 1.0 - STEEP_DARK * n_dot_v * n_dot_v) * shade;
+    var albedo = mix(ocean.look[1].rgb, ocean.look[0].rgb, 1.0 - STEEP_DARK * n_dot_v * n_dot_v) * shade;
+    // A gale's sea is slate dark between its white crests.
+    let gale = gale_share(l.y);
+    albedo = mix(albedo, vec3<f32>(luminance(albedo)), GALE_GREY * gale) * mix(1.0, GALE_BODY, gale);
     // The look's colours are the colours seen (the original's water, relative to its
     // haze), so they are lit mostly by the light's brightness, little by its tint: lit by
     // the bluish sky of an overcast day they turned navy instead of the observed grey-teal
@@ -2447,7 +2515,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let shadows = 1.0 / (1.0 + relative * relative);
         let dark = smoothstep(0.0, sin(radians(6.0)), -l.y);
         let near = 1.0 - smoothstep(100.0, 600.0, dist);
-        color *= 1.0 + (NIGHT_SEA_GAIN - 1.0) * dark * near * shadows;
+        let rain = frame.weather.precip.y;
+        color *= 1.0 + (NIGHT_SEA_GAIN - 1.0) * dark * near * shadows * (1.0 - rain);
+        color = mix(color, vec3<f32>(luminance(color)), NIGHT_RAIN_GREY * dark * rain);
     }
     // A rough trough sees less sky between the swells. Approximate the
     // occlusion from signed elevation in units of local wave height.
@@ -2464,12 +2534,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam = caps.x;
     let wpat = caps.y;
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
-    let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * wpat) / PI
-        * (e_sun * max(dot(n, l), 0.0) + e_sky);
+    var foam_light = FOAM_ALBEDO * (0.7 + 0.3 * wpat) / PI
+        * (e_sun * max(dot(n, l), 0.0) + mix(e_sky, vec3<f32>(luminance(e_sky)), WAKE_FOAM_NEUTRAL));
+    if gale > 0.0 {
+        let air = frame.weather.fog_light.rgb;
+        let lit = GALE_FOAM_OVER_HAZE * (0.7 + 0.3 * wpat) * mix(air, vec3<f32>(luminance(air)), 0.5);
+        foam_light = mix(foam_light, max(foam_light, lit), gale);
+    }
     // The hull blocks part of the sky at the waterline. Leave the bright
     // scattering foam above this shaded water and fade with distance.
     color *= 1.0 - max(0.22 * contact * (1.0 - filtered), BOAT_RIM_SHADE * rim);
-    color = mix(color, foam_light, foam * WHITECAP_OPACITY);
+    color = mix(color, foam_light, foam * mix(WHITECAP_OPACITY, WHITECAP_GALE_OPACITY, gale));
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
         // bits survive), lit like the whitecaps.

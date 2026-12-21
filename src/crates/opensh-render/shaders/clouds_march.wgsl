@@ -243,7 +243,7 @@ fn fs_march(in: VsOut) -> Out {
         transmit = mix(1.0, transmit, visibility);
     }
     // Rain shafts under the base, in front of the layer.
-    if frame.camera_pos.y < clouds.layer.x {
+    if eye_height() < clouds.layer.x {
         let rain = cl_rain(dir, t0, jitter);
         if rain.a < 1.0 {
             let o = 1.0 - rain.a;
@@ -277,7 +277,7 @@ fn fs_shadow(in: VsOut) -> @location(0) vec4<f32> {
     let s0 = clouds.layer.x / up;
     let ds = clouds.layer.y / up / f32(CL_SHADOW_STEPS);
     // Camera-relative, heights from the sea (`cl_height`).
-    let origin = vec3<f32>(q.x - frame.camera_pos.x, -max(frame.camera_pos.y, 0.0), q.y - frame.camera_pos.z);
+    let origin = vec3<f32>(q.x - frame.camera_pos.x, -max(eye_height(), 0.0), q.y - frame.camera_pos.z);
     var tau = 0.0;
     for (var i = 0; i < CL_SHADOW_STEPS; i++) {
         let p = origin + l * (s0 + (f32(i) + 0.5) * ds);

@@ -16,11 +16,24 @@ pub(super) fn prepare(
         weather,
         night,
         moon_sky_per_unit,
-        haze,
+        haze.map(|color| Haze {
+            color,
+            data_sky: false,
+        }),
         horizon_clear,
         deck,
     );
     (l, u)
+}
+
+/// The tables' haze as the fog takes it.
+#[derive(Clone, Copy)]
+pub(super) struct Haze {
+    /// The tables' `FogColor` (sRGB).
+    pub color: Vec3,
+    /// The data's sky is drawn: it and the exposure take their brightness from the haze, so
+    /// fog must not change the haze's (`HAZE_OVER_HORIZON` is for the model's sky).
+    pub data_sky: bool,
 }
 
 /// What the steps of [`prepare_with_volume`] share.
@@ -32,7 +45,7 @@ struct Inputs<'a> {
     sun: Vec3,
     /// The sun's illuminance at the top of the atmosphere.
     sun_top: f32,
-    haze: Option<Vec3>,
+    haze: Option<Haze>,
     horizon_clear: Vec3,
 }
 
@@ -62,7 +75,7 @@ pub(super) fn prepare_with_volume(
     weather: Option<&Weather>,
     night: Option<&NightSky>,
     moon_sky_per_unit: Vec3,
-    haze: Option<Vec3>,
+    haze: Option<Haze>,
     horizon_clear: Vec3,
     (cloud_tile_m, thin_mean, cloud_color): (Option<f32>, Option<f32>, Option<Vec3>),
 ) -> (Lighting, WeatherUniforms, CloudVolume) {
@@ -146,7 +159,7 @@ fn night_light(
     moon_sky_per_unit: Vec3,
     u: &mut WeatherUniforms,
 ) -> Moon {
-    let (sky_desc, sun, sun_top, haze) = (c.sky_desc, c.sun, c.sun_top, c.haze);
+    let (sky_desc, sun, sun_top, haze) = (c.sky_desc, c.sun, c.sun_top, c.haze.map(|h| h.color));
     let mut moon_ground = Vec3::ZERO;
     let mut moon_top = Vec3::ZERO;
     let mut moon_dir = Vec3::NEG_Y;
@@ -340,12 +353,18 @@ fn fog_and_precipitation(
     let diffuse_sun = (lighting.sun_color * sun.y.max(0.0) + moon_ground * moon_up) * mean_t;
     let mut iso = ALBEDO * (0.7 * sky_color + 0.3 * ground_color + diffuse_sun / (2.0 * PI));
     if let (Some(h), Background::Sky(_)) = (haze, lighting.background) {
+        let cap = if h.data_sky {
+            0.0
+        } else {
+            fog_share(fog_shared)
+        };
         iso = haze_light(
             iso,
-            h,
+            h.color,
             luminance(horizon_clear) * mean_t,
-            fog_share(fog_shared),
+            (fog_share(fog_shared), cap),
         );
+        iso = fog_grey(iso, fog_shared);
     }
     // The sun forward-scattered round its direction only in fog: the clear day's haze
     // is as bright towards the sun as away from it
@@ -353,6 +372,21 @@ fn fog_and_precipitation(
     // *our fit*).
     // How far fog veils the data sky's clouds (`sky.wgsl`).
     u.thin[1] = fog_share(fog_shared);
+    // The fog's banks, and the drifting map they are read from under a cloudless sky too.
+    u.thin[2] = fog_share(fog_shared);
+    if u.thin[2] > 0.0 && u.cloud_map[2] <= 0.0 {
+        let tile = f64::from(w.cloud_kind.tile_m());
+        let along = |origin: f64, wind: f32| {
+            let drift = f64::from(wind * CLOUD_DRIFT_FACTOR as f32) * w.time_s;
+            ((origin - drift) / tile).rem_euclid(1.0) as f32
+        };
+        u.cloud_map = [
+            along(w.origin.x, w.wind.x),
+            along(w.origin.y, w.wind.z),
+            1.0 / tile as f32,
+            0.0,
+        ];
+    }
     let forward = ALBEDO * 0.5 * mean_t * fog_share(fog_shared);
     u.fog_light = iso.extend(forward).to_array();
     let i = w.precipitation_intensity.clamp(0.0, 1.0);

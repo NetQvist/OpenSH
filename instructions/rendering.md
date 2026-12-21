@@ -20,6 +20,10 @@
 - Every visual tool has a headless mode: deterministic frame (fixed size/camera/time),
   offscreen render, PNG output. Use it to verify rendering by screenshot. Keep surface/window
   code separate from drawing so both targets share one code path.
+- Check a rendering change with `python tools/frame_review.py --video default` over the
+  scenes it touches, in all three sets, against a sweep from before it (`--against`); look for
+  a wrong picture's cause in the buffers of its `--frame-dump` first
+  (`documentation/rendering/frame-capture.md`).
 - Screenshot output goes outside the repo and never into `assets/` or the game install; images kept are
   JPG (`documentation-workflow.md`, "Images").
 - Aspect ratios and UI scaling follow these rules: 4:3 to 21:9 (16:9 and 21:9 required),

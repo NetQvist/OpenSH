@@ -133,9 +133,11 @@ pub struct BodyRest {
 
 impl BodyRest {
     /// The rest of a stored mesh with `slots` materials; `None` when it has no positions.
+    /// Faces past them take the first, as in the figure's model (`ModelBuilder`): both must
+    /// split into the same submeshes.
     pub fn new(raw: Mesh, slots: usize) -> Option<BodyRest> {
         let slots: Vec<usize> = (0..slots.max(1)).collect();
-        let mesh = Arc::new(build_mesh(&raw, &slots, slots.len(), None));
+        let mesh = Arc::new(build_mesh(&raw, &slots, slots[0], None));
         // Built vertex → stored position: build once more with each position's index as
         // its coordinates and read it back.
         let unit = crate::frame::point([1.0, 0.0, 0.0]).x;
@@ -143,7 +145,7 @@ impl BodyRest {
             positions: (0..raw.positions.len()).map(|i| [i as f32; 3]).collect(),
             ..raw.clone()
         };
-        let remap: Vec<u32> = build_mesh(&tagged, &slots, slots.len(), None)
+        let remap: Vec<u32> = build_mesh(&tagged, &slots, slots[0], None)
             .positions
             .iter()
             .map(|p| (p.x / unit).round().max(0.0) as u32)

@@ -12,7 +12,9 @@ During rain, the drifting cloud map shapes cloud-base shading and distant
 rain curtains. Sampling upwind by the estimated fall time tilts the curtains
 downwind. Finer variations near the surface suggest blowing sea mist within
 900 m. These are lighting approximations. They leave fog extinction and
-the configured visibility unchanged.
+the configured visibility unchanged. The sky and the sea take one value along
+a bearing (`wx_air_light`), so no line shows at the horizon. The shafts, the
+overcast colours in rain and the distant rain: `storm.md`.
 
 ### API and the game's per-frame call
 
@@ -171,13 +173,33 @@ during the mission) belong to the simulation; the renderer only draws the curren
   the horizon (mean of four azimuths) × the clouds' mean transmittance; in fog (from level 1,
   `weather::fog_share`, log-linear from the clear day's haze) also at most that brightness
   (`HAZE_OVER_HORIZON` 1, *our fit*: the fogged sea fades to the horizon sky's
-  colour, ours had faded to a brighter white). In fog the share of the hue rises to all
+  colour, ours had faded to a brighter white); not with the data's sky
+  (`WeatherState::data_sky`), whose brightness and exposure hang on the haze: a cap there
+  brightened the whole picture by a stop as fog came in. In fog the share of the hue rises to all
   of it (by `fog_share`, for a colour of luminance 0.03 and up, `HAZE_FULL_HUE_LUMA`; *our
   choice*): heavy fog and storm haze are the tables' `FogColor` as stored. The hue is capped at
   1.4 per channel (per unit luminance, `HAZE_HUE_MAX`): the night tables' pure blue drew a
   bright blue band on a night horizon that should be near black. The intended horizon
   shows that colour (pale blue-grey by day, grey under a deck, blue at dusk); ours had been grey-white by day and
   darker than the sea at dusk. Without a water look the physical colour stays.
+- **Fog and the sky** (`weather.wgsl` `wx_sky_fog`, `sky.wgsl` and the sea's reflected sky):
+  in fog (`fog_share`) the data's sky, clouds and banks are seen through the same fog layer
+  as the sea, opaque at the horizon and thin overhead: fog 1 and 2 soften the horizon, fog 3
+  hides the clouds, and the sea meets the sky in one colour. The clear day's haze leaves the
+  sky as stored; in rain the rain's own veil does it. A fog bank's light loses 0.3 of its
+  tint at fog level 1 and 0.7 at level 3 (`fog_grey`, `FOG_GREY`), as droplets scatter
+  every colour alike, towards a grey slightly to the blue (`FOG_TINT`); the sun's glitter on the sea is dimmed by 2.5 × the fog layer's depth
+  (`FOG_GLITTER_LOSS`). *Our choice*. `tools/frame_review.py --scenes fog-grid` draws every
+  fog level under every sky.
+- **Fog banks** (`weather.wgsl` `wx_fog_bank`, *our choice*): in fog (by `fog_share`) the
+  layer is not even: low billows a few hundred metres across drift with the wind, up to 0.8
+  thicker, the gaps 0.35 thinner, their light ± 0.1. Read from the cloud map at two places
+  along the ray (repeat about 4.6 km), so banks pass each other as the view moves; none
+  within 60 m of the eye. The visibility the sensors use is the level's. Heavy fog costs
+  about 0.25 ms more than a clear day (2560×1440, RTX 4090). `Clouds` Off draws even fog.
+- **Heights** (fog layers, cloud deck, air) are measured from the sea (`frame.wgsl`
+  `eye_height`, `sea_height`; `anchor.y`), not from the render origin, which moves with the
+  view and is the eye itself in the free camera.
 - **Clouds** (the `Flat` setting, and everywhere but the main view's sky with `Volumetric`,
   `clouds.md`; the data's cloud banks on top, `sky-banks.md`): one 2.5D deck on a sphere
   shell at the cloud base, ray-intersected per pixel
@@ -211,7 +233,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   under the data's sky, whose fog is the tables' colour as stored (heavy fog towards the
   sun is not brighter).
 - **Rain and snow** (snow only for tools: the game's weather never chooses it): GPU particles (no buffers; position from a hash of the instance
-  index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
+  index, wrapped in a 24 m (rain) or 16 m (snow) box that wraps round the camera at world positions (`storm.md`, "Rain in the world"), falling at
   5.5–9 m/s or 0.7–1.3 m/s. Snow drifts with 0.7 × the wind. Rain starts with
   wind × |wind| / 45 m/s (`wx_rain_velocity`). From 6 to 15 m/s it blends to
   50–80% of wind speed, fastest-falling drops drifting least. These response
@@ -288,7 +310,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `TWILIGHT_SKY_GAIN` | 5 (sun 6.5–7.7° down) | our fit (daylight comparison, 21:00) |
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 1, 0.3 | our fits (daylight comparison) |
 | `FOG_NEAR_RANGE` | 3 × the visibility | our fit (fog profile) |
-| `HAZE_OVER_HORIZON` | 1 | our fit (daylight comparison, fog) |
+| `HAZE_OVER_HORIZON` | 1 (model sky only) | our fit (daylight comparison, fog) |
+| `FOG_GREY`, `FOG_TINT`, `FOG_GLITTER_LOSS` | 0.3 → 0.7 (fog 1 → 3); 0.90, 1.0, 1.10; 2.5 | our choice |
+| `WX_BANK_TILE`, `WX_BANK_REACH`, `WX_BANK_THICK`, `WX_BANK_THIN`, `WX_BANK_LIGHT` | 4600 m, 1500 m, 0.8, 0.35, 0.10 | our choice |
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
 | `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |

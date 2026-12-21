@@ -27,7 +27,7 @@ use opensh_render::{
     WaterLook,
 };
 use opensh_vfs::Vfs;
-use opensh_world::{EnvColors, SeaConstants, SeaRegion};
+use opensh_world::{EnvColorSet, EnvColors, SeaConstants, SeaRegion};
 
 mod worker;
 
@@ -315,7 +315,12 @@ impl WaterTables {
     ///   `UnderwaterDownColor` as the tint ([`UnderwaterLook::from_fog`],
     ///   [`UnderwaterLook::with_fade`], [`UnderwaterLook::with_tint`]).
     pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
-        let set = self.colors.sample(weather, sun_elevation_deg);
+        self.look_of(&self.colors.sample(weather, sun_elevation_deg), wind_speed)
+    }
+
+    /// [`Self::look`] of a colour set of the table (as sampled, or darkened by the rain,
+    /// `storm_look::storm_colors`).
+    pub fn look_of(&self, set: &EnvColorSet, wind_speed: f32) -> WaterLook {
         let mut look = WaterLook {
             light: set.water_light,
             dark: set.water_dark,

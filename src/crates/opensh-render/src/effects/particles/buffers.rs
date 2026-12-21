@@ -76,9 +76,13 @@ pub(crate) fn build_into<'b>(
         let rel = centre - camera;
         let dist = rel.length();
         let (inscatter, through) = match &sky {
-            Some(sky) if dist > 1.0 && dist.is_finite() => {
-                crate::sky::aerial(camera.y, rel / dist, dist, sun, sky)
-            }
+            Some(sky) if dist > 1.0 && dist.is_finite() => crate::sky::aerial(
+                camera.y - sea_level.unwrap_or(0.0),
+                rel / dist,
+                dist,
+                sun,
+                sky,
+            ),
             _ => (Vec3::ZERO, Vec3::ONE),
         };
         group_light(group, sun, occluders, |sun_t, sky_v| {

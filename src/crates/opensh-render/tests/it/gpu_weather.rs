@@ -66,8 +66,11 @@ fn gpu_weather_fog_hides_the_far_block() {
         luma(clear.pixel(sky.0, sky.1)),
     );
     assert!(b + 20.0 < k, "clear block {b} sky {k}");
-    let contrast = (luma(fog.pixel(block.0, block.1)) - luma(fog.pixel(sky.0, sky.1))).abs();
-    assert!(contrast < 8.0, "fog contrast {contrast}");
+    // Against the fog on both sides of it (higher up the fog is thinner and shows sky).
+    for beside in [140, 180] {
+        let contrast = (luma(fog.pixel(block.0, block.1)) - luma(fog.pixel(beside, block.1))).abs();
+        assert!(contrast < 3.0, "fog contrast {contrast}");
+    }
 }
 
 #[test]

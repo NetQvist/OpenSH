@@ -52,7 +52,8 @@ response there. Test coverage includes `real_crew_rosters_assemble`.
 | `face::FaceRig`, `FaceState` | A head's face morphs: expression with open/closed eyes (blinks at the head's `FacialExpression` timing), mouth shapes of the speech set; `mesh(state)` the posed face. |
 | `lips::LipTable`, `mouth_at`, `envelope` | The lip-sync tables (`Phrases_Voice_<n>.dat`, folder from `Cfg/Localization.cfg`) as (time, shape) keys per phrase stem; the mouth between two shapes at a time. Without a phrase: a level from the voice line's loudness (`envelope`, `MouthPose::from_level`). |
 | `ranks::RankTable` | `Ranks.ini`: the rank and qualification cells cut from the rank atlas into the patch texture the `Rank_Deco` material shows (officer, petty officer, seaman insignia by grade; the qualification; decorations are not given in the rosters). |
-| `CrewKit` | Caches: parts, state graphs (`data/Library/*.dat` holding `StateMachineClass`), figures per (look, gear), baked clips, face rigs, rank textures. `crew_for(vfs, cache, model, roster, fill)` / `crew_on(.., sockets, ..)` give a `CrewSet`; `bytes()` its CPU memory. |
+| `parts::socket_key` | A body node's name without the body's number (`01_DMY_Head`, `DMY_Binocular02` → `DMY_Binocular`): sockets and clip tracks are matched by it, as every body numbers its own. |
+| `CrewKit` | Caches: the bodies with their rest poses (a clip is baked on the body it was made for, `body_of`; a walking clip plays only on that body), parts, state graphs (`data/Library/*.dat` holding `StateMachineClass`), figures per (look, gear), baked clips, face rigs, rank textures. `crew_for(vfs, cache, model, roster, fill)` / `crew_on(.., sockets, ..)` give a `CrewSet`; `bytes()` its CPU memory. |
 | `CrewFigure`, `CrewSet` | Per figure: socket, station, look, model, its clips, graph runner. `update(time, cues, value)` runs the graph (or loops the idle clips without a graph; a gun crew's clip at the gun's value; the loader's `…_fire` clip at the seconds since his gun's reload ended), starts a clip whose tracks carry the start-from-current flag (most of the data's crew clips) from the pose the figure is in, running to its key 1 over the first key interval (`Pose::apply_from`; the body from its current shape to the frame of the morph's key 1; `starting_from_pose()`), and cross-fades 0.25 s into any other clip (node transforms by scale/rotation/translation, the body by its positions; `fading()`), turns the figure for the bridge sweep (`StartRotate`, across his sector, about the socket's up axis) and to a contact or to rest (`RotateToTarget`, `RotateToRest`: 50 × the sweep speed) and sets the face. `CrewSet::set_storm` moves the bridge watch between its normal and storm sockets. `part_transforms()`, `body_pose()` / `body_mesh()`, `face_state()`, `facing(socket)` (the way he faces now, turn included). |
 
 State graphs: a station's graph starts in its calm idle state and moves on the cues: the
@@ -170,6 +171,9 @@ has them; *our readings* fix what the data leaves open.
   walking: the man on duty goes, the other socket's figure is placed at once in his
   graph's clips at his start heading. A crew brought up to the game's time later
   changes at the same tick.
+  A storm post's man wears the body his clips were made for (`CrewKit::body_at_post`: of the
+  set's bodies the one whose nodes and vertices the post graph's idle clips fit; stock: the
+  coat), whatever the roster gives him; his own look stays in `CrewFigure::look`.
 - **In port** (`CueTracker::set_harbour` / `Crews::set_harbour`, set every frame by the
   window from the career patrol's docked port, `BoardReader::docked` → `Harbour::of_port`:
   `UboatState InHarbor` at a home base, `InHarborNeutral` at a foreign port; at sea, beside

@@ -187,6 +187,7 @@
 90464=Bugwellen
 90465=Sicht unter Wasser
 90466=Besatzung sieht her
+90467=Regen in der Ferne
 90470=Zeichnet jedes Spiel im Ordner der Wiederholungen auf (die neuesten 20 bleiben), ab dem nächsten Spiel
 90471=Die Wolken des Wetters. Flach: eine gemalte Schicht. Volumetrisch: Wolken mit Tiefe und Licht
 90472=Schaum bleibt nach Brechern, Kielwassern, Spritzern und Untergängen auf dem Wasser, vergeht und treibt (nicht im Original)
@@ -194,6 +195,7 @@
 90474=Wie viele der Schiffe nächst der Kamera eigene Bug- und Heckwellen aufwerfen, bei 1 nur das nächste (mehr: nicht im Original)
 90475=Hellt dunkles Wasser nur in der Außenkamera auf.
 90476=Die Augen der Besatzung folgen der Ansicht, ein angesehener Mann kann sich ihr zuwenden (das Spiel selbst ändert sich nicht)
+90477=Regen fällt bis in die Ferne, nicht nur um die Kamera (nicht im Original)
 ; Credits page (90480-90499)
 90480=OPENSH||Eine quelloffene Engine für die Daten des Originalspiels||Engine, Werkzeuge und Dokumentation|Die Mitwirkenden von OpenSH||Geschrieben in Rust|Gezeichnet mit wgpu, Fenster mit winit|und den im Quelltext genannten Crates||Das Originalspiel und seine Daten|gehören ihren Urhebern||Danke fürs Spielen
 ; Multiplayer pages (90500-90519)

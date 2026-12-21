@@ -242,7 +242,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if frame.data_sky.tiles.w > 0.5 && !ground {
         // The data's sky picture replaces the model's sky, its haze band over the horizon
         // in the tables' fog colour, the stars behind the picture's transparent parts; no
-        // haze or fog on the sky (the data's sky fog ends lie beyond the far distance), but
+        // haze on the sky (the data's sky fog ends lie beyond the far distance), but a fog
+        // bank veils it (`wx_sky_fog`, ours), and
         // rain or snow veil it towards the band's colour as stored (the storm
         // sky is the tables' `FogColor`). The data's
         // cloud layer over the sun (`wx_layer_*`; in the main view with volumetric clouds the
@@ -298,7 +299,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         if wx_on() && w.precip.y > 0.0 {
             // The precipitation's own mist (as thick as it falls), not the fog's.
-            let mist = wx_layer_depth(w.fog.z, w.fog.w, frame.camera_pos.y, ray.y, WX_FAR);
+            let mist = wx_layer_depth(w.fog.z, w.fog.w, eye_height(), ray.y, WX_FAR);
             var veil = frame.data_sky.band_color.rgb;
             if sky_clouds.on.x > 0.5 {
                 // Under the volumetric clouds the rain is lit through them: its veil keeps
@@ -308,11 +309,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 veil *= mix(1.0, clamp(rel, SKY_VEIL_RANGE.x, SKY_VEIL_RANGE.y), SKY_VEIL_SHADE);
             }
             sky = mix(sky, veil, 1.0 - exp(-mist));
-            sky *= wx_storm_light(ray, WX_FAR);
+            sky *= wx_air_light(ray, WX_FAR);
         }
         // The data's cloud banks in front of the weather's clouds and the fog (as the
         // original draws them: readable over its overcast sky and in heavy fog).
         sky = sky_banked(sky, view, deck.z, in.clip.xy);
+        // A fog bank over all of it.
+        sky = wx_sky_fog(sky, ray);
         sky *= 1.0 - w.stars_y.w;
         return vec4<f32>(sky, 1.0);
     }

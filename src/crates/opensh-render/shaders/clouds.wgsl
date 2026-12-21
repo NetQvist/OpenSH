@@ -149,7 +149,7 @@ fn cl_shell(h0: f32, mu: f32, h: f32) -> vec2<f32> {
 // Where the view ray along `dir` runs through the layer: (start, end) in metres from the
 // camera (end <= start: it does not), for the camera below, inside or above it.
 fn cl_segment(dir: vec3<f32>) -> vec2<f32> {
-    let h0 = max(frame.camera_pos.y, 0.0);
+    let h0 = max(eye_height(), 0.0);
     let base = clouds.layer.x;
     let top = base + clouds.layer.y;
     let inner = cl_shell(h0, dir.y, base);
@@ -172,7 +172,7 @@ fn cl_segment(dir: vec3<f32>) -> vec2<f32> {
 
 // Height above the sea of the camera-relative point `p` (the Earth's curve).
 fn cl_height(p: vec3<f32>) -> f32 {
-    let hy = max(frame.camera_pos.y, 0.0) + p.y;
+    let hy = max(eye_height(), 0.0) + p.y;
     let y = WX_EARTH_RADIUS + hy;
     let d2 = p.x * p.x + p.z * p.z;
     return hy + d2 / (sqrt(y * y + d2) + y);
@@ -200,7 +200,7 @@ const CL_FOG_BLUR: f32 = 200.0;
 // (the Earth's curve lowers far bases towards the horizon).
 fn cl_layer_dir(rel: vec2<f32>) -> vec3<f32> {
     let r2 = dot(rel, rel);
-    let h = max(clouds.layer.x - max(frame.camera_pos.y, 0.0) - r2 / (2.0 * WX_EARTH_RADIUS), 1.0);
+    let h = max(clouds.layer.x - max(eye_height(), 0.0) - r2 / (2.0 * WX_EARTH_RADIUS), 1.0);
     return normalize(vec3<f32>(rel.x, h, rel.y));
 }
 
@@ -484,7 +484,7 @@ fn cl_light_depth(p: vec3<f32>, fp: f32, dist: f32, fog: f32) -> f32 {
     var s = 0.0;
     // A long last stride can straddle the top. Only integrate the part in the cloud,
     // even if the midpoint of the original stride would have missed the cloud.
-    let up = normalize(p + vec3<f32>(0.0, WX_EARTH_RADIUS + max(frame.camera_pos.y, 0.0), 0.0));
+    let up = normalize(p + vec3<f32>(0.0, WX_EARTH_RADIUS + max(eye_height(), 0.0), 0.0));
     let end = cl_shell(cl_height(p), dot(up, l), clouds.layer.x + clouds.layer.y).y;
     var stride = CL_LIGHT_STEP * clamp(clouds.layer.y / 1200.0, 0.5, 2.0);
     for (var i = 0u; i < CL_LIGHT_STEPS; i++) {

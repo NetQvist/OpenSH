@@ -146,7 +146,8 @@ pub(crate) struct FrameUniforms {
     /// the fade's start and end (metres, `UnderwaterLook::fade`).
     pub water_optics: [[f32; 4]; 3],
     /// World anchoring of the procedural patterns on the sea (`frame.wgsl`, `anchor`):
-    /// xy unused (0), the render origin's world `(x, z)` modulo [`RIPPLE_PERIOD_M`] (zw),
+    /// x unused (0), y the render origin's height over the sea (heights are measured from the
+    /// sea, whatever the view's origin), the render origin's world `(x, z)` modulo [`RIPPLE_PERIOD_M`] (zw),
     /// so the rain rings stay in the world when the origin moves with the focused unit or
     /// the free camera.
     pub anchor: [f32; 4],

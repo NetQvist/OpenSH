@@ -193,7 +193,8 @@ impl Renderer {
                 || self.room_water.active()
                 || self.precip.count() > 0
                 || self.glare.active()
-                || post.motion,
+                || post.motion
+                || (self.capture && main),
             main,
             stats,
         );

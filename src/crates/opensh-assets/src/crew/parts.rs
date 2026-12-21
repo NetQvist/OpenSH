@@ -73,6 +73,17 @@ impl CrewParts {
     }
 }
 
+/// What a body's socket is, without the number of its body: every body file has the same
+/// sockets under its own number, in front (`02_DMY_Head`) or behind (`DMY_Binocular02`).
+pub fn socket_key(node: &str) -> &str {
+    let key = binding_key(node);
+    let key = key
+        .split_once('_')
+        .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(key, |(_, rest)| rest);
+    key.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
 pub(super) fn pick(list: &[String], i: u32) -> Option<&str> {
     pick_ref(list, i).map(String::as_str)
 }

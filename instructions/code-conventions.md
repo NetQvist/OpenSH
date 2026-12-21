@@ -66,7 +66,9 @@ provided what is shown is rebuilt from the game's state when it is seen.
   position reduced in `f64` by the pattern's period (`ocean::cascade_offset`,
   `gpu::pattern_anchor`, `wake::flow_offset`) and make the noise repeat with that period
   (hash of the cell modulo the period). A hash of an unreduced camera-relative cell slides
-  with the origin.
+  with the origin. What is laid out in a box round the eye (rain, splashes) wraps at world
+  positions. Heights over the sea come from `eye_height` / `sea_height` (`frame.wgsl`), never
+  from a local y: the origin's height moves with the view too.
 - Rasterised fields (the hull map) are anchored to what they describe (the hull), not
   snapped to the render frame.
 - Anything recorded over time (trail samples, emission) sits on a lattice of game time, not
@@ -90,7 +92,8 @@ provided what is shown is rebuilt from the game's state when it is seen.
   Where catching up would cost too much (a long absence), rebuild from the game's state
   and the game clock (a clip's phase from the game time) and document the difference.
 - Test it: the same game time from different cameras / render origins / snapshot rates
-  gives the same world-space values (`gpu_sea_and_wake_do_not_move_with_the_render_origin`,
+  gives the same world-space values. Add every new effect to the anchor test; never leave
+  one out as "drawn round the camera" (`gpu_sea_and_wake_do_not_move_with_the_render_origin`,
   `trails_do_not_depend_on_the_snapshot_rate`, `crew_poses_and_places_do_not_follow_the_camera`),
   and that unseen things do no work (`a_room_not_shown_does_no_animation_work`).
 

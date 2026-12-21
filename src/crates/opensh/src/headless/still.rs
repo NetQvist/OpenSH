@@ -1,5 +1,18 @@
 use super::*;
 
+/// Frames drawn before a still under temporal anti-aliasing: its history then holds the
+/// samples a held camera gathers in the window (*our choice*, twice the jitter's round).
+const TEMPORAL_SETTLE_FRAMES: u32 = 32;
+
+/// The settings of a still: the defaults, the file of `--config`, then `--video`.
+fn still_settings(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<opensh_ui::settings::Settings> {
+    let mut s = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs));
+    if let Some(spec) = args.video.as_deref() {
+        crate::config::apply_video(spec, &mut s)?;
+    }
+    Ok(s)
+}
+
 /// The renderer of a still with the data's cloud, foam, funnel smoke, splash and
 /// propeller wash looks (the window's start does the same).
 pub(super) fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Renderer> {
@@ -13,15 +26,16 @@ pub(super) fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Rende
     opensh_app::sky_banks::apply(vfs, &mut renderer);
     opensh_fxdata::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
         .apply(&mut renderer);
-    // The clouds option of `--config` (the window applies every graphics option,
-    // `graphics::apply`; a still takes this one, so volumetric clouds show in stills).
-    if args.config.is_some() {
-        let video =
-            crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs)).video;
-        let mut weather = renderer.weather_settings();
-        weather.clouds = video.graphics.clouds;
-        renderer.set_weather_settings(weather);
+    // The graphics options of `--config` and `--video`, all of them, as the window applies
+    // them; without either the renderer's own defaults (no compose pass, no reflections).
+    if args.config.is_some() || args.video.is_some() {
+        let video = still_settings(args, vfs)?.video;
+        crate::graphics::apply(&mut renderer, &video.graphics, !args.msaa_given);
+        let mut fx = renderer.effects_settings();
+        fx.particle_density = video.particle_density as f32 / 100.0;
+        renderer.set_effects_settings(fx);
     }
+    renderer.set_frame_capture(args.frame_dump.is_some());
     Ok(renderer)
 }
 
@@ -89,7 +103,7 @@ pub(super) fn still_scene(
     scene.combat_view = std::sync::Arc::new(combat_view);
     scene.pennants_up = !pennants.is_empty();
     scene.pennants = pennants;
-    let video = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs)).video;
+    let video = still_settings(args, vfs)?.video;
     scene.event_cam_option = video.event_camera;
     scene.underwater_visibility = video.graphics.underwater_visibility;
     scene.interiors.set_flood_water(video.graphics.flood_water);
@@ -248,7 +262,8 @@ pub(super) fn log_scene(scene: &Scene3d, still: &Still) {
     );
 }
 
-/// Renders the still (`--time-frames`: the mean frame time with and without the land, its
+/// Renders the still, after the frames it needs to settle, and `--frame-dump`'s files; what
+/// is wrong with the frame goes into `faults` (`--time-frames`: the mean frame time with and without the land, its
 /// last `land_instances`; `--perf-overlay`: the overlay over it after 30 timed frames).
 pub(super) fn render_still(
     renderer: &mut Renderer,
@@ -257,9 +272,20 @@ pub(super) fn render_still(
     land_instances: usize,
     sun_elevation_deg: f64,
     shot: Option<&HudShot>,
+    faults: &mut Vec<String>,
 ) -> Result<RgbaImage> {
     let all = still.instances.len();
     let desc = still.desc(all);
+    let settle = args
+        .settle_frames
+        .unwrap_or(if renderer.graphics().temporal() {
+            TEMPORAL_SETTLE_FRAMES
+        } else {
+            0
+        });
+    for _ in 0..settle {
+        renderer.render_image(&desc, args.width, args.height)?;
+    }
     let image = renderer.render_image(&desc, args.width, args.height)?;
     if let Ok(Some(e)) = renderer.read_exposure() {
         tracing::info!(
@@ -267,6 +293,15 @@ pub(super) fn render_still(
             e.exposure_ev,
             e.metered_log2,
         );
+    }
+    if let Some(dir) = &args.frame_dump {
+        faults.extend(super::frame_dump::write(renderer, still, &image, dir)?);
+    }
+    if renderer.gpu_errors() > 0 {
+        faults.push(format!(
+            "{} GPU errors (see the log)",
+            renderer.gpu_errors()
+        ));
     }
     if let Some(n) = args.time_frames.filter(|&n| n > 0) {
         let stats = renderer.last_frame_stats();

@@ -28,6 +28,7 @@ macro_rules! with_frame {
 }
 
 pub(crate) mod bloom;
+pub(crate) mod capture;
 pub(crate) mod clouds;
 pub(crate) mod compose;
 mod contact;

@@ -62,8 +62,9 @@ struct Frame {
     // extinction c, [1] scattering b, [2] daylight falloff K_d; [0].w: the pre-exposure of
     // what an eye under water sees (`water_eye_gain`; 1 above the water).
     water_optics: array<vec4<f32>, 3>,
-    // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): xy unused, the
-    // render origin's world (x, z) modulo the rain rings' period (zw).
+    // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): x unused, y
+    // the height of the render origin over the sea (`eye_height`), zw the render origin's
+    // world (x, z) modulo the rain rings' period.
     anchor: vec4<f32>,
     // The sky from the data (src/data_sky.rs `DataSkyUniforms`; tiles.w 0 = off).
     data_sky: DataSky,
@@ -198,13 +199,25 @@ struct Weather {
     // the change sweeps along (x, z); w: 1 / the span of the mask (1/m).
     wipe: vec4<f32>,
     // The data's clear-weather cloud layer (weather.wgsl `wx_thin_depth`): x its share
-    // (0 = not drawn); y: the fog's share, by which the data sky's clouds fade into it.
+    // (0 = not drawn); y: the fog's share, by which the data sky's clouds fade into it; z: the fog banks' strength
+    // (`wx_fog_bank`).
     thin: vec4<f32>,
     // The data's cloud layer on the cloud dome (weather.wgsl `wx_layer_*`): x the weather
     // type in force, y the share of the next, z the layer's mean opacity, w 1 = drawn.
     layer: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
+
+// Height (m) of the local point `p` over the sea, and of the eye. The render origin moves
+// with the view (in the free camera it is the eye), so a local y is no height.
+fn sea_height(p: vec3<f32>) -> f32 {
+    return p.y + frame.anchor.y;
+}
+
+fn eye_height() -> f32 {
+    return sea_height(frame.camera_pos.xyz);
+}
+
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_samp: sampler_comparison;
 // Sky look-up tables (src/sky.rs): transmittance (256x64) and multiple scattering (32x32).

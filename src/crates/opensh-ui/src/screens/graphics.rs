@@ -153,6 +153,8 @@ pub enum Row {
     /// The crew's eyes and turns follow the view (`VideoSettings::crew_look`; presentation
     /// only).
     CrewLook,
+    /// Distant rain (an enhancement beyond the original).
+    DistantRain,
     /// The in-game HUD's size (`[Interface] HudScale`; not a video setting: the page keeps
     /// it in its own [`InterfaceOptions`], as the two rows below).
     HudScale,
@@ -171,7 +173,7 @@ pub enum Row {
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 33] = [
+    pub const ALL: [Row; 34] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -185,6 +187,7 @@ impl Row {
         Row::Reflections,
         Row::UnderwaterVisibility,
         Row::Clouds,
+        Row::DistantRain,
         Row::LingeringFoam,
         Row::HullMaps,
         Row::FloodWater,
@@ -260,6 +263,7 @@ impl Row {
             | Row::UnderwaterVisibility
             | Row::FloodWater
             | Row::CrewLook
+            | Row::DistantRain
             | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             Row::HudScale | Row::MenuScale | Row::LogTextSize => {
                 own::INTERFACE_NOTES + self as u32 - Row::HudScale as u32
@@ -391,6 +395,7 @@ fn value_text(
         Row::CrispText => on(g.crisp_text),
         Row::SurfaceDetail => on(g.surface_detail),
         Row::LingeringFoam => on(g.lingering_foam),
+        Row::DistantRain => on(g.distant_rain),
         Row::UnderwaterVisibility => on(g.underwater_visibility),
         Row::FloodWater => on(g.flood_water),
         Row::HullMaps => g.hull_maps.to_string(),
@@ -580,6 +585,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         Row::CrispText => g.crisp_text = dir > 0,
         Row::SurfaceDetail => g.surface_detail = dir > 0,
         Row::LingeringFoam => g.lingering_foam = dir > 0,
+        Row::DistantRain => g.distant_rain = dir > 0,
         Row::UnderwaterVisibility => g.underwater_visibility = dir > 0,
         Row::FloodWater => g.flood_water = dir > 0,
         Row::HullMaps => {
@@ -814,6 +820,9 @@ mod tests {
         // Lingering foam: on by default, Previous turns it off.
         assert!(!prev(&v, Row::LingeringFoam).graphics.lingering_foam);
         assert!(next(&v, Row::LingeringFoam).graphics.lingering_foam);
+        // Distant rain: the same.
+        assert!(!prev(&v, Row::DistantRain).graphics.distant_rain);
+        assert!(next(&v, Row::DistantRain).graphics.distant_rain);
         assert!(!v.graphics.underwater_visibility);
         let lifted = next(&v, Row::UnderwaterVisibility);
         assert!(lifted.graphics.underwater_visibility);
@@ -832,6 +841,8 @@ mod tests {
         assert!(next(&prev(&v, Row::CrewLook), Row::CrewLook).crew_look);
         assert_eq!(Row::CrewLook.label(), own::OPTION_ROWS + 6);
         assert_eq!(Row::CrewLook.note(), own::OPTION_NOTES + 6);
+        assert_eq!(Row::DistantRain.label(), own::OPTION_ROWS + 7);
+        assert_eq!(Row::DistantRain.note(), own::OPTION_NOTES + 7);
         // Hull maps: 4 by default, one at a time, 1 to 8.
         assert_eq!(prev(&v, Row::HullMaps).graphics.hull_maps, 3);
         assert_eq!(next(&v, Row::HullMaps).graphics.hull_maps, 5);

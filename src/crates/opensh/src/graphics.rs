@@ -92,7 +92,7 @@ pub fn frame_interval(g: &GraphicsOptions) -> Option<Duration> {
 }
 
 /// Applies the options the renderer changes live: display quality, shadows, bloom, the
-/// clouds and, unless `--msaa` was given, the MSAA count.
+/// clouds, the distant rain and, unless `--msaa` was given, the MSAA count.
 pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions, msaa: bool) {
     if msaa {
         renderer.set_msaa_samples(g.anti_aliasing.samples());
@@ -102,6 +102,7 @@ pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions, msaa: 
     renderer.set_bloom_settings(bloom_settings(g.bloom));
     let mut weather = renderer.weather_settings();
     weather.clouds = g.clouds;
+    weather.distant_rain = g.distant_rain;
     renderer.set_weather_settings(weather);
 }
 

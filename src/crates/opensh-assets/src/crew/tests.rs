@@ -1636,3 +1636,18 @@ fn attention_leaves_the_recorded_timeline_alone() {
     assert_eq!(runs[1].0.figures[0].playing(), Some("idle"));
     assert_eq!(format!("{:?}", runs[0].1), format!("{:?}", runs[1].1));
 }
+
+#[test]
+fn socket_keys_leave_out_the_body_number() {
+    for (node, key) in [
+        ("<01_DMY_Head>", HEAD_SOCKET),
+        ("<02_DMY_Head>", HEAD_SOCKET),
+        ("02_DMY_Helmet", HELMET_SOCKET),
+        ("<DMY_Binocular01>", BINOCULAR_SOCKET),
+        ("<DMY_Binocular02>", BINOCULAR_SOCKET),
+        ("DMY_HBinocular02", HANGING_BINOCULAR_SOCKET),
+    ] {
+        assert_eq!(socket_key(node), key, "{node}");
+    }
+    assert_eq!(socket_key("_DMY_x"), "_DMY_x");
+}

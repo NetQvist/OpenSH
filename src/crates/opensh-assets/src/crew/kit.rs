@@ -9,8 +9,8 @@ pub struct CrewKit {
     parts: Option<CrewParts>,
     figures: HashMap<(CrewLook, Gear), Arc<FigureModel>>,
     clips: HashMap<String, Option<Arc<BakedClip>>>,
-    /// The rest body mesh of the first body file (raw), for baking.
-    body: Option<Option<Arc<BodyRest>>>,
+    /// Per body file ([`CrewParts::bodies`]): its nodes and rest mesh, for baking.
+    bodies: Option<Vec<KitBody>>,
     /// (file, node name) → mesh shared between figure models, with its submeshes'
     /// material indices and names (sharing needs the same materials at the same indices).
     meshes: HashMap<(String, String), (Arc<MeshAsset>, Vec<String>)>,
@@ -20,6 +20,50 @@ pub struct CrewKit {
     ranks: HashMap<(u8, Option<u8>, usize), Arc<crate::TextureAsset>>,
     /// The rank tables per body folder.
     rank_tables: HashMap<String, Option<Arc<ranks::RankTable>>>,
+}
+
+/// A body file as the clips see it.
+#[derive(Debug)]
+struct KitBody {
+    /// The names its nodes are bound by ([`binding_key`]).
+    nodes: Vec<String>,
+    /// The rest mesh (raw); `None` when the file has none.
+    rest: Option<Arc<BodyRest>>,
+}
+
+impl KitBody {
+    fn load(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Self {
+        let Ok(scene) = cache.scene(vfs, path) else {
+            return KitBody {
+                nodes: Vec::new(),
+                rest: None,
+            };
+        };
+        let rest = scene.nodes.iter().find_map(|n| {
+            let mesh = scene.mesh(n.mesh)?.clone();
+            BodyRest::new(mesh, n.materials.len()).map(Arc::new)
+        });
+        KitBody {
+            nodes: scene
+                .nodes
+                .iter()
+                .filter_map(|n| scene.name(n.id))
+                .map(|n| binding_key(n).to_owned())
+                .collect(),
+            rest,
+        }
+    }
+
+    /// Whether a clip was made for this body: it moves one of its nodes.
+    fn moved_by(&self, clip: &Clip) -> bool {
+        let tracks = clip.tracks.iter().map(|t| t.node.as_str());
+        let morphs = clip.morphs.iter().map(|m| m.node.as_str());
+        tracks.chain(morphs).any(|n| {
+            self.nodes
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(binding_key(n)))
+        })
+    }
 }
 
 impl CrewKit {
@@ -42,7 +86,13 @@ impl CrewKit {
             .flatten()
             .map(|c| c.bytes())
             .sum::<usize>()
-            + self.body.iter().flatten().map(|b| b.bytes()).sum::<usize>();
+            + self
+                .bodies
+                .iter()
+                .flatten()
+                .filter_map(|b| b.rest.as_ref())
+                .map(|b| b.bytes())
+                .sum::<usize>();
         let meshes: usize = self.meshes.values().map(|(m, _)| mesh_bytes(m)).sum();
         let ranks: usize = self.ranks.values().map(|t| t.rgba.len()).sum();
         clips + meshes + self.faces.bytes() + ranks
@@ -125,12 +175,13 @@ impl CrewKit {
         grafted
     }
 
-    /// Bakes a clip's body morph (the first body file's mesh) at the morph's own key times
+    /// Bakes a clip's body morph (on the mesh of the body it was made for) at the morph's own key times
     /// ([`BodyMorph::bake_times`]: every stored frame the clip reaches, however long the
     /// clip), so blending neighbouring baked frames linearly gives the morph itself.
     fn bake(&mut self, vfs: &Vfs, cache: &mut AssetCache, clip: Arc<Clip>) -> Arc<BakedClip> {
         let duration = clip.duration();
-        let body = self.body_mesh(vfs, cache);
+        let i = self.body_of(vfs, cache, &clip, 0);
+        let body = self.bodies(vfs, cache).get(i).and_then(|b| b.rest.clone());
         let morph = body.as_ref().and_then(|b| {
             let node = clip.morphs.first()?.node.clone();
             face::clip_morph(vfs, cache, &clip, &node, &b.raw.positions)
@@ -161,20 +212,50 @@ impl CrewKit {
         })
     }
 
-    /// The rest body of the first body file.
-    fn body_mesh(&mut self, vfs: &Vfs, cache: &mut AssetCache) -> Option<Arc<BodyRest>> {
-        if let Some(b) = &self.body {
-            return b.clone();
+    /// The body files as the clips see them, in the order of [`CrewParts::bodies`].
+    fn bodies(&mut self, vfs: &Vfs, cache: &mut AssetCache) -> &[KitBody] {
+        if self.bodies.is_none() {
+            let paths = self.parts(vfs).bodies.clone();
+            let bodies = paths.iter().map(|p| KitBody::load(vfs, cache, p)).collect();
+            self.bodies = Some(bodies);
         }
-        let path = self.parts(vfs).bodies.first().cloned();
-        let found = path.and_then(|p| {
-            let scene = cache.scene(vfs, &p).ok()?;
-            let node = scene.nodes.iter().find(|n| scene.mesh(n.mesh).is_some())?;
-            let mesh = scene.mesh(node.mesh)?.clone();
-            BodyRest::new(mesh, node.materials.len()).map(Arc::new)
+        self.bodies.as_deref().unwrap_or_default()
+    }
+
+    /// The body (index into [`CrewParts::bodies`]) a clip was made for: `own` if the clip
+    /// moves it, else the first body it moves; `own` for a clip that moves none.
+    fn body_of(&mut self, vfs: &Vfs, cache: &mut AssetCache, clip: &Clip, own: usize) -> usize {
+        let bodies = self.bodies(vfs, cache);
+        if bodies.get(own).is_some_and(|b| b.moved_by(clip)) {
+            return own;
+        }
+        bodies.iter().position(|b| b.moved_by(clip)).unwrap_or(own)
+    }
+
+    /// The body a man wears at a post: his own (`look`), or the one the post's clips were
+    /// made for. The bridge's storm set has its own body with its own clips; without this
+    /// none of them would move him.
+    fn body_at_post(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        look: &CrewLook,
+        graph: &Option<Arc<StateGraph>>,
+        clips: &[Arc<BakedClip>],
+    ) -> usize {
+        let count = self.bodies(vfs, cache).len().max(1);
+        let own = look.body as usize % count;
+        // A graph's idle clips decide: the storm graphs also name clips of the first body.
+        let idle = graph.as_ref().and_then(|g| {
+            let names = g.idle_clips();
+            clips
+                .iter()
+                .find(|c| names.iter().any(|n| c.clip.name.eq_ignore_ascii_case(n)))
         });
-        self.body = Some(found.clone());
-        found
+        match idle.or(clips.first()) {
+            Some(c) => self.body_of(vfs, cache, &c.clip, own),
+            None => own,
+        }
     }
 
     /// The assembled figure of a look with its gear, once per data set.
@@ -375,12 +456,17 @@ impl CrewKit {
         look: CrewLook,
     ) -> Result<CrewFigure, AssetError> {
         let (graph, clips) = self.socket_clips(vfs, cache, socket);
+        let body = self.body_at_post(vfs, cache, &look, &graph, &clips);
+        let worn = CrewLook {
+            body: body as u32,
+            ..look
+        };
         let drives = |key: &str| {
             clips.iter().any(|c| {
                 c.clip
                     .tracks
                     .iter()
-                    .any(|t| binding_key(&t.node).eq_ignore_ascii_case(key))
+                    .any(|t| socket_key(&t.node).eq_ignore_ascii_case(key))
             })
         };
         let gear = Gear {
@@ -388,34 +474,36 @@ impl CrewKit {
             binoculars: drives(BINOCULAR_SOCKET),
             hanging_binoculars: drives(HANGING_BINOCULAR_SOCKET),
         };
-        let figure = self.figure(vfs, cache, look, gear)?;
+        let figure = self.figure(vfs, cache, worn, gear)?;
         let clips = bind_clips(&figure, clips);
         let idle = idle_clips(&graph, &clips);
-        // Men at stations walk with the walking clip (gun crews turn with their gun).
+        // Men at stations walk with the walking clip (gun crews turn with their gun), if it
+        // was made for the body they wear.
         let mut clips = clips;
+        let walk = match socket.clip {
+            None => self.walk_clip(vfs, cache),
+            Some(_) => None,
+        }
+        .filter(|c| self.body_of(vfs, cache, &c.clip, body) == body);
         let stride = Stride {
-            clip: if socket.clip.is_none() {
-                self.walk_clip(vfs, cache).map(|c| {
-                    // A body morph only (no node tracks): the head keeps its stored place
-                    // on the standing body.
-                    let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)
-                        .map(|mut b| {
-                            b.adjust.fill(Mat4::IDENTITY);
-                            b
-                        })
-                        .unwrap_or_else(|| ClipBinding {
-                            clip: c.clip.clone(),
-                            root: 0,
-                            targets: vec![None; c.clip.tracks.len()],
-                            adjust: vec![Mat4::IDENTITY; c.clip.tracks.len()],
-                            driver: None,
-                        });
-                    clips.push((c, b));
-                    clips.len() - 1
-                })
-            } else {
-                None
-            },
+            clip: walk.map(|c| {
+                // A body morph only (no node tracks): the head keeps its stored place
+                // on the standing body.
+                let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)
+                    .map(|mut b| {
+                        b.adjust.fill(Mat4::IDENTITY);
+                        b
+                    })
+                    .unwrap_or_else(|| ClipBinding {
+                        clip: c.clip.clone(),
+                        root: 0,
+                        targets: vec![None; c.clip.tracks.len()],
+                        adjust: vec![Mat4::IDENTITY; c.clip.tracks.len()],
+                        driver: None,
+                    });
+                clips.push((c, b));
+                clips.len() - 1
+            }),
             ..Stride::default()
         };
         let fire = socket
@@ -524,7 +612,7 @@ fn build_figure(
         let at = b
             .mount_points()
             .iter()
-            .position(|m| binding_key(&m.name).eq_ignore_ascii_case(socket));
+            .position(|m| socket_key(&m.name).eq_ignore_ascii_case(socket));
         match at {
             Some(at) => {
                 if let Err(e) = b.mount_file(file, at) {

@@ -61,7 +61,8 @@ pub(crate) struct WeatherUniforms {
     pub wipe: [f32; 4],
     /// The data's clear-weather cloud layer (`weather.wgsl` `wx_thin_depth`): x its share
     /// of the sky's look (0 = not drawn, [`thin_cloud_share`]); y: the fog's share
-    /// ([`fog_share`]), by which the data sky's clouds fade into the fog; zw unused.
+    /// ([`fog_share`]), by which the data sky's clouds fade into the fog; z: the fog
+    /// banks' strength; w unused.
     pub thin: [f32; 4],
     /// The data's cloud layer on the cloud dome (`weather.wgsl` `wx_layer`, under the
     /// data's sky): x the weather type in force (its cloud texture's layer), y the share
@@ -119,6 +120,10 @@ pub(crate) struct WeatherState {
     /// no weather the sky just above the horizon with the night glows): the data sky's
     /// brightness reference (`data_sky`). Set by [`Self::prepare`].
     pub sky_horizon: f32,
+    /// How far the wind has carried the rain and snow.
+    pub(crate) rain_drift: crate::storm::RainDrift,
+    /// The data's sky is drawn and sets the exposure (the renderer sets it every frame).
+    pub data_sky: bool,
     /// The length (m) one repeat of the cloud map covers, from the data's cloud dome
     /// (`Renderer::set_cloud_tile`); `None`: the deck kind's own ([`CloudKind::tile_m`]).
     pub cloud_tile_m: Option<f32>,
@@ -197,6 +202,24 @@ impl WeatherState {
         (max * i * self.settings.precipitation_density).round() as u32
     }
 
+    /// Drops of the distant rain drawn behind the near ones this frame
+    /// ([`WeatherSettings::distant_rain`]; 0 without rain).
+    pub fn distant_drops(&self) -> u32 {
+        if !self.settings.distant_rain {
+            return 0;
+        }
+        let Some(w) = self
+            .weather
+            .as_ref()
+            .filter(|w| w.precipitation == PrecipitationKind::Rain)
+        else {
+            return 0;
+        };
+        let strength = w.precipitation_intensity.clamp(0.0, 1.0);
+        let density = self.settings.precipitation_density.min(1.0);
+        (DISTANT_RAIN_DROPS as f32 * strength * density).round() as u32
+    }
+
     /// Rain splash instances and their strength (0 … 1) this frame: rain only, by its
     /// intensity and the precipitation density setting (`crate::storm`).
     pub fn splashes(&self) -> (u32, f32) {
@@ -214,6 +237,10 @@ impl WeatherState {
 
     /// The lighting under this weather and night sky, and the uniform block.
     pub fn prepare(&mut self, lighting: &Lighting) -> (Lighting, WeatherUniforms) {
+        if let Some(w) = &self.weather {
+            let wind = Vec2::new(w.wind.x, w.wind.z).as_dvec2();
+            self.rain_drift.step(w.time_s, wind);
+        }
         let night = self.night;
         let moon_sky_per_unit = night.map_or(Vec3::ZERO, |n| self.moon_sky(n.moon_direction));
         let horizon_clear = self.horizon_clear(lighting);
@@ -226,7 +253,10 @@ impl WeatherState {
             self.weather.as_ref(),
             night.as_ref(),
             moon_sky_per_unit,
-            self.haze,
+            self.haze.map(|color| Haze {
+                color,
+                data_sky: self.data_sky,
+            }),
             horizon_clear,
             (self.cloud_tile_m, self.thin_clouds, self.clouds),
         );
@@ -260,6 +290,7 @@ impl WeatherState {
         if !s.clouds.on() {
             u.cloud_map[3] = 0.0;
             u.thin[0] = 0.0;
+            u.thin[2] = 0.0;
         }
         if !s.stars {
             u.stars_x[3] = 0.0;

@@ -501,6 +501,7 @@ impl Renderer {
         let (weather_lighting, weather_uniforms) = if indoor {
             (frame.lighting, WeatherUniforms::off())
         } else {
+            self.weather.data_sky = self.data_sky.drawn();
             self.weather.prepare(&frame.lighting)
         };
         let lighting = &weather_lighting;

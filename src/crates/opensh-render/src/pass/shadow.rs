@@ -165,6 +165,11 @@ impl ShadowPass {
         &self.maps.array_view
     }
 
+    /// One view per cascade and the maps' edge in texels, for a frame capture.
+    pub fn layers(&self) -> (&[wgpu::TextureView], u32) {
+        (&self.maps.layer_views, self.maps.settings.resolution)
+    }
+
     /// The comparison sampler of the frame bind group.
     pub fn sampler(&self) -> &wgpu::Sampler {
         &self.sampler

@@ -31,6 +31,7 @@ use opensh_hud::overlay_hud::{self as hud, HudInput};
 use opensh_hud::recognition_ui::RecognitionBook;
 use opensh_sim::pose::UnitPose;
 
+mod frame_dump;
 mod hud_shot;
 mod hull_cut;
 mod shot_tools;
@@ -545,10 +546,10 @@ fn final_screenshot(
         session.state.tick.seconds(),
     )?;
     tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
-    let image = screenshot(args, vfs, session, &view, sea, weather, cams, None)?;
+    let (image, faults) = screenshot(args, vfs, session, &view, sea, weather, cams, None)?;
     save_image(out, &image)?;
     println!("wrote {}", out.display());
-    Ok(())
+    check_frame(&faults)
 }
 
 /// Ends the mission of `state` (the player leaving it, unless it already ended), prints its
@@ -632,7 +633,9 @@ fn wreck_page(
         opensh_hud::event_cam::EventCam::new(false),
         crate::remote_cam::RemoteCam::default(),
     );
-    screenshot(args, vfs, session, &view, sea, weather, cams, Some(front))
+    let (image, faults) = screenshot(args, vfs, session, &view, sea, weather, cams, Some(front))?;
+    check_frame(&faults)?;
+    Ok(image)
 }
 
 /// `args` with `--station` set to the command room when the boat cannot man the station

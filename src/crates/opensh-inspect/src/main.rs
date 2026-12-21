@@ -3,6 +3,7 @@
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod check;
+mod image_diff;
 
 use std::path::PathBuf;
 
@@ -118,6 +119,28 @@ enum Command {
         #[arg(long, default_value_t = 2)]
         scale: u32,
     },
+    /// Compare two stills of one size (PNG/JPG): mean and largest difference, the share and
+    /// bounds of the changed pixels, the change of brightness, as one JSON line. Needs no
+    /// data root.
+    ImageDiff {
+        /// The picture before.
+        first: PathBuf,
+        /// The picture after.
+        second: PathBuf,
+        /// Also write the differences over the darkened first picture as PNG (red: darker
+        /// now, green: brighter, blue: another colour).
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Factor on the differences in that picture.
+        #[arg(long, default_value_t = 8.0)]
+        gain: f32,
+        /// The largest difference (0-255) that counts as unchanged.
+        #[arg(long, default_value_t = 0)]
+        threshold: u8,
+        /// Exit 1 when the mean difference (0-255) is over this.
+        #[arg(long)]
+        max_mean: Option<f64>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -134,6 +157,23 @@ fn main() -> Result<()> {
     } = &cli.command
     {
         return crop(input, output, rect, *scale);
+    }
+    if let Command::ImageDiff {
+        first,
+        second,
+        output,
+        gain,
+        threshold,
+        max_mean,
+    } = &cli.command
+    {
+        return image_diff::run(
+            (first, second),
+            output.as_deref(),
+            *gain,
+            *threshold,
+            *max_mean,
+        );
     }
     if let Command::Check {
         mods,
@@ -166,7 +206,7 @@ fn main() -> Result<()> {
         Command::Morphs { dir } => morphs(&vfs, dir.as_deref()),
         Command::Mesh { path, index } => mesh_csv(&vfs, &path, index),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
-        Command::Crop { .. } | Command::Check { .. } => {
+        Command::Crop { .. } | Command::ImageDiff { .. } | Command::Check { .. } => {
             unreachable!("handled before the data root")
         }
     }

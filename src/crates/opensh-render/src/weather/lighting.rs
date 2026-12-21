@@ -63,9 +63,9 @@ pub(super) fn horizon_radiance(sun: Vec3, desc: &SkyDesc) -> Vec3 {
 /// `horizon` (luminance of the clear sky just above the horizon): the haze at the horizon
 /// is then pale blue-grey by day, grey under a deck and blue at dusk, and never darker
 /// than the sky over it. In fog (`fog_share` 1 from fog level 1, 0 for the clear day's haze,
-/// [`fog_share`]) it is also no brighter than that sky (`HAZE_OVER_HORIZON`). Unchanged for
-/// a black haze colour.
-pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, fog_share: f32) -> Vec3 {
+/// [`fog_share`]) it takes the whole hue, and by `cap` (0 … 1) it is also no brighter than
+/// that sky (`HAZE_OVER_HORIZON`). Unchanged for a black haze colour.
+pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, (fog_share, cap): (f32, f32)) -> Vec3 {
     let lin = srgb_to_linear_rgb_clamped(haze_srgb);
     let l = luminance(lin);
     if l < 1e-4 {
@@ -83,7 +83,29 @@ pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, fog_share: f32) -> V
     // colour), but not the night tables' near-pure blues.
     let full = fog_share * smoothstep(HAZE_FULL_HUE_LUMA.0, HAZE_FULL_HUE_LUMA.1, l);
     haze_hue_share(haze_srgb, HAZE_HUE + (1.0 - HAZE_HUE) * full)
-        * (clear + (capped - clear) * fog_share)
+        * (clear + (capped - clear) * cap.clamp(0.0, 1.0))
+}
+
+/// Share of its tint a fog bank's light loses at fog level 1 and at level 3 ([`fog_grey`]).
+/// *Our choice*: droplets scatter every colour alike, so a thick fog is grey-white, while a
+/// thin one still shows some of the sky's blue.
+const FOG_GREY: (f32, f32) = (0.3, 0.7);
+
+/// The colour a fog bank turns to: a grey a little to the blue, as fog under a sky is (*our
+/// choice*; an even grey read brown beside the sea's teal).
+const FOG_TINT: Vec3 = Vec3::new(0.90, 1.0, 1.10);
+
+/// The fog's light `iso` without part of its tint, at the same luminance: none for the clear
+/// day's haze, [`FOG_GREY`] by the visibility from fog level 1 to 3 (log-linear). The tables'
+/// clear-weather haze (OAE 92, 129, 165) drew heavy fog under a clear sky a deep blue.
+pub(super) fn fog_grey(iso: Vec3, fog: f32) -> Vec3 {
+    let k = visibility::KOSCHMIEDER as f32;
+    let clear = visibility::CLEAR_AIR_EXTINCTION as f32;
+    let v = k / (fog + clear).max(1e-9);
+    let (v1, v3) = (FOG_LEVEL_VISIBILITY_M[1], FOG_LEVEL_VISIBILITY_M[3]);
+    let t = ((v1 / v).ln() / (v1 / v3).ln()).clamp(0.0, 1.0);
+    let share = fog_share(fog) * (FOG_GREY.0 + (FOG_GREY.1 - FOG_GREY.0) * t);
+    iso.lerp(FOG_TINT * (luminance(iso) / luminance(FOG_TINT)), share)
 }
 
 /// How far the shared fog extinction `fog` is from the clear day's haze (0) to fog level 1

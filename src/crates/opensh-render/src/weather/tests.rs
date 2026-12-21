@@ -262,8 +262,14 @@ fn particle_counts_follow_intensity_and_settings() {
         ..Default::default()
     };
     assert_eq!(s.particle_count(), MAX_RAIN_DROPS);
+    assert_eq!(s.distant_drops(), DISTANT_RAIN_DROPS);
+    s.set_settings(WeatherSettings {
+        distant_rain: false,
+        ..WeatherSettings::default()
+    });
+    assert_eq!((s.particle_count(), s.distant_drops()), (MAX_RAIN_DROPS, 0));
     s.set_settings(WeatherSettings::LOW);
-    assert_eq!(s.particle_count(), 0);
+    assert_eq!((s.particle_count(), s.distant_drops()), (0, 0));
     s.set_settings(WeatherSettings::default());
     s.weather = Some(Weather::preset(WeatherPreset::Overcast));
     assert_eq!(s.particle_count(), 0);
@@ -311,14 +317,34 @@ fn fog_takes_the_horizon_brightness() {
     let haze = Vec3::new(0.65, 0.69, 0.73);
     let bright = Vec3::splat(2.0);
     // Clear day: never darker than the horizon, may be brighter.
-    assert!(luminance(haze_light(bright, haze, 1.0, 0.0)) > 1.5);
-    assert!(luminance(haze_light(Vec3::splat(0.2), haze, 1.0, 0.0)) > 0.99);
+    assert!(luminance(haze_light(bright, haze, 1.0, (0.0, 0.0))) > 1.5);
+    assert!(luminance(haze_light(Vec3::splat(0.2), haze, 1.0, (0.0, 0.0))) > 0.99);
     // In fog: the horizon's brightness.
-    assert!((luminance(haze_light(bright, haze, 1.0, 1.0)) - 1.0).abs() < 1e-4);
+    assert!((luminance(haze_light(bright, haze, 1.0, (1.0, 1.0))) - 1.0).abs() < 1e-4);
+    // Under the data's sky (no cap) the fog keeps the clear day's brightness, so the
+    // exposure anchored to it does not jump as fog comes in.
+    let clear_day = luminance(haze_light(bright, haze, 1.0, (0.0, 0.0)));
+    let fog = luminance(haze_light(bright, haze, 1.0, (1.0, 0.0)));
+    assert!((fog / clear_day - 1.0).abs() < 0.02, "{fog} {clear_day}");
     assert_eq!(fog_share(0.0), 0.0);
     let k = visibility::KOSCHMIEDER as f32;
     let clear = visibility::CLEAR_AIR_EXTINCTION as f32;
     assert!(fog_share(k / FOG_LEVEL_VISIBILITY_M[1] - clear) > 0.999);
+}
+
+/// A thick fog bank is grey with a little blue (`FOG_TINT`): the clear day's haze keeps its
+/// colour, fog level 3 loses more than half of it, at the same brightness.
+#[test]
+fn heavy_fog_is_grey() {
+    let k = visibility::KOSCHMIEDER as f32;
+    let clear = visibility::CLEAR_AIR_EXTINCTION as f32;
+    let shared = |level: usize| k / FOG_LEVEL_VISIBILITY_M[level] - clear;
+    let blue = Vec3::new(0.1, 0.22, 0.38);
+    let spread = |c: Vec3| c.max_element() - c.min_element();
+    assert!((spread(fog_grey(blue, shared(0))) - spread(blue)).abs() < 1e-3);
+    let (one, three) = (fog_grey(blue, shared(1)), fog_grey(blue, shared(3)));
+    assert!(spread(three) < 0.45 * spread(blue) && spread(three) < spread(one));
+    assert!((luminance(three) - luminance(blue)).abs() < 1e-4);
 }
 
 #[test]

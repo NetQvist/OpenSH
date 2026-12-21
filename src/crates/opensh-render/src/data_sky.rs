@@ -317,6 +317,11 @@ impl DataSkyState {
         self.grid.is_some() && self.look.is_some() && self.cloud_rings.iter().any(|r| *r > 0.0)
     }
 
+    /// Whether the data's sky is drawn: its pictures and the look are known.
+    pub fn drawn(&self) -> bool {
+        self.look.is_some() && self.grid.is_some()
+    }
+
     /// Exposure from the haze band at horizon luminance `horizon` ([`horizon_scale`]).
     /// The stored display brightness is softened for bright overcast daylight
     /// (`documentation/rendering/lighting.md`, "Exposure"). `None` without pictures or look.

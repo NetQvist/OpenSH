@@ -47,7 +47,9 @@ cheap ("Cost").
   sea's reflection is) gives the distance `d` from the surface to the reflected object
   (at most 200 m, `MAX_DISTORT_DISTANCE`, *our choice*; 200 m where nothing is reflected);
   the point `p + r·d` projected into the mirrored view is where the picture is read
-  (bilinear). So the distortion is the waves' true parallax: strong close to a hull, a
+  (bilinear), once more at the distance of the object found there. An object more than 1 m
+  nearer than the water point (`REFLECTION_BEHIND`, *our choice*) stands in front of it and is
+  not mirrored: the water behind a boat shows only the sky. So the distortion is the waves' true parallax: strong close to a hull, a
   broken, vertically stretched column under a far one. The read fades out over the
   picture's outer 2 % (the ray leaves the screen: the sky probe takes over).
 - **Shading**: the object's colour gets the aerial perspective and the weather's fog over

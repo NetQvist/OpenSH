@@ -42,10 +42,11 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
 | `clouds.md` | Volumetric clouds: the clouds setting, density, overcast and storm, the data's colour and fog, lighting, blue-noise jitter, the block march and temporal resolve, the panorama for the sea's reflection, the Beer shadow map and light shafts, cost, references. | changing the cloud layer's look or cost. |
 | `sky-banks.md` | The data's cloud banks (GWX's sky-scene emitters): reading, closed-form puffs, the quarter-resolution banks pass, the sky's compositing and the sea's mirrored banks. | changing the sky's data-driven cloud sprites. |
-| `storm.md` | Lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
+| `storm.md` | Storm colours and rain shafts, distant rain, lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
 | `gpu.md` | Backends and adapters, GPU memory, errors and device loss, GPU timing. | choosing backends, handling GPU errors or measuring GPU cost. |
 | `frame-cost.md` | The game's frame cost in heavy scenes: how to measure it, CPU by stage and GPU by pass before and after, what was wasteful, what is left. | profiling the game or making a frame cheaper. |
 | `frame-survey.md` | The rendered frame over representative scenes of every set: the benchmark (`tools/frame_bench.py`), the baseline table, the bottlenecks ranked by cost × frequency, what was fixed, the proposals. | finding what to make cheaper next, or re-measuring after a change. |
+| `frame-capture.md` | The buffers behind a still (`--frame-dump`), a still's graphics settings, comparing stills, sweeping scenes (`tools/frame_review.py`). | debugging a wrong picture or checking a rendering change. |
 | `screenshots.md` | Headless screenshots and their command lines. | making a render image from the command line. |
 | `ui-backend.md` | The 2D interface drawn by the renderer. | changing how UI draw lists reach the GPU. |
 | `ui-scaling.md` | Low-resolution art on large screens: the interface's filters, crisp text, sharpening, surface detail, texture filtering; measurements; the upscaled-cache and ML proposal; credits. | changing how 2D art or textures are magnified. |

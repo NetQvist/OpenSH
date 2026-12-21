@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-22 — rain, fog and clouds moved with the camera
+- What happened: falling rain, snow and splashes slid along with the view, and in the free
+  camera the fog layer and the cloud deck rose with the eye.
+- Cause: rain was laid out in a box round the render origin and splashes on screen pixels;
+  heights were read from the local y, though the origin moves with the view. The anchor test
+  switched the falling rain off with a comment that it is drawn round the camera, so the
+  fault was seen and stepped over.
+- Fix: world-anchored boxes and squares (`StormUniforms::anchor`, `RainDrift`), heights from
+  the sea (`eye_height`); the test now draws every weather and the particles, moves the
+  origin up as well, and a second one turns the view.
+- Prevention / migrated to: `instructions/code-conventions.md`, camera and world state.
+
 ### 2026-12-21 — parallel changes merged with duplicate doc rows and an unwired call
 - What happened: after a round of changes built side by side, `game/sound.md` held two Music
   and two Ambience rows (one naming constants that no longer exist), `game/data-profile.md`
@@ -374,3 +386,15 @@ has the history. With no open entries, the section just says _None._
 - Prevention / migrated to: a measurement test that needs a unit still holds it there every
   tick rather than ordering it; read a failing floor against the unit's motion before
   calling it a fitted bound.
+
+### 2026-12-21 — the storm watch stood in its rest pose and nothing said so
+- What happened: stock's storm watch was drawn in the T-pose body with hands and heads out of
+  place, and a probe of its clips "passed" in 0.00 s.
+- Cause: the bodies number their sockets and the clips are made for one of them, but every man
+  wore the same body; the posed copy then had fewer submeshes than the drawn one, and
+  `CrewInstances::attach` refuses a mismatch without a word. The probe passed because
+  `OPENSH_DATA` was unset and real-data tests skip silently.
+- Fix: a storm post's man wears the body his clips fit; sockets are matched without the number.
+- Prevention / migrated to: look at a still of every watch and clothing a set has
+  (`tools/frame_review.py`); a real-data test that ends in no time has not run, so check the
+  `OPENSH_DATA*` variables first.

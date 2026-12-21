@@ -61,6 +61,7 @@ use crate::weather::{
 };
 use resources::{MarkTextures, SkyTextures};
 
+mod capture;
 mod clouds;
 mod create;
 mod frame;
@@ -431,6 +432,9 @@ pub struct Renderer {
     /// The secondary view drawn before each frame ([`Self::set_secondary_view`]).
     secondary: Option<secondary::Secondary>,
     stats: FrameStats,
+    /// The frames' depth is kept for [`Self::capture_frame`]
+    /// ([`Self::set_frame_capture`]).
+    capture: bool,
     /// GPU time per pass ([`Self::set_gpu_timing`]).
     gpu_timer: crate::gpu_timer::GpuTimer,
     /// Per-frame working lists, reused from frame to frame.
@@ -646,6 +650,7 @@ impl Renderer {
             offscreen: None,
             secondary: None,
             stats: FrameStats::default(),
+            capture: false,
             gpu_timer: crate::gpu_timer::GpuTimer::default(),
             scratch: FrameScratch::default(),
             cull: crate::cull::CullSettings::default(),

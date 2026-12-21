@@ -22,6 +22,7 @@
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
 //! | [`graphics`] | Display quality: post anti-aliasing, render scale, sharpening, gamma, anisotropy, the interface's filter and crisp text ([`GraphicsSettings`]) |
+//! | [`capture`] | The buffers behind a frame read back, and their statistics ([`FrameCapture`], [`BufferStats`]) |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
 //! | [`bounds`] | Axis-aligned bounding boxes |
 //! | [`cull`] | Instance culling settings: view frustum, shadow cascades, small parts far away ([`CullSettings`]) |
@@ -65,6 +66,7 @@ mod upload;
 pub mod bloom;
 pub mod bounds;
 pub mod camera;
+pub mod capture;
 pub mod combat;
 pub mod cull;
 pub mod data_sky;
@@ -100,6 +102,7 @@ pub use opensh_gfx::mipmap;
 pub use bloom::BloomSettings;
 pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
+pub use capture::{BufferKind, BufferStats, CapturedBuffer, ChannelStats, FrameCapture};
 pub use combat::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
     ShellTrace, ShellVisual, SmokeTrail, StarShell, StoreKind, TRACE_POINTS,

@@ -37,6 +37,17 @@ pub fn screenshot_path() -> PathBuf {
 
 pub use opensh_app::image_io::save_image;
 
+/// Fails on a still's frame with `faults` (GPU errors; the bad texels `--frame-dump`
+/// found), so an automated run does not pass on a picture that happens to look right.
+pub(super) fn check_frame(faults: &[String]) -> Result<()> {
+    anyhow::ensure!(
+        faults.is_empty(),
+        "the frame is faulty: {}",
+        faults.join("; ")
+    );
+    Ok(())
+}
+
 /// The pennants `--pennants` asks for (`kind:tonnage` or `plane`, comma-separated),
 /// loaded.
 pub(super) fn flown_pennants(

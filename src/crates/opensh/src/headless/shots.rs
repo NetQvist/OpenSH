@@ -48,7 +48,8 @@ fn land_instances(scene: &Scene3d, frame: &crate::view::ViewFrame) -> usize {
 /// ([`Scene3d`], as the window draws a frame) with a fixed clock: one frame at the
 /// simulation's time, the models, land sites, weapons and land around the eye loaded
 /// completely first, the sea `sea` evaluated at that time. The session's effects, sinking
-/// ships, hull marks and gunfire move into the scene.
+/// ships, hull marks and gunfire move into the scene. Returns the picture and what is wrong
+/// with the frame ([`check_frame`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn screenshot(
     args: &Args,
@@ -62,7 +63,7 @@ pub(super) fn screenshot(
         crate::remote_cam::RemoteCam,
     ),
     page: Option<&mut FrontEnd>,
-) -> Result<RgbaImage> {
+) -> Result<(RgbaImage, Vec<String>)> {
     let mut renderer = still_renderer(args, vfs)?;
     let snap = Snapshot::capture(&session.state);
     let mut view = view.clone();
@@ -154,6 +155,7 @@ pub(super) fn screenshot(
         (None, None) => text_hud(&mut renderer, args, session, &snap, &view, frame.bearing),
     }
     let sun = scene.sky.sun().sun_elevation_deg();
+    let mut faults = Vec::new();
     let mut image = render_still(
         &mut renderer,
         args,
@@ -161,6 +163,7 @@ pub(super) fn screenshot(
         land_instances,
         sun,
         shot.as_ref(),
+        &mut faults,
     )?;
     // `--unit-labels`, `--unit-list`: the units' debug views over it.
     unit_debug_overlay(&mut image, args, (session, &snap), &frame, !world_hidden);
@@ -170,5 +173,5 @@ pub(super) fn screenshot(
     {
         super::hull_cut::draw(&mut image, &still.camera, &cut);
     }
-    Ok(image)
+    Ok((image, faults))
 }

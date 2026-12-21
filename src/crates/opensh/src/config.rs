@@ -254,7 +254,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
          UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nClouds={}\nUpscaling={}\n\
          MotionBlur={}\nLingeringFoam={}\nUnderwaterVisibility={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n\
-         HullMaps={}\n",
+         HullMaps={}\nDistantRain={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -277,7 +277,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         flag(g.hdr),
         g.paper_white,
         flag(g.flood_water),
-        g.hull_maps
+        g.hull_maps,
+        flag(g.distant_rain)
     )
 }
 
@@ -348,6 +349,9 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     if let Some(b) = v.get_bool("MotionBlur") {
         g.motion_blur = b;
     }
+    if let Some(b) = v.get_bool("DistantRain") {
+        g.distant_rain = b;
+    }
     if let Some(b) = v.get_bool("LingeringFoam") {
         g.lingering_foam = b;
     }
@@ -367,6 +371,42 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
         g.hull_maps = n;
     }
     *g = g.clone().sanitized();
+}
+
+/// Applies a `--video` list to `s`: comma-separated `[Video]` keys of the Graphics page
+/// (`default` alone or first: the game's defaults). An unknown key or a value the page does
+/// not take is an error, so a comparison never runs on settings it did not ask for.
+pub fn apply_video(spec: &str, s: &mut Settings) -> Result<()> {
+    for item in spec.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        if item.eq_ignore_ascii_case("default") {
+            s.video.graphics = GraphicsOptions::default();
+            continue;
+        }
+        let (key, value) = item
+            .split_once('=')
+            .map(|(k, v)| (k.trim(), v.trim()))
+            .with_context(|| format!("--video: `{item}` is not KEY=VALUE"))?;
+        let line = Ini::parse(
+            format!("[Video]\n{key}={value}\n").as_bytes(),
+            Comments::LineOnly,
+        );
+        read_graphics(&line, &mut s.video.graphics);
+        let text = graphics_text(&s.video.graphics);
+        let (_, now) = text
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .with_context(|| format!("--video: unknown key `{key}`"))?;
+        let same = match (now.parse::<f64>(), value.parse::<f64>()) {
+            (Ok(a), Ok(b)) => (a - b).abs() < 0.01,
+            _ => now.eq_ignore_ascii_case(value),
+        };
+        anyhow::ensure!(
+            same,
+            "--video: `{item}` is not taken (it stays {key}={now})"
+        );
+    }
+    Ok(())
 }
 
 /// Whether the switch named `name` is a pack option (its choice is kept per data profile).

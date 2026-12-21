@@ -863,3 +863,60 @@ fn real_crew_walking_clip() {
         assert!(walked > 0, "{set}: no man walked");
     });
 }
+
+/// The bridge's storm watch wears the body its clips were made for: on every playable
+/// boat's storm sockets the idle clips move the figure (head, headgear and the binoculars
+/// he carries) and its body has the vertices and submeshes
+/// the clip poses.
+#[test]
+#[ignore]
+fn real_crew_storm_watch_wears_its_body() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut men = 0;
+        for path in playable_boats(vfs) {
+            let m = load_unit(vfs, &mut cache, &path, &UnitOptions::default()).expect("boat loads");
+            for (i, s) in m.crew_sockets.iter().enumerate() {
+                if !s.alternate || s.graph.is_none() {
+                    continue;
+                }
+                let look = crew::CrewLook::default_for(s.station.officer(), i as u32);
+                let what = format!("{set} {path}: {}", s.name);
+                let f = kit
+                    .place(vfs, &mut cache, s, i, look)
+                    .unwrap_or_else(|e| panic!("{what}: {e}"));
+                let graph = kit
+                    .graph(vfs, &mut cache, s.graph.as_ref().expect("a graph"))
+                    .expect("the graph loads");
+                let names = graph.idle_clips();
+                let idle: Vec<_> = f
+                    .clips
+                    .iter()
+                    .filter(|(c, _)| names.iter().any(|n| c.clip.name.eq_ignore_ascii_case(n)))
+                    .collect();
+                assert!(!idle.is_empty(), "{what}: no idle clip binds");
+                let body = f.figure.body.expect("a body part");
+                let stored = f.figure.model.parts[body].mesh.positions.len();
+                for (c, b) in idle {
+                    let bound = b.targets.iter().flatten().count();
+                    assert!(bound >= 3, "{what}: {} moves {bound} nodes", c.clip.name);
+                    let rest = c.rest.as_ref().expect("a rest body");
+                    assert_eq!(rest.mesh.positions.len(), stored, "{what}: {}", c.clip.name);
+                    let split = |m: &opensh_assets::MeshAsset| -> Vec<u32> {
+                        m.submeshes.iter().map(|s| s.index_count).collect()
+                    };
+                    assert_eq!(
+                        split(&rest.mesh),
+                        split(&f.figure.model.parts[body].mesh),
+                        "{what}: the posed body and the model split differently"
+                    );
+                    assert!(!c.bodies.is_empty(), "{what}: {} is unposed", c.clip.name);
+                }
+                men += 1;
+            }
+        }
+        assert!(men > 0, "{set}: no storm watch");
+        println!("{set}: {men} storm watch places");
+    });
+}

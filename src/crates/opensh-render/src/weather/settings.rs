@@ -8,6 +8,9 @@ pub struct WeatherSettings {
     pub clouds: CloudQuality,
     /// Particle count multiplier for rain and snow (0 = no particles; 1 = default).
     pub precipitation_density: f32,
+    /// The distant rain behind the drops round the eye (`Weather::rain_drops_drawn` of
+    /// them): thousands of faint streaks, so rain fills the picture.
+    pub distant_rain: bool,
     /// Rain rings on the sea.
     pub rain_ripples: bool,
     /// Draw the stars.
@@ -19,6 +22,7 @@ impl Default for WeatherSettings {
         Self {
             clouds: CloudQuality::Flat,
             precipitation_density: 1.0,
+            distant_rain: true,
             rain_ripples: true,
             stars: true,
         }
@@ -31,6 +35,7 @@ impl WeatherSettings {
     pub const LOW: Self = Self {
         clouds: CloudQuality::Flat,
         precipitation_density: 0.0,
+        distant_rain: false,
         rain_ripples: false,
         stars: false,
     };

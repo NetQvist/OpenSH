@@ -136,7 +136,8 @@ fn integrate_scattering(r: f32, mu: f32, mu_s: f32, nu: f32, ray_length: f32, st
             * transmittance(r_t, mu_s_t);
         let multiple = scattering(h) * multi_scattering(r_t, mu_s_t);
         let step = exp(-ext * dt);
-        light += through * (single + multiple) * (vec3<f32>(1.0) - step) / ext;
+        // (A ray far above the air, as at the sea's horizon, has no extinction left: 0 / 0.)
+        light += through * (single + multiple) * (vec3<f32>(1.0) - step) / max(ext, vec3<f32>(1e-12));
         through *= step;
     }
     return Scattering(light, through);

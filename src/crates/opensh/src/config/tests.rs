@@ -100,6 +100,26 @@ fn graphics_options_round_trip_and_clamp() {
 }
 
 #[test]
+fn video_list_sets_the_graphics_or_says_why_not() {
+    let mut s = Settings::default();
+    s.video.graphics.sharpen = 40;
+    apply_video("AntiAliasing=taa, Shadows=Off,Gamma=1.2,Bloom=0", &mut s).unwrap();
+    let g = &s.video.graphics;
+    assert_eq!(g.anti_aliasing, AntiAliasing::Taa);
+    assert_eq!(g.shadows, ShadowQuality::Off);
+    assert!(!g.bloom && (g.gamma - 1.2).abs() < 1e-6 && g.sharpen == 40);
+    apply_video("default,Reflections=Low", &mut s).unwrap();
+    let want = GraphicsOptions {
+        reflections: opensh_ui::settings::Reflections::Low,
+        ..Default::default()
+    };
+    assert_eq!(s.video.graphics, want);
+    for bad in ["Shadow=Off", "Shadows=Ultra", "Shadows", "RenderScale=900"] {
+        assert!(apply_video(bad, &mut s).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn spotting_defaults_round_trip() {
     let mut s = Settings::default();
     assert!(

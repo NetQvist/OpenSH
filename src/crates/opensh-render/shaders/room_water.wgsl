@@ -77,7 +77,7 @@ fn lamps_specular(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32, f0: f32)
             continue;
         }
         let h = normalize(l + v);
-        let f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+        let f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(h, v), 0.0, 1.0), 5.0);
         let spec = d_ggx(max(dot(n, h), 0.0), a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2) * f;
         s += frame.point_lights.lights[2u * i + 1u].rgb / max(d2, 1.0) * n_dot_l * spec;
     }

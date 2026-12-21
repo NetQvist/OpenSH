@@ -89,7 +89,7 @@ fn vs_main(in: VsIn) -> VsOut {
 }
 
 fn f_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
-    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
+    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - min(cos_theta, 1.0), 5.0);
 }
 
 // Cosine of Snell's window's half-angle seen from the water (sin = 1 / WATER_IOR).
@@ -545,6 +545,21 @@ fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
     return normalize(mix(n, bumped, d.weight));
 }
 
+// The mesh normal toward the viewer. Some meshes carry vertices without a normal (thin
+// trimmings whose two sides cancel out); there the triangle's own normal stands in, since
+// normalising a zero vector would give a NaN texel.
+fn shading_normal(in: VsOut, front: bool, d: Detail) -> vec3<f32> {
+    if dot(in.normal, in.normal) > 1e-12 {
+        return normalize(in.normal) * select(-1.0, 1.0, front);
+    }
+    let v = frame.camera_pos.xyz - in.world_pos;
+    let flat_n = cross(d.dpx, d.dpy);
+    if dot(flat_n, flat_n) < 1e-30 {
+        return normalize(v);
+    }
+    return normalize(flat_n) * select(-1.0, 1.0, dot(flat_n, v) >= 0.0);
+}
+
 // The crew's linear maps store U, outward and V in R, G and B. Build
 // the local axes from the posed mesh so folds follow moving arms and faces.
 fn crew_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail, strength: f32) -> vec3<f32> {
@@ -620,10 +635,7 @@ fn shade_model(in: VsOut, front: bool, contact: vec2<f32>) -> vec4<f32> {
         discard;
     }
 
-    var n = normalize(in.normal);
-    if !front {
-        n = -n;
-    }
+    var n = shading_normal(in, front, detail);
     let geometric = n;
     if crew {
         // Authored normals are independent of the optional relief generated
@@ -653,7 +665,9 @@ fn shade_model(in: VsOut, front: bool, contact: vec2<f32>) -> vec4<f32> {
     }
     let h = normalize(l + v);
     let n_dot_l = max(dot(n, l), 0.0);
-    let n_dot_v = max(dot(n, v), 1e-4);
+    // At most 1: rounding can carry the product of two unit vectors past it, and the
+    // ambient Fresnel power below would then take a negative base (NaN).
+    let n_dot_v = clamp(dot(n, v), 1e-4, 1.0);
     let n_dot_h = max(dot(n, h), 0.0);
     let v_dot_h = max(dot(v, h), 0.0);
 

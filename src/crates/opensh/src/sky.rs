@@ -21,6 +21,7 @@
 
 use glam::{DVec2, DVec3};
 use opensh_app::sea::WaterTables;
+use opensh_app::storm_look;
 use opensh_core::astro::{Observer, Refraction, greenwich_mean_sidereal_time_deg, sky_state};
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_core::math::smoothstep;
@@ -691,9 +692,14 @@ impl MissionSky {
             let (lo, t) = (x.floor() as usize, x.fract());
             let elevation = self.sun.sun_elevation_deg() as f32;
             let wind = self.weather.wind.length();
-            let look = water.look(lo, elevation, wind);
+            // The overcast set in rain (`storm_look`): the data has one for every deck.
+            let rain = self.weather.precipitation_intensity;
+            let colors = |i: usize| {
+                storm_look::storm_colors(water.colors().sample(i, elevation), rain, i >= 2)
+            };
+            let look = water.look_of(&colors(lo), wind);
             let look = if t > 0.0 {
-                blend_look(look, water.look(lo + 1, elevation, wind), t)
+                blend_look(look, water.look_of(&colors(lo + 1), wind), t)
             } else {
                 look
             };
@@ -706,15 +712,14 @@ impl MissionSky {
                     // The cloud map repeats as the data's cloud dome maps its texture.
                     renderer.set_cloud_tile(sky.cloud_tile_m());
                 }
-                let colors = water.colors();
-                let set = colors.sample(lo, elevation);
+                let set = colors(lo);
                 let set = if t > 0.0 {
-                    set.lerp(&colors.sample(lo + 1, elevation), t)
+                    set.lerp(&colors(lo + 1), t)
                 } else {
                     set
                 };
                 // The glitter's reference: the clear weather's set at this sun height.
-                let clear = colors.sample(0, elevation);
+                let clear = water.colors().sample(0, elevation);
                 // The clouds' fog by the fog level of the weather's fog.
                 let fog =
                     opensh_core::visibility::fog_level_of(f64::from(self.weather.visibility_m))

@@ -151,6 +151,10 @@ pub struct Weather {
 /// Most rain drops drawn in a frame, whatever the data asks for (a performance cap, *ours*).
 pub const MAX_RAIN_DROPS: u32 = 8000;
 
+/// Drops of the distant rain at full strength (`documentation/rendering/storm.md`, "Distant
+/// rain"; *ours*: the data's count fills only the air round the eye).
+pub const DISTANT_RAIN_DROPS: u32 = 14_000;
+
 impl Weather {
     /// Rain drops drawn this frame (0 without rain): the data's count at full strength
     /// ([`Self::rain_drops`]) × the drawn rain strength × `density` (the precipitation

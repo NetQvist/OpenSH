@@ -56,6 +56,9 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--script "<orders>"` | scripted orders (headless and window), see below |
 | `--scenario-file <file.scn>` | a run and its checks from one text file ("Scenario files"); flags on the command line win over the file, a `--script` is appended to its entries |
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
+| `--frame-dump <dir>` | headless, with `--screenshot`: also write the buffers behind the picture and the frame in numbers; exit 1 on a NaN, an infinity or a negative radiance (`rendering/frame-capture.md`) |
+| `--video <KEY=VALUE,…>` | headless: the still's graphics settings as `[Video]` keys over `--config`'s (`default`: the game's defaults); without both a still uses the renderer's plain ones |
+| `--settle-frames N` | headless: draw the still's frame N times first, for what builds up over frames (default 32 under temporal anti-aliasing, else 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--dump-every S` | headless: also write the dump every S simulated seconds (a time series) |
 | `--dump-format text\|json` | the dump's format: `text` (default) or `json` (one JSON object per sample, JSON Lines) |

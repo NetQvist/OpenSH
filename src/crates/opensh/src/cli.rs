@@ -193,6 +193,21 @@ pub struct Args {
     /// Headless: render the final state to this image (.png or .jpg) and exit.
     #[arg(long)]
     pub screenshot: Option<PathBuf>,
+    /// Headless, with `--screenshot`: also write the buffers behind the picture (radiance,
+    /// depth, normals, bloom, reflection, shadow maps, motion) as images and the frame in
+    /// numbers (`frame.json`) into this folder; exit 1 if a buffer holds a NaN, an infinity
+    /// or a negative radiance (`documentation/rendering/frame-capture.md`).
+    #[arg(long, value_name = "DIR", requires = "screenshot")]
+    pub frame_dump: Option<PathBuf>,
+    /// Headless: graphics settings for the `--screenshot` over the settings file's, as
+    /// comma-separated `[Video]` keys (`AntiAliasing=TAA,Shadows=Off`; `default`: the
+    /// game's own defaults). Without it and `--config` a still uses the renderer's.
+    #[arg(long, value_name = "KEY=VALUE,...")]
+    pub video: Option<String>,
+    /// Headless: draw the still's frame this many times before the picture is taken, for
+    /// what builds up over frames (default: 32 under temporal anti-aliasing, else 0).
+    #[arg(long, value_name = "N")]
+    pub settle_frames: Option<u32>,
     /// Headless: write the final state dump to this file instead of stdout.
     #[arg(long)]
     pub dump: Option<PathBuf>,

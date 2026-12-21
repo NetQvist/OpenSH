@@ -321,7 +321,7 @@ impl FaceRig {
             ..self.mesh.clone()
         };
         let slots: Vec<usize> = (0..self.slots).collect();
-        build_mesh(&posed, &slots, slots.len(), None)
+        build_mesh(&posed, &slots, 0, None)
     }
 
     /// Bytes held (decoded frames).

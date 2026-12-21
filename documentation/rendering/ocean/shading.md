@@ -6,7 +6,8 @@ Part of `rendering/ocean/README.md`.
   its light as the sun drops from the horizon to 6° below it. The extra light
   falls by half at the radiance equivalent to 0.014 linear display grey and
   rolls off with squared relative luminance. Black stays black. Distance fades
-  the adjustment between 100 and 600 m, before fog and the horizon.
+  the adjustment between 100 and 600 m, before fog and the horizon. None in rain
+  (`storm.md`).
 - **Distant ripples**. Between 80 and 350 m the broad, world-anchored ripple
   blend also varies unresolved slope variance by up to ±55 % about its mean.
   This changes reflection spread and glitter together. The variation eases in
@@ -186,7 +187,7 @@ Part of `rendering/ocean/README.md`.
     strength `ocean::foam_streaks` (0 at 10 m/s to 1 at 17 m/s, *our fit*; Beaufort 7–8:
     foam blown in streaks). Where the waves are filtered away, the average cover instead
     (coverage × (1.2 + 2 × streaks): the halo and the streaks add to it). Lit as a diffuse
-    surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: whitecaps
+    surface (albedo 0.8, mostly by the sky light's brightness, not its tint), at most 50 % opaque (`WHITECAP_OPACITY`: whitecaps
     are translucent grey-white, not solid). Cost: eight texture reads per sea fragment (two
     textures of two cascades, here and blurred) and the streak noise above 10 m/s. The
     thin foam a crest leaves after its whitecap has faded is the lingering foam (ours:
@@ -195,6 +196,13 @@ Part of `rendering/ocean/README.md`.
     as particles (`rendering/effects/particles.md`, "Storm spray"). The cover is one function,
     `whitecaps`, drawn from above here and from below by `underside` (`rendering/under-water/surfaces-and-caustics.md`,
     "The surface from below");
+  - <a id="gale-sea"></a>**Gale sea** (`gale_share`, *our choice*): under a full overcast deck by day, by the
+    foam streaks' share of the wind or 0.6 × the rain's strength, whichever is more, the water
+    body falls to half its light and loses half its tint (`GALE_BODY`, `GALE_GREY`) and the
+    whitecaps grow to 90 % opaque, at least 1.45 × as bright as the haze
+    (`WHITECAP_GALE_OPACITY`, `GALE_FOAM_OVER_HAZE`): slate water between white crests. Near
+    the eye (pixels up to 0.25 m) a second reading of the data's foam frames, 2.5 times finer and
+    turned, tears the foam into a lace. Two more texture reads there, only with foam streaks;
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on

@@ -214,6 +214,12 @@ impl ReflectionPass {
         self.pictures[slot as usize] = None;
     }
 
+    /// The picture of `slot` and its size, for a frame capture.
+    pub fn picture(&self, slot: ReflectionSlot) -> Option<(&wgpu::TextureView, (u32, u32))> {
+        let p = self.pictures[slot as usize].as_ref()?;
+        Some((&p.color, p.size))
+    }
+
     /// The ocean's group 2 for a frame of `slot`: its picture when `on`, else none.
     pub fn ocean_bind_group(&self, slot: ReflectionSlot, on: bool) -> &wgpu::BindGroup {
         match &self.pictures[slot as usize] {

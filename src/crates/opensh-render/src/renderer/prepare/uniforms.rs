@@ -118,6 +118,14 @@ impl Renderer {
         if let Some(origin) = self.ocean.origin() {
             frame_uniforms.anchor = crate::gpu::pattern_anchor(origin);
         }
+        // Heights over the sea (fog, cloud deck, air): the render origin's own height moves
+        // with the view.
+        let origin_height = match self.ocean.sea_level() {
+            Some(level) => -level,
+            None => self.render_origin.y as f32,
+        };
+        frame_uniforms.anchor[1] = origin_height;
+        frame_uniforms.ground_albedo[3] = camera.position.y + origin_height;
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
         self.eye_depth = if self.camera_under_water {
@@ -258,20 +266,26 @@ impl Renderer {
         let camera = v.camera;
         let mut precip_uniforms = EffectsUniforms::new(camera, v.width, v.height);
         precip_uniforms.viewport[3] = 0.5 * v.height as f32 / (0.5 * camera.fov_y).tan();
-        let precip = if v.indoor {
-            0
+        let (near, far) = if v.indoor {
+            (0, 0)
         } else {
-            self.weather.particle_count()
+            (self.weather.particle_count(), self.weather.distant_drops())
         };
-        let (splashes, splash_strength) = if v.indoor {
+        let splashes = if v.indoor {
             (0, 0.0)
         } else {
             self.weather.splashes()
         };
         let flash: &[crate::storm::FlashSprite] = if v.indoor { &[] } else { &self.storm.sprites };
-        let storm = crate::storm::StormUniforms::new(flash, splashes, splash_strength);
+        let storm = crate::storm::StormUniforms::new(
+            flash,
+            splashes,
+            near,
+            self.render_origin,
+            &self.weather.rain_drift,
+        );
         self.precip
-            .prepare(&self.ctx.queue, precip, &precip_uniforms, &storm);
+            .prepare(&self.ctx.queue, near + far, &precip_uniforms, &storm);
     }
 
     /// The exposure and tonemap uniforms; returns whether auto-exposure runs. `metering`:

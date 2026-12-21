@@ -91,14 +91,16 @@ pub const STATE_CONTROLLER_CLASS: &str = "StateMachineCtl";
 /// Baked body frames closer together than this (seconds) are one (*our choice*: keys at
 /// the same time, or a key at the clip's end).
 pub const BAKE_TIME_EPSILON: f64 = 1e-4;
-/// The body's socket for the head.
-pub const HEAD_SOCKET: &str = "01_DMY_Head";
-/// The head's socket for headgear (cap, headset).
-pub const HELMET_SOCKET: &str = "01_DMY_Helmet";
-/// The body's socket for binoculars held to the eyes.
-pub const BINOCULAR_SOCKET: &str = "DMY_Binocular01";
-/// The body's socket for binoculars hanging on the chest.
-pub const HANGING_BINOCULAR_SOCKET: &str = "DMY_HBinocular01";
+/// The body's socket for the head, without the body's number ([`socket_key`]:
+/// `01_DMY_Head`, `02_DMY_Head`).
+pub const HEAD_SOCKET: &str = "DMY_Head";
+/// The head's socket for headgear (cap, headset), without the body's number.
+pub const HELMET_SOCKET: &str = "DMY_Helmet";
+/// The body's socket for binoculars held to the eyes, without the body's number
+/// (`DMY_Binocular01`, `DMY_Binocular02`).
+pub const BINOCULAR_SOCKET: &str = "DMY_Binocular";
+/// The body's socket for binoculars hanging on the chest, without the body's number.
+pub const HANGING_BINOCULAR_SOCKET: &str = "DMY_HBinocular";
 /// Library models of the binoculars (held, hanging).
 pub const BINOCULAR_FILES: [&str; 2] = [
     "data/Library/Binocular01.dat",

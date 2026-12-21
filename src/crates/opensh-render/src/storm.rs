@@ -14,9 +14,9 @@ pub const MAX_FLASH_SPRITES: usize = 16;
 /// Most lightning textures (layers of the array; the data's four bolts and two glows fit).
 pub const MAX_FLASH_TEXTURES: usize = 8;
 
-/// Most rain splash instances (heavy rain, density 1). *Our choice*: a few hundred show at
-/// once on the decks in view; the rest fall on the sky or beyond the splash range.
-pub(crate) const MAX_SPLASHES: f32 = 6000.0;
+/// Most rain splash instances (heavy rain, density 1). *Our choice*: about a thousand show at
+/// once on the sea and decks in view; the rest are between lives or out of the view.
+pub(crate) const MAX_SPLASHES: f32 = 12_000.0;
 
 /// How a lightning sprite stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -190,19 +190,83 @@ pub(crate) struct FlashSpriteRaw {
     pub radiance: [f32; 4],
 }
 
+/// Period (m) the rain's world anchor is reduced by: a whole number of every box the drops,
+/// flakes and splashes wrap in (`precip.wgsl`: 16, 24, 64, 128 and 256 m).
+pub(crate) const RAIN_PERIOD_M: f64 = 768.0;
+
+/// How far the wind has carried the falling rain and snow, summed over the weather clock:
+/// the wind of the moment times the whole clock jumped every drop whenever the wind changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct RainDrift {
+    clock: Option<f64>,
+    /// A drop's way (x, z), and the part times its weight 0 … 1 (`wx_rain_velocity`).
+    drop: glam::DVec2,
+    weight: glam::DVec2,
+    flake: glam::DVec2,
+}
+
+/// Longest step (s) of the clock [`RainDrift`] sums over; a jump starts afresh.
+const DRIFT_MAX_STEP_S: f64 = 30.0;
+/// The weighted part's wrap (m): it has no period, so the drops hop once per this far.
+const DRIFT_WRAP_M: f64 = 6144.0;
+
+impl RainDrift {
+    /// On to the clock `time` in the wind `wind` (x, z; m/s).
+    pub fn step(&mut self, time: f64, wind: glam::DVec2) {
+        let since = self.clock.map(|c| time - c);
+        let dt = match since {
+            Some(dt) if (0.0..=DRIFT_MAX_STEP_S).contains(&dt) => dt,
+            _ => {
+                *self = Self::default();
+                time.rem_euclid(DRIFT_WRAP_M)
+            }
+        };
+        self.clock = Some(time);
+        // `weather.wgsl` `wx_rain_velocity`: response = base + part × weight.
+        let speed = wind.length();
+        let s = ((speed - 6.0) / 9.0).clamp(0.0, 1.0);
+        let gale = s * s * (3.0 - 2.0 * s);
+        let base = speed / 45.0 * (1.0 - gale) + 0.8 * gale;
+        self.drop = (self.drop + wind * base * dt).rem_euclid(glam::DVec2::splat(RAIN_PERIOD_M));
+        self.weight = (self.weight - wind * 0.3 * gale * dt) % DRIFT_WRAP_M;
+        self.flake = (self.flake + wind * 0.7 * dt).rem_euclid(glam::DVec2::splat(RAIN_PERIOD_M));
+    }
+}
+
 /// The storm's draws (`precip.wgsl` `Storm`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct StormUniforms {
-    /// x: lightning sprites, y: splash instances, z: splash strength.
+    /// x: lightning sprites, y: splash instances, z: splash strength, w: rain drops round
+    /// the eye (the rest of the instances are the distant rain's).
     pub counts: [f32; 4],
+    /// xyz: the render origin's world position modulo [`RAIN_PERIOD_M`]: the drops, flakes
+    /// and splashes stand in the world, not in the render frame, which moves with the view.
+    pub anchor: [f32; 4],
+    /// How far the wind has carried them ([`RainDrift`]): xy a drop's (x, z), zw the part to
+    /// multiply by its weight.
+    pub drift: [f32; 4],
+    /// xy: a flake's.
+    pub flakes: [f32; 4],
     pub sprites: [FlashSpriteRaw; MAX_FLASH_SPRITES],
 }
 
 impl StormUniforms {
     /// The uniforms of a frame's flash (none: no sprites) and splashes.
-    pub fn new(flash: &[FlashSprite], splashes: u32, splash_strength: f32) -> Self {
+    pub fn new(
+        flash: &[FlashSprite],
+        (splashes, splash_strength): (u32, f32),
+        near_drops: u32,
+        origin: glam::DVec3,
+        drift: &RainDrift,
+    ) -> Self {
         let mut u = Self::zeroed();
+        let a = origin
+            .rem_euclid(glam::DVec3::splat(RAIN_PERIOD_M))
+            .as_vec3();
+        u.anchor = a.extend(0.0).to_array();
+        u.drift = [drift.drop.x, drift.drop.y, drift.weight.x, drift.weight.y].map(|v| v as f32);
+        u.flakes = [drift.flake.x as f32, drift.flake.y as f32, 0.0, 0.0];
         let n = flash.len().min(MAX_FLASH_SPRITES);
         for (raw, s) in u.sprites.iter_mut().zip(&flash[..n]) {
             let mode = s.facing.mode_bits() | if s.alpha_blended { 2 } else { 0 };
@@ -216,7 +280,7 @@ impl StormUniforms {
             n as f32,
             splashes as f32,
             splash_strength.clamp(0.0, 1.0),
-            0.0,
+            near_drops as f32,
         ];
         u
     }
@@ -250,6 +314,31 @@ pub(crate) fn lens_params(d: Option<&LensDroplets>, drop_scale: f32) -> ([f32; 4
 mod tests {
     use super::*;
 
+    fn new(flash: &[FlashSprite], splashes: (u32, f32), near: u32) -> StormUniforms {
+        let still = RainDrift::default();
+        StormUniforms::new(flash, splashes, near, glam::DVec3::ZERO, &still)
+    }
+
+    /// A change of the wind late in a mission moves the rain on by one frame's way, not by
+    /// the change times the whole clock.
+    #[test]
+    fn rain_does_not_jump_when_the_wind_changes() {
+        let mut d = RainDrift::default();
+        d.step(3000.0, glam::DVec2::new(12.0, 0.0));
+        let before = d;
+        d.step(3000.016, glam::DVec2::new(12.5, 0.3));
+        assert!((d.drop - before.drop).length() < 0.3, "{before:?} {d:?}");
+        assert!((d.weight - before.weight).length() < 0.3);
+        assert!((d.flake - before.flake).length() < 0.3);
+    }
+
+    #[test]
+    fn the_rain_period_holds_whole_boxes() {
+        for edge in [16.0, 24.0, 64.0, 128.0, 256.0] {
+            assert_eq!(RAIN_PERIOD_M % edge, 0.0, "{edge}");
+        }
+    }
+
     #[test]
     fn spray_wets_the_lens_and_runs_off() {
         let mut st = SprayLens::default();
@@ -277,30 +366,24 @@ mod tests {
             alpha_blended: true,
         };
         let many = vec![s; MAX_FLASH_SPRITES + 4];
-        let u = StormUniforms::new(&many, 10, 2.0);
-        assert_eq!(u.counts, [MAX_FLASH_SPRITES as f32, 10.0, 1.0, 0.0]);
+        let u = new(&many, (10, 2.0), 7);
+        assert_eq!(u.counts, [MAX_FLASH_SPRITES as f32, 10.0, 1.0, 7.0]);
         assert_eq!(u.sprites[0].center, [1.0, 2.0, 3.0, 3.0]);
         assert_eq!(u.sprites[0].radiance[3], 3.0);
         let deck = FlashSprite {
             facing: FlashFacing::CloudBase,
             ..s
         };
-        assert_eq!(
-            StormUniforms::new(&[deck], 0, 0.0).sprites[0].radiance[3],
-            7.0
-        );
+        assert_eq!(new(&[deck], (0, 0.0), 0).sprites[0].radiance[3], 7.0);
         let bolt = FlashSprite {
             facing: FlashFacing::Upright,
             alpha_blended: false,
             ..s
         };
-        assert_eq!(
-            StormUniforms::new(&[bolt], 0, 0.0).sprites[0].radiance[3],
-            0.0
-        );
+        assert_eq!(new(&[bolt], (0, 0.0), 0).sprites[0].radiance[3], 0.0);
         assert_eq!(
             std::mem::size_of::<StormUniforms>(),
-            16 + 48 * MAX_FLASH_SPRITES
+            64 + 48 * MAX_FLASH_SPRITES
         );
     }
 

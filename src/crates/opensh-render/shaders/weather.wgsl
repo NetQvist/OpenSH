@@ -70,14 +70,56 @@ fn wx_layer_depth(sigma0: f32, h: f32, y0: f32, dy: f32, dist: f32) -> f32 {
     return start * dist * (1.0 - exp(-x)) / x;
 }
 
+// Fog banks (documentation/rendering/weather.md, "Fog banks"): the world size (m) of the
+// drifting pattern's repeat, how far along the ray it is read at most, and how much a bank
+// thickens or thins the fog and brightens or darkens its light. *Our choice*: banks a few
+// hundred metres across; about even in the mean, so the drawn visibility stays the level's.
+const WX_BANK_TILE: f32 = 4600.0;
+const WX_BANK_REACH: f32 = 1500.0;
+const WX_BANK_THICK: f32 = 0.8;
+const WX_BANK_THIN: f32 = 0.35;
+const WX_BANK_LIGHT: f32 = 0.10;
+
+// How thick the drifting fog stands along `dir` over `dist` metres: -1 (a gap) … 1 (a bank),
+// 0 without fog or banks (thin.z). Read from the cloud map, drifting with the wind, at two
+// places along the ray, so banks pass each other as they and the eye move.
+fn wx_fog_bank(dir: vec3<f32>, dist: f32) -> f32 {
+    let w = frame.weather;
+    if w.thin.z <= 0.0 || w.cloud_map.z <= 0.0 {
+        return 0.0;
+    }
+    let eye = frame.camera_pos.xyz;
+    // Up to where the ray leaves the fog layer: a bank's top shows against the sky.
+    let reach = min(min(dist, WX_BANK_REACH), 1.2 * w.fog.y / max(dir.y, 1e-3));
+    // A whole number of repeats of the map's tile, so the drift still wraps unseen.
+    let repeats = max(round(1.0 / (w.cloud_map.z * WX_BANK_TILE)), 1.0);
+    // The pattern leans over with the height, so a bank is a low billow three times as wide
+    // as tall, not a curtain.
+    let lean = vec2<f32>(3.0, -1.7) * (eye_height() + dir.y * reach);
+    let far = eye.xz + dir.xz * reach + lean;
+    let near = eye.xz + dir.xz * reach * 0.4 + 0.4 * lean;
+    let broad = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(far) * repeats, 3.0).r;
+    let wisp = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(near) * repeats * 3.0, 3.0).r;
+    let n = 2.0 * mix(broad, wisp, 0.4) - 1.0;
+    // None close to the eye.
+    return clamp(1.6 * n, -1.0, 1.0) * w.thin.z * smoothstep(60.0, 500.0, dist);
+}
+
+// The fog's optical depth over its even one along `dir`.
+fn wx_bank_depth(dir: vec3<f32>, dist: f32) -> f32 {
+    let bank = wx_fog_bank(dir, dist);
+    return 1.0 + bank * select(WX_BANK_THIN, WX_BANK_THICK, bank > 0.0);
+}
+
 // Optical depth of fog, precipitation and spray from the camera along `dir` over `dist`.
 // The fog's own depth is drawn thinner near the camera (times d / (d + fog2.w), src/weather.rs
 // FOG_NEAR_SHARE): the near view keeps its contrast, far away it thickens to the shared
 // visibility.
 fn wx_fog_depth(dir: vec3<f32>, dist: f32) -> f32 {
     let w = frame.weather;
-    let y0 = frame.camera_pos.y;
+    let y0 = eye_height();
     return wx_layer_depth(w.fog.x, w.fog.y, y0, dir.y, dist) * (dist / (dist + w.fog2.w))
+            * wx_bank_depth(dir, dist)
         + wx_layer_depth(w.fog.z, w.fog.w, y0, dir.y, dist)
         + wx_layer_depth(w.fog2.x, w.fog2.y, y0, dir.y, dist);
 }
@@ -87,9 +129,9 @@ fn wx_hg(g: f32, cos_t: f32) -> f32 {
     return (1.0 - g * g) / (4.0 * WX_PI * pow(max(1.0 + g * g - 2.0 * g * cos_t, 1e-4), 1.5));
 }
 
-// Radiance the fog scatters towards the eye along `dir`: the isotropic part (sky, ground,
-// multiply scattered sun and moon, CPU) and the sun forward-scattered around its direction.
-// Sample the moving cloud field at the base of a rain shaft. The fall
+// World size (m) of the cloud map's repeat the rain shafts are read at (stock's).
+const WX_SHAFT_TILE: f32 = 13000.0;
+// Light of the rain shafts along `dir` over `dist` (1 without rain): sample the moving cloud field at the base of a rain shaft. The fall
 // time tilts the shaft downwind. Modulate light only, preserving extinction.
 fn wx_storm_light(dir: vec3<f32>, dist: f32) -> f32 {
     let w = frame.weather;
@@ -98,18 +140,41 @@ fn wx_storm_light(dir: vec3<f32>, dist: f32) -> f32 {
     }
     let eye = frame.camera_pos.xyz;
     let base = max(w.clouds.y, 100.0);
-    let range = min(dist, min(3200.0, max(base - eye.y, 0.0) / max(dir.y, 0.05)));
-    let p = eye + dir * range;
-    let fall = clamp(base - p.y, 0.0, base);
+    // The shaft along this bearing, at the same place for the sky and for the sea below it:
+    // sampled at the sea's own distance the pattern crowded into a pale line at the horizon.
+    let reach = min(3200.0, max(base - eye_height(), 0.0) / max(dir.y, 0.05));
+    let range = min(dist, reach);
+    let p = eye + dir * reach;
+    let fall = clamp(base - sea_height(p), 0.0, base);
     let source = p.xz - w.wind.xz * (0.65 * fall / 7.0);
-    let uv = wx_cloud_uv(source);
+    // Shafts of one size in the world whatever the cloud map's tile (13 to 63 km between
+    // the sets): a whole number of repeats, so the drifting map still wraps unseen.
+    let uv = wx_cloud_uv(source) * max(round(1.0 / (w.cloud_map.z * WX_SHAFT_TILE)), 1.0);
     let bank = textureSampleLevel(cloud_tex, cloud_samp, uv, 3.0).r;
     let shaft = textureSampleLevel(cloud_tex, cloud_samp, uv * 3.0, 2.0).r;
     let column = mix(bank, shaft, 0.45 * fall / base);
-    let rain = w.precip.y * smoothstep(0.0, 450.0, range);
+    // Fog in front of the shaft hides it (the drawn fog's depth, `wx_fog_depth`).
+    let veil = wx_layer_depth(w.fog.x, w.fog.y, eye_height(), dir.y, reach) * (reach / (reach + w.fog2.w));
+    let rain = w.precip.y * smoothstep(0.0, 450.0, range) * exp(-veil * w.thin.y);
     return 1.0 + rain * (0.16 - 0.38 * smoothstep(0.22, 0.78, column));
 }
 
+// The wet air's light along `dir`: the rain shafts' and the wind-driven mist's over low
+// water (limited to the spray layer). One value for the sky and the sea.
+fn wx_air_light(dir: vec3<f32>, dist: f32) -> f32 {
+    let w = frame.weather;
+    var light = wx_storm_light(dir, dist) + WX_BANK_LIGHT * wx_fog_bank(dir, dist);
+    if w.fog2.x > 0.0 && w.cloud_map.w > 0.5 {
+        let p = frame.camera_pos.xyz + dir * min(0.5 * dist, 450.0);
+        let haze = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(p.xz) * 12.0, 2.0).r;
+        let spray = wx_layer_depth(w.fog2.x, w.fog2.y, eye_height(), dir.y, min(dist, 900.0));
+        light += (haze - 0.5) * 0.38 * (1.0 - exp(-4.0 * spray));
+    }
+    return light;
+}
+
+// Radiance the fog scatters towards the eye along `dir`: the isotropic part (sky, ground,
+// multiply scattered sun and moon, CPU) and the sun forward-scattered around its direction.
 fn wx_fog_light(dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let w = frame.weather;
     var sun = frame.sun_color.rgb * w.fog_light.w * wx_hg(0.6, dot(dir, frame.sun_dir.xyz));
@@ -117,15 +182,23 @@ fn wx_fog_light(dir: vec3<f32>, dist: f32) -> vec3<f32> {
         // Light shafts: the lobe only where the volumetric clouds let the sun through.
         sun *= wx_shaft_light(dir, dist);
     }
-    var light = wx_storm_light(dir, dist);
-    if w.fog2.x > 0.0 && w.cloud_map.w > 0.5 {
-        // Wind-driven mist over low water, limited to the spray layer.
-        let p = frame.camera_pos.xyz + dir * min(0.5 * dist, 450.0);
-        let haze = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(p.xz) * 12.0, 2.0).r;
-        let spray = wx_layer_depth(w.fog2.x, w.fog2.y, frame.camera_pos.y, dir.y, min(dist, 900.0));
-        light += (haze - 0.5) * 0.38 * (1.0 - exp(-4.0 * spray));
+    return w.fog_light.rgb * wx_air_light(dir, dist) + sun;
+}
+
+// The sky `sky` along the upward unit `dir` seen through a fog bank (fog levels 1 to 3; the
+// clear day's haze leaves the sky as it is): the fog layer the sea fades into, opaque at the
+// horizon and thin overhead, so sea and sky meet in one colour.
+fn wx_sky_fog(sky: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let w = frame.weather;
+    if !wx_on() || w.thin.y <= 0.0 {
+        return sky;
     }
-    return w.fog_light.rgb * light + sun;
+    let up = max(dir.y, 0.0);
+    // The way through the layer, for the drawn fog's clear near range.
+    let path = w.fog.y / max(up, 1e-3);
+    let depth = wx_layer_depth(w.fog.x, w.fog.y, eye_height(), up, WX_FAR) * (path / (path + w.fog2.w))
+        * wx_bank_depth(dir, WX_FAR);
+    return mix(sky, wx_fog_light(dir, WX_FAR), (1.0 - exp(-depth)) * w.thin.y);
 }
 
 // `color` seen through the fog along unit `dir` over `dist` metres from the camera.
@@ -275,7 +348,7 @@ fn wx_cloud_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
     if w.cloud_map.w < 0.5 || l.y < 0.03 {
         return w.cloud_map2.z;
     }
-    let h = max(w.clouds.y - p.y, 0.0);
+    let h = max(w.clouds.y - sea_height(p), 0.0);
     let d = wx_cloud_level(p.xz + l.xz * (h / l.y), 3.0);
     return exp(-(d.x * w.clouds.z + d.z) * WX_SHADOW_DEPTH);
 }
@@ -283,7 +356,7 @@ fn wx_cloud_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
 // Distance from the camera along unit `dir` to the deck's base (the curved Earth), or -1
 // when the camera is at or above it.
 fn wx_deck_distance(dir: vec3<f32>) -> f32 {
-    let h0 = max(frame.camera_pos.y, 0.0);
+    let h0 = max(eye_height(), 0.0);
     let base = frame.weather.clouds.y;
     if h0 >= base {
         return -1.0;
@@ -415,8 +488,8 @@ fn wx_volume_shadow_on(l: vec3<f32>) -> bool {
 fn wx_volume_shadow_at(p: vec3<f32>) -> vec3<f32> {
     let v = frame.cloud_volume;
     let l = v.light.xyz;
-    // Where the ray meets the sea (local y 0): the map's key.
-    let q = p.xz - l.xz * (p.y / max(l.y, 0.02));
+    // Where the ray meets the sea: the map's key.
+    let q = p.xz - l.xz * (sea_height(p) / max(l.y, 0.02));
     let uv = (q - v.shadow.xy) * v.shadow.z + vec2<f32>(0.5);
     let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
     let s = textureSampleLevel(cloud_shadow_tex, lut_samp, uv, 0.0).rg;

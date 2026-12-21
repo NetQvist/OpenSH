@@ -61,11 +61,27 @@ struct Params {
 @group(0) @binding(7) var drop_tex: texture_2d<f32>;
 @group(0) @binding(8) var drop_samp: sampler;
 
-// A drop's life on the lens (s) and the share of it before it runs off. *Our choice*.
-const DROP_LIFE: f32 = 6.0;
-const DROP_RUN_AT: f32 = 0.55;
-// The share of the cells wet on a fully wet lens. *Our choice*.
-const LENS_COVER: f32 = 0.45;
+// The lens's water (documentation/rendering/storm.md, "Lens droplets"): small beads that sit
+// still, and now and then a heavy drop that runs down and wipes them off its way, leaving a
+// thin wavering trail. *Our choice*, after an agent playing the original at the periscope
+// in rain; the refraction, the run-off speed and the blur are the data's.
+
+// Beads: layers, cells over the picture's height in the first, each next layer's over the
+// last's, a bead's life (s), and the share of the cells with one on a fully wet lens.
+const BEAD_LAYERS: u32 = 3u;
+const BEAD_CELLS: f32 = 13.0;
+const BEAD_FINER: f32 = 1.9;
+const BEAD_LIFE: f32 = 14.0;
+const BEAD_COVER: f32 = 0.62;
+// Runners: columns over the picture's height, their speed over a small drop's (the data's
+// `WaterSpeed`), how long a trail stays (s) and the longest pause between two (s).
+const RUN_COLUMNS: f32 = 5.5;
+const RUN_SPEED: f32 = 8.0;
+const RUN_TRAIL: f32 = 5.0;
+const RUN_PAUSE: f32 = 9.0;
+// The refraction of a drop's rim over the data's, and of the film between the drops.
+const DROP_BEND: f32 = 1.6;
+const FILM_BEND: f32 = 0.08;
 
 fn lens_hash(p: vec3<u32>) -> vec4<f32> {
     var v = p * vec3<u32>(1664525u, 1013904223u, 2654435761u) + vec3<u32>(1013904223u, 1664525u, 374761393u);
@@ -80,68 +96,111 @@ fn lens_hash(p: vec3<u32>) -> vec4<f32> {
     return vec4<f32>(vec4<u32>(v, w) & vec4<u32>(0xffffffu)) / 16777216.0;
 }
 
-// The drops on the lens at screen point `uv` (0 … 1, y down; `aspect` width / height):
-// xy the summed shift (−1 … 1 units of the data's map), z the coverage. The data's map is
-// a tile of packed drops; the picture is cut into cells half a tile wide, and a cell shows
-// the map (at its own offset) through a soft window in its middle, about one drop, while
-// it is wet: it wets, holds, runs down and dries. The share of wet cells is the lens's
-// wetness × LENS_COVER; a second layer of smaller drops fills between.
-fn lens_drops(uv: vec2<f32>, aspect: f32) -> vec3<f32> {
-    let wet = params.lens.x * LENS_COVER;
+// What the lens's water does at a point: xy the shift of the picture behind it (units of
+// the data's refraction), z how far a drop covers it, w its shade (-1 dark rim … 1 light).
+fn lens_drops(uv: vec2<f32>, aspect: f32) -> vec4<f32> {
+    let wet = clamp(params.lens.x, 0.0, 1.0);
     let t = params.lens.y;
-    var shift = vec2<f32>(0.0);
-    var cover = 0.0;
-    for (var layer = 0u; layer < 2u; layer++) {
-        let tiles = params.lens2.y * select(1.0, 1.6, layer == 1u);
-        let q = vec2<f32>(uv.x * aspect, uv.y) * (2.0 * tiles) + vec2<f32>(0.37, 0.61) * f32(layer);
-        let cell = floor(q);
-        let local = q - cell;
-        let ci = vec2<u32>(vec2<i32>(cell) + vec2<i32>(65536));
-        let h = lens_hash(vec3<u32>(ci, 11u + layer));
-        let life = DROP_LIFE * (0.7 + 0.6 * h.y);
-        let phase = t / life + h.x;
-        let k = floor(phase);
-        let age = phase - k;
-        let hk = lens_hash(vec3<u32>(ci.x ^ (u32(k) * 7919u), ci.y, 23u + layer));
-        if hk.x >= wet {
-            continue;
+    // Fewer, larger drops with the lens's drop scale (src/storm.rs `lens_params`).
+    let finer = params.lens2.y / 10.0;
+    let at = vec2<f32>(uv.x * aspect, uv.y);
+    var out = vec4<f32>(0.0);
+
+    // The runners, one to a column at most; what they leave of the beads.
+    var beads = 1.0;
+    let qx = at.x * RUN_COLUMNS * finer;
+    let col = floor(qx);
+    let ci = u32(i32(col) + 65536);
+    let h = lens_hash(vec3<u32>(ci, 5u, 71u));
+    let speed = max(params.lens.w * RUN_SPEED * (0.7 + 0.6 * h.x), 0.02);
+    let period = 1.4 / speed + RUN_TRAIL + RUN_PAUSE * h.y;
+    let phase = t / period + h.z;
+    let turn = floor(phase);
+    let k = lens_hash(vec3<u32>(ci, u32(turn), 131u));
+    if k.x < wet * 0.75 {
+        let since = (phase - turn) * period;
+        // It sticks and slips on its way down.
+        let head = -0.12 + speed * since + 0.05 * sin(since * 2.3 + 6.28 * k.y) * min(since, 1.0);
+        // Its way wavers with the height, so the trail lies still where it was left.
+        let bend = 0.10 * sin(at.y * 9.0 + 6.28 * k.y) + 0.05 * sin(at.y * 23.0 + 6.28 * k.z);
+        let x = (qx - col - (0.35 + 0.3 * k.w) - bend) / (RUN_COLUMNS * finer);
+        let radius = (0.016 + 0.018 * k.z) / finer;
+        let up = head - at.y;
+        // The drop: round below, drawn out into the trail above.
+        let d = vec2<f32>(x / (radius * (1.0 - 0.45 * clamp(up / (1.7 * radius), 0.0, 1.0))),
+            -up / (radius * select(1.0, 1.7, up > 0.0)));
+        let r = length(d);
+        if r < 1.0 {
+            out = vec4<f32>(-d * DROP_BEND * 1.5, 1.0 - smoothstep(0.9, 1.0, r), d.y * r * r);
+            return out;
         }
-        // Runs down once it has held a while (picture heights → cells).
-        let run = max(age - DROP_RUN_AT, 0.0) * life * params.lens.w * 2.0 * tiles;
-        let at = local - vec2<f32>(0.0, run);
-        let window = 1.0 - smoothstep(0.18, 0.34, length(at - vec2<f32>(0.5)));
-        if window <= 0.0 {
-            continue;
+        if up > 0.0 {
+            let age = up / speed;
+            let left = 1.0 - smoothstep(0.35 * RUN_TRAIL, RUN_TRAIL, age);
+            beads = 1.0 - left * (1.0 - smoothstep(0.7 * radius, 1.2 * radius, abs(x)));
+            // The trail thins as it drains.
+            let half_width = radius * mix(0.12, 0.34, left);
+            let across = x / half_width;
+            if abs(across) < 1.0 {
+                out = vec4<f32>(-across * 0.7, 0.0, (1.0 - across * across) * left, -0.35 * abs(across));
+            }
         }
-        let n = textureSampleLevel(drop_tex, drop_samp, at * 0.5 + hk.yz, 0.0);
-        let off = n.rg * 2.0 - 1.0;
-        let fade = smoothstep(0.0, 0.08, age) * (1.0 - smoothstep(0.85, 1.0, age));
-        let c = n.a * smoothstep(0.03, 0.15, length(off)) * window * fade;
-        shift += off * c;
-        cover = max(cover, c);
     }
-    return vec3<f32>(shift, cover);
+
+    // The beads.
+    var cells = BEAD_CELLS * finer;
+    for (var layer = 0u; layer < BEAD_LAYERS; layer++) {
+        let q = at * cells + vec2<f32>(0.37, 0.61) * f32(layer);
+        let cell = floor(q);
+        let c = vec2<u32>(vec2<i32>(cell) + vec2<i32>(65536));
+        let hc = lens_hash(vec3<u32>(c, 11u + layer));
+        let life = BEAD_LIFE * (0.6 + 0.8 * hc.y);
+        let cycle = t / life + hc.x;
+        let age = fract(cycle);
+        let hk = lens_hash(vec3<u32>(c.x ^ (u32(floor(cycle)) * 7919u), c.y, 23u + layer));
+        cells *= BEAD_FINER;
+        if hk.x >= wet * BEAD_COVER {
+            continue;
+        }
+        // Small ones are many, large ones few; it lands at once and dries slowly.
+        let size = (0.10 + 0.24 * hk.w * hk.w) * smoothstep(0.0, 0.01, age) * (1.0 - 0.7 * smoothstep(0.6, 1.0, age));
+        let middle = vec2<f32>(0.35) + 0.3 * hk.yz;
+        var d = (q - cell - middle) / max(size, 1e-3);
+        // Not round: a little drawn out, each its own way, heavier below.
+        d.x += (hc.z - 0.5) * 0.7 * d.y;
+        d.y *= select(1.0, 0.8, d.y < 0.0);
+        let r = length(d);
+        let cover = (1.0 - smoothstep(0.82, 1.0, r)) * beads * (1.0 - smoothstep(0.97, 1.0, age));
+        if cover > out.z {
+            out = vec4<f32>(-d * DROP_BEND * (0.6 + 0.6 * hk.w), cover, d.y * r * r);
+        }
+    }
+    return out;
 }
 
-// The scene seen through the drops at `pos`: shifted and blurred inside them.
+// The scene seen through the lens's water at `pos`: a drop is a small lens that turns the
+// picture over inside it, dark along its upper rim and light along the lower; between the
+// drops a film ripples it by the data's drop map.
 fn through_drops(pos: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(hdr));
-    let d = lens_drops(pos / size, size.x / size.y);
-    if d.z <= 0.0 {
-        return color;
-    }
+    let uv = pos / size;
+    let aspect = size.x / size.y;
+    let d = lens_drops(uv, aspect);
+    let bend = params.lens.z * size.y;
+    let map = textureSampleLevel(drop_tex, drop_samp, vec2<f32>(uv.x * aspect, uv.y) * 0.35 * params.lens2.y, 0.0);
+    let film = (map.rg * 2.0 - 1.0) * map.a * FILM_BEND * clamp(params.lens.x, 0.0, 1.0);
     let maxp = vec2<i32>(size) - vec2<i32>(1);
-    let center = pos + d.xy * params.lens.z * size.y;
-    // The blur of the data's mip level: its texel size at the picture's height (a 1080-line
-    // picture's), sampled as a ring of six around the shifted point.
-    let r = 0.5 * exp2(params.lens2.x) * size.y / 1080.0;
-    var sum = textureLoad(hdr, clamp(vec2<i32>(center), vec2<i32>(0), maxp), 0).rgb;
-    for (var k = 0; k < 6; k++) {
-        let a = f32(k) * 1.0471976;
+    let center = pos + mix(film, d.xy, d.z) * bend;
+    // The blur of the data's mip level at the picture's height (a 1080-line picture's), a
+    // drop's middle being its sharpest: a ring of four round the shifted point.
+    let r = 0.12 * exp2(params.lens2.x) * size.y / 1080.0 * d.z;
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let a = (f32(k) + 0.5) * 1.5707963;
         let o = vec2<f32>(cos(a), sin(a)) * r;
         sum += textureLoad(hdr, clamp(vec2<i32>(center + o), vec2<i32>(0), maxp), 0).rgb;
     }
-    return mix(color, sum / 7.0, clamp(d.z, 0.0, 1.0));
+    return sum * 0.25 * (1.0 + 0.5 * d.w * d.z);
 }
 
 @vertex
