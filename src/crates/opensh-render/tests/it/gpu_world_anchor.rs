@@ -7,14 +7,13 @@
 //! Skips cleanly without a GPU adapter.
 
 use crate::common::renderer;
-use glam::{DVec2, Vec2, Vec3};
+use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
     EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage,
-    SceneDesc, SkyDesc, SurfaceMark, TextureData, Wake, WakeKind, Weather, WeatherPreset,
-    WeatherSettings,
+    SceneDesc, SkyDesc, Wake, WakeKind, Weather, WeatherPreset, WeatherSettings,
 };
 
 const WIDTH: u32 = 384;
@@ -63,14 +62,6 @@ fn render(r: &mut Renderer, grids: &opensh_ocean::FieldGrids, shift: DVec2) -> R
         wakes: &wakes,
         ..EffectsFrame::default()
     }));
-    r.set_surface_marks(&[SurfaceMark {
-        position: local(-14.0, -20.0, -70.0),
-        heading: 0.6,
-        size: Vec2::splat(4.0),
-        keel: 25.0,
-        depth: 10.0,
-        velocity: Vec3::ZERO,
-    }]);
     let camera = Camera::look_at(
         local(0.0, 30.0, 0.0),
         local(0.0, 0.0, -120.0),
@@ -100,12 +91,6 @@ fn gpu_sea_and_wake_do_not_move_with_the_render_origin() {
         precipitation_density: 0.0,
         ..WeatherSettings::default()
     });
-    r.set_surface_mark_picture(Some(&TextureData {
-        width: 1,
-        height: 1,
-        pixels: vec![255, 128, 0, 255],
-        ..TextureData::default()
-    }));
     let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
     let field =
         opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");

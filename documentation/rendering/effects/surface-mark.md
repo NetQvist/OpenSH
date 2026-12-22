@@ -42,6 +42,5 @@ marks (`EffectsBuffers::marks`), `Renderer::set_surface_marks` and
 
 **Tests**: `opensh-render` `effects::surface_mark::tests`,
 `it::gpu_surface_mark::gpu_the_mark_shows_its_picture_over_the_boat` (day, dusk, a moonless
-night, particles on and off), `it::gpu_world_anchor` (it stays put when the render origin
-moves); `opensh-present` `a_boat_carries_the_mark_of_her_class_until_it_is_switched_off`;
+night, particles on and off) and `gpu_the_mark_does_not_move_with_the_render_origin`; `opensh-present` `a_boat_carries_the_mark_of_her_class_until_it_is_switched_off`;
 `opensh-fxdata` `it::real_surface_mark` (*real data*).
