@@ -77,8 +77,8 @@ merchant turning 90° out of play):
 
 | Measure | Tolerance | Measured |
 |---------|-----------|----------|
-| Convoy guide when the group comes into play (at 25.8 km) | 100 m | 35 m |
-| Merchants / escorts then | 200 m / 300 m | 79 m / 81 m |
+| Convoy guide when the group comes into play (at 25.8 km, after 79 minutes of zig-zag) | 100 m | 2659 m (open, below) |
+| Merchants / escorts then | 200 m / 300 m | 3656 m / 2662 m (open) |
 | Lone ship after a 90° turn out of play, when it comes into play | 120 m | 51 m |
 | The player's first sightings of each ship (same ships) | 15 s | 9.9 s |
 | The escorts' first contact with the boat (same escorts) | 10 s | 5 s |
@@ -88,6 +88,13 @@ The speed differs from full detail only in the engines' ramp (out of play they a
 once) and in the turn's speed loss while the rudder and the drift build up and settle; a
 group keeps exact station, where the members at full detail lag about theirs (Hard screens
 weave, Faithful screens sweep out now and then).
+
+**Open:** a convoy of 12 kn or more zig-zags, and at full detail its merchants lose about half
+their speed in each 25° turn (the rudder's force and the drift, `physics.md`) and need some
+five minutes to win it back; the guide waits for them and makes about 5½ m/s of the 6.2
+ordered. The group out of play keeps the ordered speed, so it is ahead of where full detail
+would have it, about 2.7 km after 79 minutes. `stress_detail_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight`
+fails on it. Slower convoys do not zig-zag.
 
 **Cost** (release, one machine, interleaved with full detail). The check itself costs
 0.7–1.9 µs per tick on average (a sweep over the units every second). A synthetic 8 × 6

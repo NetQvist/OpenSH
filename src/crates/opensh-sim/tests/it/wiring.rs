@@ -518,8 +518,13 @@ fn hydrophone_needs_its_operator() {
     assert!(!heard(false));
 }
 
-fn leak_stopped_after(w: &mut World) -> Option<f64> {
+/// Opens a leak in the command room, sends the team there if `send`, and returns when the
+/// leak was stopped.
+fn leak_stopped_after(w: &mut World, send: bool) -> Option<f64> {
     w.state.damage.add_leak(w.boat, 4, 0.1);
+    if send {
+        w.crew_order(CrewCommand::Repair(Some(Compartment::CommandRoom)));
+    }
     w.run(4.0 * 3600.0);
     w.events.iter().find_map(|e| match e.kind {
         SimEventKind::LeakStopped { unit, compartment } if unit == w.boat => {
@@ -533,13 +538,13 @@ fn leak_stopped_after(w: &mut World) -> Option<f64> {
 #[test]
 #[ignore = "slow: three runs of 1.5 simulated hours or more"]
 fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
-    let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0)).unwrap();
+    let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0), true).unwrap();
     let mut w = World::new(true, 0.0, 30_000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));
-    let local = leak_stopped_after(&mut w).unwrap();
+    let local = leak_stopped_after(&mut w, false).unwrap();
     let mut w = World::new(true, 0.0, 30_000.0);
     w.order(Command::SilentRunning(true));
-    let silent = leak_stopped_after(&mut w);
+    let silent = leak_stopped_after(&mut w, false);
     eprintln!(
         "leak of 0.1 m³/s stopped: team {team:.0} s, local crew {local:.0} s, silent {silent:?}"
     );

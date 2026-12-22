@@ -121,6 +121,14 @@ lost unchanged (1289/96).
   OAE 49.7–53.4 → 33.8–36.9, GWX 38.9–51.4 → 22.3–33.5.) The traces of the pilot (every
   10 s), the round trips and the summaries are identical to the build before, a patrol
   lost to mines included.
+- **Ships' zone plans** (`damage::flotation`): how fast a ship can go is asked by her
+  convoy, her engines and her rudder several times a tick, and each answer went through the
+  names of her hundred or so zone boxes for her engine rooms, screws and rudders. Now a ship
+  whose boxes are all whole and dry, as nearly every ship is, answers without looking at
+  them; a box that takes no water is passed over before its zone is looked up, and the crush
+  check turns her hull once, not once per box. Before → after on a loaded machine
+  (`stress_sim_tick_41_units`, stock, µs per tick): 3095–3479 → 497–551, orders 1133–1280 →
+  96–108, damage 426–472 → 47–56; contacts gained and lost unchanged.
 - **Long patrols** (rows kept for every unit ever streamed in, the removed units' rows,
   their per-row work, streaming ahead): `performance-long-patrols.md`.
 - **Hull waves near the player** (Physics → "Sea"): the hulls within 3 km of the player's

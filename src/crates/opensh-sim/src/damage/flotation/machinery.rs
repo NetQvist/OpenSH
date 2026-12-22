@@ -111,6 +111,13 @@ fn wreck(zones: &[ZoneWater], i: usize) -> f64 {
     zones.get(i).map_or(0.0, |w| w.wreck.clamp(0.0, 1.0))
 }
 
+/// No box is wrecked at all: all machinery is whole. Ships ask for their screws and rudder
+/// several times a tick, and nearly every ship is whole, so this is asked before the zone
+/// types are looked at.
+fn whole(zones: &[ZoneWater]) -> bool {
+    zones.iter().all(|w| w.wreck <= 0.0)
+}
+
 /// The boxes of `plan` of machinery `kind`, in plan order.
 fn boxes(plan: &FloatPlan, kind: MachineryZone) -> impl Iterator<Item = usize> + '_ {
     (0..plan.boxes.len()).filter(move |&i| {
@@ -154,6 +161,9 @@ pub fn screws<'a>(
 /// Her rudder's damage in `plan` with `zones`: the mean wreck of her `Rudders` boxes (0
 /// without one).
 pub fn rudder_damage(plan: &FloatPlan, zones: &[ZoneWater]) -> f64 {
+    if whole(zones) {
+        return 0.0;
+    }
     let (sum, n) = boxes(plan, MachineryZone::Rudder)
         .fold((0.0, 0usize), |(s, n), i| (s + wreck(zones, i), n + 1));
     if n == 0 { 0.0 } else { sum / n as f64 }
@@ -180,9 +190,13 @@ impl DamageState {
     /// The share of the revolutions ship `id`'s screws still turn by her engine rooms'
     /// damage ([`Machinery::revolution_share`]); 1 without a plan.
     pub fn screw_share(&self, id: UnitId) -> f64 {
-        self.keel.plan(id).map_or(1.0, |plan| {
+        let zones = self.flotation_zones(id);
+        if whole(zones) {
+            return 1.0;
+        }
+        self.keel.plan_ref(id).map_or(1.0, |plan| {
             crate::physics::model::screws_revolution_share(
-                screws(&plan, self.flotation_zones(id)).map(|s| s.revolutions()),
+                screws(plan, zones).map(|s| s.revolutions()),
             )
         })
     }
@@ -198,10 +212,11 @@ impl DamageState {
             return false;
         }
         self.flooding(id) > 0.0
-            || self.keel.plan(id).is_some_and(|plan| {
+            || self.keel.plan_ref(id).is_some_and(|plan| {
                 let zones = self.flotation_zones(id);
-                rudder_damage(&plan, zones) > 0.0
-                    || screws(&plan, zones).any(|s| s.combined() > 0.0)
+                !whole(zones)
+                    && (rudder_damage(plan, zones) > 0.0
+                        || screws(plan, zones).any(|s| s.combined() > 0.0))
             })
     }
 }

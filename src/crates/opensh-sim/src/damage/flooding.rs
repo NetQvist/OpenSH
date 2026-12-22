@@ -119,6 +119,7 @@ pub(super) fn ship_upkeep(state: &mut SimState, id: UnitId) {
     };
     let body = state.bodies[i];
     let plan = state.damage.keel.plan(id);
+    let turn = crate::fire::model_rotation(&body);
     let row = &mut state.damage.rows[i];
     if row.damage >= hull.hit_points {
         return;
@@ -128,8 +129,13 @@ pub(super) fn ship_upkeep(state: &mut SimState, id: UnitId) {
         && let Some(plan) = plan.as_deref().filter(|_| flood.zoned())
     {
         for (k, (b, w)) in plan.boxes.iter().zip(flood.zones.iter_mut()).enumerate() {
+            // As `fire::world_position`, the turn worked out once for all her boxes; only one
+            // under the sea can be crushed.
+            let depth = -(body.position + turn * b.centre).y;
+            if depth <= 0.0 {
+                continue;
+            }
             let Some(z) = plan.zone(k) else { continue };
-            let depth = -crate::fire::world_position(&body, b.centre).y;
             let d = zone_crush(
                 z.crash_depth,
                 share,
