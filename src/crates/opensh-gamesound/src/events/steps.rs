@@ -85,7 +85,7 @@ impl StepWatch {
 }
 
 /// Whether a supply falling from `before` to `now` (0..1) passed one of its last steps, 10
-/// percent or gone: the time compression drops then (`opensh::compression_watch`).
+/// percent or gone: the time compression drops then (`opensh::supply_cut`).
 pub fn runs_out(before: f64, now: f64) -> bool {
     [FALLING[2], OUT].into_iter().any(|s| {
         let s = f64::from(s) / 100.0;

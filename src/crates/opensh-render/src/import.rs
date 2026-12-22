@@ -552,6 +552,18 @@ impl Dynamic {
         }
     }
 
+    /// Warns once, when the crew is built, about a part of `figure` whose instances these
+    /// meshes do not fit: it stays in its rest pose ([`Self::attach`]).
+    fn check(&self, part: Option<&Range<usize>>, figure: usize, label: &str) {
+        let (own, drawn) = (self.submeshes.len(), part.map_or(0, ExactSizeIterator::len));
+        if own > 0 && own != drawn {
+            tracing::warn!(
+                "{label} of figure {figure}: {own} posed meshes for {drawn} drawn parts, \
+                 it stays at rest"
+            );
+        }
+    }
+
     /// Points a part's instances at these meshes (when the counts agree).
     fn attach(&self, range: Option<&Range<usize>>, instances: &mut [DrawInstance]) {
         let Some(range) = range else { return };
@@ -610,7 +622,7 @@ impl CrewInstances {
     /// Adds every figure of `crew` (its parts as instances, at rest) and its own body and
     /// face meshes (meshes only) to `importer`.
     pub fn add(importer: &mut SceneImporter, crew: &CrewSet) -> Self {
-        let figures = crew
+        let figures: Vec<ModelInstances> = crew
             .figures
             .iter()
             .map(|f| {
@@ -634,7 +646,9 @@ impl CrewInstances {
         let meshes = crew
             .figures
             .iter()
-            .map(|f| {
+            .zip(&figures)
+            .enumerate()
+            .map(|(i, (f, map))| {
                 let rest = f
                     .figure
                     .body
@@ -646,9 +660,13 @@ impl CrewInstances {
                     .as_ref()
                     .filter(|_| f.figure.head.is_some())
                     .map(|rig| rig.mesh(&FaceState::default()));
+                let body = Dynamic::add(importer, rest.as_deref(), "crew body");
+                let face = Dynamic::add(importer, face.as_ref(), "crew face");
+                body.check(f.figure.body.and_then(|b| map.parts.get(b)), i, "the body");
+                face.check(f.figure.head.and_then(|h| map.parts.get(h)), i, "the face");
                 FigureMeshes {
-                    body: Dynamic::add(importer, rest.as_deref(), "crew body"),
-                    face: Dynamic::add(importer, face.as_ref(), "crew face"),
+                    body,
+                    face,
                     ..FigureMeshes::default()
                 }
             })

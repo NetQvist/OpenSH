@@ -560,9 +560,6 @@ mod tests {
             nearest_visual(&snap, &ReportRules::default()),
             Report::NearestVisual(Some((90, 2_345)))
         );
-        if let Some(p) = snap.player.as_mut() {
-            p.surfaced = false;
-        }
         // Off the bow of a boat on another course.
         snap.units[0].heading = std::f64::consts::PI;
         assert_eq!(
