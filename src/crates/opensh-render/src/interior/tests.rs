@@ -445,6 +445,7 @@ fn halos_from_the_data_share_texture_and_materials() {
         width: 2,
         height: 2,
         rgba: vec![255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+        ..Default::default()
     });
     let sprite = |size_m: f32, colour: Vec3| GlowSprite {
         texture: Some(texture.clone()),

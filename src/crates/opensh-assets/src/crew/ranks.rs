@@ -141,6 +141,7 @@ impl RankTable {
             width: w,
             height: h,
             rgba,
+            ..TextureAsset::default()
         }
     }
 }
@@ -210,6 +211,7 @@ mod tests {
             width: 4,
             height: 2,
             rgba: (0..8u8).flat_map(|i| [i * 10, 0, 0, 255]).collect(),
+            ..TextureAsset::default()
         }
     }
 

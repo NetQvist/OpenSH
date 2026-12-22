@@ -214,7 +214,7 @@ impl SceneImporter {
             base_color_texture,
             light_map,
             // Cut-out geometry (foliage, nets, propeller discs) is single-layer: show both sides.
-            double_sided: matches!(alpha_mode, AlphaMode::Mask { .. }),
+            double_sided: m.two_sided || matches!(alpha_mode, AlphaMode::Mask { .. }),
             alpha_mode,
             emissive: m.emissive,
             animation: m.animation,

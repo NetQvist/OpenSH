@@ -55,6 +55,8 @@ pub struct MaterialAsset {
     pub light_map: Option<Arc<TextureAsset>>,
     /// Alpha mode.
     pub alpha: AlphaMode,
+    /// Both sides of the faces are drawn (a cut-out's always are).
+    pub two_sided: bool,
     /// Clamp UVs instead of repeating.
     pub clamp: bool,
     /// Stored opacity 0..1 (transparency is not rendered yet).
@@ -89,6 +91,7 @@ impl MaterialAsset {
             base_texture: None,
             light_map: None,
             alpha: AlphaMode::Opaque,
+            two_sided: false,
             clamp: false,
             opacity: 1.0,
             emissive: Vec3::ZERO,

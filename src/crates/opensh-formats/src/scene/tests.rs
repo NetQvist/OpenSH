@@ -140,6 +140,19 @@ fn parses_synthetic_scene() {
     let mat = s.material(ObjectId(0x20)).unwrap();
     assert_eq!(mat.diffuse, [95, 95, 95]);
     assert!(mat.alpha_is_gloss() && !mat.alpha_cutout());
+    let holes = |texture_flags: u32, opacity: u8| {
+        Material {
+            texture_flags,
+            opacity,
+            ..mat.clone()
+        }
+        .alpha_cutout()
+    };
+    // Colour keyed: always. Two-sided and blended: unless the alpha is a gloss mask. A
+    // two-sided solid surface: never.
+    assert!(holes(0x25a, 255) && holes(0x258, 255) && holes(0x825a, 255));
+    assert!(holes(0x51f, 255) && holes(0x21a, 128) && !holes(0x851f, 255));
+    assert!(!holes(0x21a, 255) && !holes(0x51d, 255));
     let tex = mat.texture.as_ref().unwrap();
     assert_eq!(tex.name, "hull.tga");
     assert_eq!(tex.embedded.as_deref(), Some(&b"TGA!"[..]));

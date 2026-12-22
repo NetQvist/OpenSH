@@ -217,11 +217,9 @@ impl ModelBuilder<'_> {
         } else {
             AlphaMode::Opaque
         };
-        // A cut-out whose texture keeps no alpha (the vegetation leaf textures: one alpha
-        // bit, clear everywhere, on a flat background colour) is cut out by that colour.
-        let base_texture = match (&alpha, base_texture) {
-            (AlphaMode::Mask(_), Some(t)) => Some(crate::textures::keyed_cut_out(&t)),
-            (_, t) => t,
+        let base_texture = match base_texture {
+            Some(t) if m.colour_keyed() => Some(crate::textures::keyed_cut_out(&t)),
+            t => t,
         };
         let asset = MaterialAsset {
             name: name.to_string(),
@@ -229,6 +227,7 @@ impl ModelBuilder<'_> {
             // An emblem picture (the packs' `cfg#E02` front emblems) is cut out by its
             // alpha too: GWX's shipped one is fully transparent.
             alpha,
+            two_sided: m.two_sided(),
             base_texture,
             light_map,
             clamp: m.uv_clamp(),

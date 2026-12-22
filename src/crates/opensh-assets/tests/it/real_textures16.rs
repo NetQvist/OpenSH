@@ -1,7 +1,7 @@
 //! 16-bit textures (`#[ignore]`; group `real_textures16`; `notes/formats/tga.md`, "Alpha
 //! bits"): every picture of 16-bit colours in a set, as a file or embedded in a model,
 //! decodes opaque (its alpha bit ignored), so none draws fully transparent; and the
-//! vegetation kit's 16-bit leaf textures on cut-out materials are still cut from their
+//! colour-keyed leaf textures of the vegetation and harbour kits are cut from their
 //! background colour (`opensh_assets::textures::colour_key`).
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_textures16 -- --ignored
@@ -17,6 +17,7 @@ use opensh_testkit::par_sets;
 
 /// The vegetation kit (`notes/formats/forests.md`).
 const KIT: &str = "data/Library/Vegetation_kit.dat";
+const HARBOUR_KIT: &str = "data/Library/Harbor_kit.dat";
 
 /// Per set: 16-bit pictures found, how many declare an alpha bit, and the ones that do not
 /// decode opaque (with a reason).
@@ -104,52 +105,38 @@ fn real_textures16_decode_opaque() {
     );
 }
 
-/// The kit's cut-out materials whose texture is a 16-bit picture are keyed: some pixels
-/// cut away (the background colour), some opaque. Stock has 25 such leaf, palm and bush
-/// textures (`notes/formats/forests.md`, "Leaf textures").
+/// The colour-keyed materials of the vegetation and harbour kits are cut-outs; every leaf
+/// picture (26 in stock, one of them of 24 bits, and the harbour's own trees) has its
+/// background cut away and its leaves left.
 #[test]
 #[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
-fn real_textures16_leaves_keyed() {
+fn real_textures16_keyed_materials_are_cut_out() {
     par_sets(|set, vfs| {
-        let bytes = vfs.read(KIT).expect("vegetation kit");
-        let sixteen: BTreeSet<String> = scene::embedded_textures(&bytes)
-            .expect("kit textures")
-            .into_iter()
-            .filter(|(_, t)| tga::Header::parse(t).is_ok_and(|h| h.sixteen_bit_colour()))
-            .map(|(n, _)| n.to_lowercase())
-            .collect();
         let mut cache = AssetCache::new();
-        let mut b = ModelBuilder::new(vfs, &mut cache);
-        b.add_file(KIT, Mat4::IDENTITY).expect("kit builds");
-        let model = b.finish();
-        let (mut keyed, mut whole) = (BTreeSet::new(), BTreeSet::new());
-        for m in &model.materials {
-            let (AlphaMode::Mask(_), Some(t)) = (&m.alpha, &m.base_texture) else {
-                continue;
-            };
-            let name = t.name.to_lowercase();
-            if !sixteen.contains(&name) {
-                continue;
+        for (kit, least) in [(KIT, 24), (HARBOUR_KIT, 3)] {
+            let mut b = ModelBuilder::new(vfs, &mut cache);
+            b.add_file(kit, Mat4::IDENTITY).expect("kit builds");
+            let model = b.finish();
+            let mut keyed = BTreeSet::new();
+            for m in model
+                .materials
+                .iter()
+                .filter(|m| m.texture_flags & 0x40 != 0)
+            {
+                let t = m.base_texture.as_ref().expect("a keyed picture");
+                assert!(matches!(m.alpha, AlphaMode::Mask(_)), "{set}: {}", t.name);
+                let clear = t.rgba.chunks_exact(4).filter(|p| p[3] == 0).count();
+                let share = clear * 100 / (t.rgba.len() / 4);
+                println!("{set}: {kit}: {} {share} %", t.name);
+                if clear > 0 {
+                    assert!((10..90).contains(&share), "{set}: {} {share} %", t.name);
+                    keyed.insert(t.name.to_lowercase());
+                } else {
+                    assert_eq!(kit, HARBOUR_KIT, "{set}: {} is a solid card", t.name);
+                }
             }
-            let cut = t.rgba.chunks_exact(4).any(|p| p[3] == 0);
-            let shown = t.rgba.chunks_exact(4).any(|p| p[3] == 255);
-            if cut && shown {
-                keyed.insert(name);
-            } else {
-                whole.insert(name);
-            }
+            println!("{set}: {kit}: {} keyed pictures", keyed.len());
+            assert!(keyed.len() >= least, "{set}: {kit}: {keyed:?}");
         }
-        println!(
-            "{set}: kit 16-bit pictures {}, keyed on cut-out materials {}, not keyed {whole:?}",
-            sixteen.len(),
-            keyed.len()
-        );
-        if set == "stock" {
-            assert_eq!(keyed.len(), 25, "{set}: keyed leaf textures");
-        }
-        assert!(
-            sixteen.is_empty() || !keyed.is_empty(),
-            "{set}: the kit's 16-bit leaves are keyed"
-        );
     });
 }

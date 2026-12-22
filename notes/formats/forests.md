@@ -38,9 +38,9 @@ in all three sets), and the 28 distinct targets of the six patches are root node
 15–22 m tall). Each mesh's lowest point is 0.6–1.6 m below its origin, so the origin is
 the tree's base (Likely). Sizes are the mesh's own extent, without node transforms.
 
-### Leaf textures (Confirmed bytes; cut-out rule Likely)
+### Leaf textures (Confirmed bytes; the key *reference*)
 The kit has 29 materials, all with embedded textures. The 26 leaf, palm, bush and branch
-materials carry the cut-out flags (`dat/records.md`, texture-flag bit 1); the two trunk
+materials carry the colour-key flag (`dat/records.md`, texture-flag bit 6); the two trunk
 materials (`wood`, `tronc`) do not. 25 of the 26 cut-out textures are 16-bit with one alpha
 bit declared, but the bit is **clear in every pixel** (and in the trunk textures too); one
 (a winter leaf texture) is 24-bit with no alpha. Each cut-out texture is a picture on a
@@ -49,25 +49,20 @@ its four corners (in 25 of 26, all four), an olive or grey-green near the leaves
 colour (blue-white for the winter ones). Neither trunk texture has such a background (top
 left colour 0–1 % of the pixels). Read by the stored alpha bit, every leaf pixel is
 transparent and the trees show bare trunks; read as opaque, they are coloured cards.
-**OpenSH's rule (Likely):** for a cut-out material whose texture's alpha carries nothing (a
-16-bit picture, decoded opaque with its alpha bit ignored, `tga.md`, "Alpha bits"; or an
-alpha the same in every pixel and under half, alpha 0–127: read by it, the whole surface is cut away), the background colour (the colour of most corners, at least two, covering at
-least 10 % of the pixels) is transparent and every other pixel opaque
-(`opensh-assets::textures::colour_key`, applied by the model material loading to every
-cut-out material). The game's own rule is Unknown; the summer trees drawn this
-way look like full trees (OpenSH headless still near the Brest narrows, 2026-12-17). The same textures are used by the harbour placements' trees, which get the
-same cut-out (headless still off Brest, bare trunks before and foliage after, 2026-12-18).
-Restricted to an even alpha under half (fulltest2, 2026-12-18): a survey of every cut-out
-material of the three sets found, besides the kit's 25, cut-out materials in the packs with
-evenly opaque textures (alpha 128–255) on flat corners that the key had cut: crew helmets,
-national emblems and eagles, aircraft gun and canopy atlases, a buoy, cable, glass, light
-and interior dial textures (between 11 % and the whole picture keyed). Read by their stored
-alpha they are drawn whole, so they are no longer keyed. The cost: the kit's one 24-bit
-winter leaf texture (evenly opaque, no alpha) is a coloured card again; the material flags
-of the 25 leaf materials are all `0x25a`, which no other keyed material has, but the flag
-bits' meaning is not known, so they are not used. The remaining keyed non-kit textures
-(GWX's emblem pictures and three glass textures, alpha 0–105) are keyed whole, as their
-stored alpha had already cut them away.
+**The rule (*reference*):** the pixels in the colour of the picture's first stored pixel (its
+bottom left; these pictures are stored from the bottom) are transparent, every other pixel
+keeps its alpha. That pixel holds the background in 25 of the 26. In one palm
+(`Palmier03`) a frond is painted over it, so by the rule alone that palm is a coloured card;
+its other three corners hold the background. The harbour kit's own four trees carry the flag
+together with bit 15. Its crane lattice and factory walls carry it too, but their first pixel
+is a stray colour (0.1 and 0.6 % of the picture): keyed, they only get pinholes, and the red
+and brown between the struts is paint.
+
+OpenSH (`opensh-assets::textures::colour_key`) takes the first pixel's colour where it covers
+at least 10 % of the picture, else the colour of at least two corners under the same
+condition, else draws the picture as stored (*ours* for the last two). Materials without the
+flag are never keyed: the packs' crew helmets, emblems, aircraft gun and canopy atlases,
+glass and dial textures have flat corners as well and none carries it.
 
 Scale (Likely): at the shared container's 10 m per unit (the scale every other `.dat`,
 including the harbour placements of the same kit's trees, uses) the temperate patches

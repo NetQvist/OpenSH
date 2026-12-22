@@ -89,18 +89,25 @@ Payload of 28 bytes = no texture (stock 167). If the next record is type 3, the 
 embedded; otherwise the name refers to an external file. For external files the size field
 usually does not match the file on disk.
 
-**Texture-flag bits** (stock, 1344 textured materials; all inferred from correlations):
+**Texture-flag bits** (counts: stock, 1344 textured materials; readings marked *reference*
+are the game's behaviour, the others inferred from correlations):
 
 | Bits | Correlation | Reading |
 |------|-------------|---------|
-| 2, 3, 4 | set in 1235 / 1342 / 1336 | Unknown (filtering/mip-like defaults) |
-| 0 | 197; texture has 8 alpha bits in 189/196 (vs 430/1135 without) | "texture has an alpha channel" (Likely) |
-| 1 | 141; with bit 15 clear (74 materials) the textures are trees, bushes, palms, chains, nets, crane lattices, scaffolding, propeller blur discs | **alpha cut-out** when bit 1 set and bit 15 clear (Likely; rendering this way gives correct trees/propeller discs and leaves ship hulls, turrets and boats solid) |
-| 15 | 759; the alpha channel of such textures is a continuous grey map (e.g. a battleship's hull atlas), not a mask | alpha is used as a gloss/specular mask, not transparency (Likely) |
-| 8–11 | a 4-bit field: 2 (1138, opaque), 5 (153), 9 (43), 8 (8), 7 (2); values 5/9/8/7 occur almost only with 8-bit-alpha textures | blend mode (Likely; exact modes Unknown) |
-| 5 | 39; never on materials whose faces use UVs outside 0…1 (0/39) | UV clamp (Likely) |
-| 6 | 63 | Unknown |
+| 0 | 197; texture has 8 alpha bits in 189/196 (vs 430/1135 without) | drawn **blended** by the texture's alpha; so is a material whose opacity is under 255 (*reference*) |
+| 1 | 141; trees, bushes, chains, nets, propeller blur discs, but also the small boats' and some merchants' whole atlases | **two-sided**: back faces are drawn (*reference*). By itself it cuts nothing out |
+| 2, 3, 4 | set in 1235 / 1342 / 1336 | 2 mipmaps, 3 linear filter (*reference*); 4 Unknown |
+| 5 | 39; never on materials whose faces use UVs outside 0…1 (0/39) | UV clamp (*reference*) |
+| 6 | 63; every leaf picture of the vegetation kit, the harbour's trees, cranes and factory walls, mine and net chains | **colour key and alpha test**: the pixels in the colour of the picture's first stored pixel are transparent, the others keep their alpha (*reference*) |
 | 7, 12–14 | never set | — |
+| 8–11 | a 4-bit field: 2 (1138), 5 (153), 9 (43), 8 (8), 7 (2); 5/9/8/7 occur almost only with 8-bit-alpha textures | the texture's pixel format (*reference*), so it tells only that the picture has an alpha |
+| 15 | 759; the alpha channel of such textures is a continuous grey map (e.g. a battleship's hull atlas), not a mask | the alpha is a gloss/specular mask (Likely) |
+
+A surface with neither bit 0, bit 6 nor a lowered opacity is **solid whatever its texture's
+alpha holds**: 30 stock materials (14 pictures) of small craft and merchants are two-sided and
+solid with 46–70 % of the picture's alpha under half. Cut out by that alpha they lose their
+rigging, stays and railings. What a hull atlas with bit 0 and bit 15 together looks like is
+not worked out.
 
 **External texture lookup** (Confirmed by resolution counts): names are bare file names
 (no folders), matched case-insensitively, in this order:
