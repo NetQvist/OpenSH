@@ -1382,7 +1382,7 @@ fn observed_flank_acceleration_surfaced() {
         ..Body::default()
     });
     s.sea = opensh_sim::sea::Sea::new(
-        opensh_ocean::SeaState::wind(SEAWAY_WIND, opensh_sim::sea::wind_direction(180.0)),
+        opensh_ocean::SeaState::wind(SEAWAY_WIND, opensh_sim::sea::wind_direction(0.0)),
         7,
         opensh_sim::sea::WaveConfig::default(),
     );

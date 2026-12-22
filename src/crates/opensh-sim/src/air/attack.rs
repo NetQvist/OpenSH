@@ -283,7 +283,7 @@ pub(crate) fn struck_hull(state: &SimState, point: DVec3) -> Option<UnitId> {
             return false;
         }
         let body = &state.bodies[id.index()];
-        if info.kind == UnitKind::Submarine && !SubmarineParams::surfaced(body) {
+        if info.kind == UnitKind::Submarine && !state.on_surface(id) {
             return false;
         }
         let (l, b) = state.class_of(id).length_beam();

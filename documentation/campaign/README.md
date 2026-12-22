@@ -1,6 +1,6 @@
 # Campaign world (`opensh-campaign`)
 
-The traffic a career patrol meets: convoys, independent merchants, patrols, task forces,
+The traffic a patrol and a single mission meet: convoys, independent merchants, patrols, task forces,
 harbour ships, land defences and minefields, read from the data's three campaign layer files.
 
 Crate: `src/crates/opensh-campaign` (layer 4, beside `opensh-sim`; it reuses the sim's

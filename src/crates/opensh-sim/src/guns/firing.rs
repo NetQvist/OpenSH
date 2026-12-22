@@ -48,10 +48,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         // A dived boat has no men at the guns, however she went under (nothing holds a
         // dive; the crews go below as she goes under, `crew`): the guns must be manned
         // again after surfacing.
-        if state.units[i].kind == UnitKind::Submarine
-            && !SubmarineParams::surfaced(&state.bodies[i])
-        {
+        if state.units[i].kind == UnitKind::Submarine && !state.on_surface(id) {
             state.guns.rows[i].manned = [false; 2];
+        }
+        if state.guns.rows[i].player {
+            drop_gone_targets(state, id);
         }
         // Nothing below changes the crew or the mounts' stations: the flak mounts' levels
         // are taken once for the unit.
@@ -690,21 +691,20 @@ pub(super) fn solution_from(
 /// Whether mount `m` of `id` can bear on `t` now: its pivot's bearing inside the limits of
 /// the mount ([`limits::MountLimits`]: the data's arc and windows, the shadow of her own
 /// structure) and an elevation there that strikes her ([`solution_from`],
-/// [`limits::MountLimits::lay_in`]). Mounts without limits bear on anything (their
-/// arc is tested where it always was).
+/// [`limits::MountLimits::lay_in`]). Mounts without limits bear on anything in their data
+/// arc.
 pub(super) fn bears(state: &SimState, id: UnitId, m: &Mount, t: UnitId) -> bool {
-    let Some(l) = &m.limits else { return true };
     let body = &state.bodies[id.index()];
     let tb = &state.bodies[t.index()];
     let from = mount_origin(body, m);
     let deg = (crate::air::flight::bearing(from, tb.position) - body.heading)
         .rem_euclid(std::f64::consts::TAU)
         .to_degrees();
-    if !in_arc(&m.gun, deg) {
-        return false;
-    }
-    l.lay_in(deg, solution_from(state, &m.gun, from, t))
-        .is_some()
+    in_arc(&m.gun, deg)
+        && m.limits.as_ref().is_none_or(|l| {
+            l.lay_in(deg, solution_from(state, &m.gun, from, t))
+                .is_some()
+        })
 }
 
 /// Trains and elevates a crew-laid mount one tick towards the solution (`relative`

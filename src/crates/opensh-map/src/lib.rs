@@ -318,6 +318,8 @@ pub struct MapState {
     contacts: ContactBook,
     /// The contact picked by a click on the navigation map (its info lines show).
     selected: Option<UnitId>,
+    /// The radio contact picked by a click (its group; its lines show while it stands).
+    selected_radio: Option<u64>,
     /// The map's identification of contacts: whether the class the player identified each as is her
     /// true class ([`MapState::set_identification`]; the sensor shapes).
     identified: std::collections::HashMap<UnitId, bool>,

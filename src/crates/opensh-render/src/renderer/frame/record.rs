@@ -287,8 +287,14 @@ impl Renderer {
             // Flood water in a room (`pass::room_water`): the room's own surfaces under it.
             self.room_water.record(device, encoder, &cx, stats);
         }
-        self.effects_pass
-            .record(device, encoder, &cx, particle_motion, stats);
+        self.effects_pass.record(
+            device,
+            encoder,
+            &cx,
+            self.exposure_pass.state(),
+            particle_motion,
+            stats,
+        );
         mark(encoder, 4);
         self.precip.record(device, encoder, &cx, reactive, stats);
         self.glare.record(device, encoder, &cx, stats);

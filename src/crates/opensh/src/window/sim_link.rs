@@ -418,7 +418,8 @@ impl Game {
                 .observe(&p.combat, p.snapshot.tick.seconds());
             self.scene.combat.on_events(&p.events, &p.snapshot);
             self.scene.combat_view = p.combat.clone();
-            if p.mission.is_some() {
+            if let Some(m) = &p.mission {
+                self.log_kills(m, &p.snapshot);
                 self.mission = p.mission.clone();
             }
             self.detected = p.player_detected;
@@ -486,7 +487,12 @@ impl Game {
         }
         self.leave_flooded_station();
         if let Some(b) = self.board.as_mut() {
-            let s = b.sync(&mut self.hud.orders, &mut self.hud.radio);
+            let messages = self.log.messages();
+            let words = |id: u32| messages.text(id).to_string();
+            let s = b.sync(&words, &mut self.hud.orders, &mut self.hud.radio);
+            for entry in s.new_log {
+                self.hud.captains_log.push(entry);
+            }
             self.hud.dirty |= s.changed;
             if let Some(snap) = self.link.interp.latest() {
                 let tick = snap.tick;
@@ -499,6 +505,27 @@ impl Game {
             if s.ended.is_some() {
                 self.patrol_end = s.ended;
             }
+        }
+        self.world_radio();
+    }
+
+    /// The radio lines of the campaign's world around a single mission: to the radio
+    /// messages page and the message log.
+    fn world_radio(&mut self) {
+        let (Some(radio), Some(snap)) = (self.radio.as_ref(), self.link.interp.latest()) else {
+            return;
+        };
+        let tick = snap.tick;
+        for (time, text) in radio.take_lines() {
+            let line = self.log.messages().line(tx::RADIO_LINE, &[&text]);
+            self.log.push(tick, line);
+            self.hud.radio.push(opensh_ui::hud::LogLine {
+                time,
+                role: "RA".to_string(),
+                text,
+                category: opensh_ui::hud::model::RadioCategory::Received,
+            });
+            self.hud.dirty = true;
         }
     }
 

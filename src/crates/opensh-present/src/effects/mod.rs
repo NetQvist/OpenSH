@@ -283,6 +283,9 @@ pub struct EffectsTracker {
     sites: std::collections::BTreeMap<u32, SiteDamage>,
     /// The player's boat and whether its diesels run ([`EffectsTracker::set_player_diesels`]).
     diesels: Option<(UnitId, bool)>,
+    /// The boat whose mark on the sea is switched off
+    /// ([`EffectsTracker::set_mark_hidden`]).
+    mark_hidden: Option<UnitId>,
     /// The boats' stream nodes' crossings ([`crate::hull_streams::StreamMemory`]; behind a
     /// lock: [`EffectsTracker::build`] takes `&self`).
     streams: StreamLock,
@@ -475,6 +478,8 @@ pub struct EffectsBuffers {
     pub streamed_hulls: Vec<Vec3>,
     /// The boats' hull bubble nodes (`Renderer::set_hull_bubbles`).
     pub bubbles: Vec<opensh_render::HullBubble>,
+    /// The marks on the sea over the dived boats (`Renderer::set_surface_marks`).
+    pub marks: Vec<opensh_render::SurfaceMark>,
 }
 
 /// A wake without its trail.
@@ -651,6 +656,12 @@ impl EffectsTracker {
     /// exhaust shows while surfaced. Other boats show it while surfaced and under way.
     pub fn set_player_diesels(&mut self, player: Option<(UnitId, bool)>) {
         self.diesels = player;
+    }
+
+    /// Switches the mark on the sea over boat `boat` off (`None`: every dived boat with a
+    /// mark in the data shows it).
+    pub fn set_mark_hidden(&mut self, boat: Option<UnitId>) {
+        self.mark_hidden = boat;
     }
 
     /// Reads the wake strips of the classes of `units` not read yet (a class whose first

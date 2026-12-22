@@ -90,20 +90,25 @@ sends nothing.
   (the grades are the lines' own comments, *data*; when they come is ours). Stock has none
   of these lines.
 - **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
-  the radio page's "Send Status Report"): sent surfaced with the radio aerial up ("Report
-  sent!", 4811; submerged or the aerial down "Could not send report!", 4812: *ours*, as the
-  grid request; `simulation/fittings.md`; either line goes to the radio page's sent list,
-  `board::sent_line`, and headquarters' answers to the received list). Headquarters answers
+  the radio page's "Send Status Report"): sent surfaced with the radio aerial up: the report
+  itself, then "Report sent!" (4811). The report (`career::sea_log::status_report`) is the
+  heading (4170), the date, the boat and her grid (4171), the torpedoes aboard, tubes, reserves
+  and outside stores (4172), then, each only when there are any, the tankers (4173: classes of
+  `UnitType` 101), the cargo ships (4174: the other merchants) and the warships sunk (4175) and
+  the tonnage (4176); submarines sunk have no line. Submerged or with the aerial down:
+  "Could not send report!" (4812: *ours*, as the grid request; `simulation/fittings.md`).
+  These lines go to the radio page's sent list (`board::sent_line`), headquarters' answers to
+  the received list. Headquarters answers
   it exactly once, late
   (`hq::StatusReplies`, `hq::status_reply_delay`): from 10 minutes after the report a check
   every 91 s of game time answers with 6 in 100, the first check at 60 minutes or later
   always (*reference*; the checks' phase against the report is ours): the first possible
   answer at about 10.6 minutes, half within about 27 minutes, about 1 in 8 at the hour. At
   most one report per two hours is answered; a report inside that time (or while an answer
-  waits) gets none; the pending answer is saved with the patrol. The line is chosen when the
-  answer comes:
-  - Stock: "Be more aggressive!" (4197) while the patrol has sunk no enemy tonnage, "Keep
-    up the good work!" (4198) with tonnage.
+  waits) gets none; the pending answer is saved with the patrol.
+  - Stock (`hq::StockAnswer`, chosen as the report is sent, *reference*): "Return to base!"
+    (4199) with no torpedo left aboard, whatever was sunk; else "Be more aggressive!" (4197)
+    while the patrol has sunk no enemy tonnage, "Keep up the good work!" (4198) with tonnage.
   - The packs (`hq::status_answer_kind`, one seeded decision; the odds *reference*): 1 in
     16 "Error in transmission! Repeat last message!" (4836). In trouble (the hull integrity
     below `[HQ REPLIES] HullTrouble` or the fuel below `FuelTrouble`, both 0.5 / 0.25,
@@ -130,6 +135,6 @@ sends nothing.
 - **Report contacts** (`NearestContact`, stock; the world's): the nearest contact report
   heard that still stands (the data's decay times of important and opportunity radio
   contacts, `Contacts.cfg`), from the boat: "Nearest radio contact at bearing BBB, range
-  R.R Km!" (4809, true bearing; the reported position, not moved on: *ours*), else "No
+  R.R Km!" (4809, bearing off the bow; the reported position, not moved on: *ours*), else "No
   radio messages received!" (4810). The reports heard are not saved: a loaded patrol has
   heard none.

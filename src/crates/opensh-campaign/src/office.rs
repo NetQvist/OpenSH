@@ -7,9 +7,10 @@
 //! The observer (2026-12-13): getting home, the orders and transfers come first; renown pays
 //! for everything; boats are offered by date and flotilla, and a new boat restarts the fit.
 
-use crate::career::{Career, CareerData, LogEvent};
+use crate::career::{Career, CareerData, LogEvent, class_of};
 use crate::flotilla::{Flotilla, year_month_of};
-use crate::refit::{Item, Offer, Refusal};
+use crate::refit::{Item, Offer, Refusal, StockKey, TorpedoStock};
+use crate::rng::{Purpose, Roll};
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
 
 /// Why a transfer request is refused (never for
@@ -128,22 +129,32 @@ impl CareerData {
     }
 
     /// Buys an item (`refit::Catalogue::buy` after the flotilla check). A new boat also
-    /// gets a crew trimmed to its maximum and the recruits of its type.
+    /// gets her own name ([`CareerData::new_hull`]) and, of another type, the recruits of that
+    /// type. When the days in the yard move the departure into another month, or the boat is of
+    /// another type, the orders, the base and the flotilla follow
+    /// ([`CareerData::follow_date`]).
     pub fn buy(&self, career: &mut Career, item: Item) -> Result<f64, Refusal> {
         self.flotilla_check(career, item)?;
         let old_type = career.boat.0;
+        let month = year_month_of(career.date);
         let price = self
             .catalogue
             .buy(career, &self.rules, Some(&self.basic), item)?;
         if let Item::Boat(b) = item {
+            if let Some(name) = self.new_hull(career) {
+                career.hull = name;
+            }
             // The crew moves with the captain; places of another boat type are cleared.
             if b.0 != old_type {
                 for m in &mut career.barracks.men {
                     m.compartment = 6;
                 }
-                career
-                    .barracks
-                    .refresh_recruits(&self.rosters, b.0, career.seed ^ 0xB0A7);
+                career.barracks.refresh_recruits(
+                    &self.rosters,
+                    &self.crew,
+                    b.0,
+                    career.seed ^ 0xB0A7,
+                );
             }
             if career.barracks.men.is_empty() {
                 if let Some(t) = self.rules.boats.get(b.0) {
@@ -153,7 +164,72 @@ impl CareerData {
                 career.sync_crew_count();
             }
         }
+        if career.boat.0 != old_type || year_month_of(career.date) != month {
+            self.follow_date(career);
+        }
         Ok(price)
+    }
+
+    /// The name of the boat the captain has just bought: one of the boats of her class in
+    /// service on his date (*data*: `boat_classes`' `Name`, `DOC`, `DOD`), another than his
+    /// last boat's, drawn with the career's seed; `None` when there is none (he then keeps the
+    /// name; *reference*).
+    fn new_hull(&self, career: &Career) -> Option<String> {
+        let class = class_of(&career.boat_name);
+        let (y, m, d, ..) = career.date.ymd_hm();
+        let date = u32::try_from(y).ok()? * 10_000 + m * 100 + d;
+        let names: Vec<&str> = self
+            .boat_classes
+            .iter()
+            .filter(|c| c.class_name.eq_ignore_ascii_case(&class))
+            .flat_map(|c| c.hulls_on(date))
+            .map(|h| h.name.trim())
+            .filter(|n| !n.is_empty() && *n != career.hull)
+            .collect();
+        let ids = [
+            career.patrols.len() as u64,
+            career.boat.0 as u64,
+            career.boat.1 as u64,
+        ];
+        let roll = Roll::new(career.seed, Purpose::Hull, &ids);
+        let i = roll.u64(0) as usize % names.len().max(1);
+        names.get(i).map(ToString::to_string)
+    }
+
+    /// The next patrol's orders for the career's date after it moved: grid and base of the
+    /// month she now leaves in, from another flotilla when the captain's own is disbanded by
+    /// then (string 57), and that month's torpedoes on sale.
+    fn follow_date(&self, career: &mut Career) {
+        let number = career.patrols.len() as u32 + 1;
+        if let Some(o) = self.orders_for(career, number, career.date) {
+            career.orders = Some(o);
+        }
+        if let Some(to) = self.disbanded_to(career) {
+            self.move_to(career, to);
+        }
+        self.restock(career);
+    }
+
+    /// Draws the torpedoes the flotilla has for sale ([`Career::stock`]) unless they are
+    /// already drawn for this stay, flotilla and month (*reference*: when; the supply row is
+    /// the year block's, `Flotilla::block_at`).
+    pub fn restock(&self, career: &mut Career) {
+        let Some(f) = self.flotillas.get(career.flotilla) else {
+            return;
+        };
+        let key = StockKey {
+            patrols: career.patrols.len() as u32,
+            flotilla: career.flotilla,
+            month: year_month_of(career.date),
+        };
+        if career.stock.drawn == Some(key) {
+            return;
+        }
+        let supply = f
+            .entries
+            .get(f.block_at(career.date))
+            .map_or(&[][..], |e| &e.torpedoes);
+        career.stock = TorpedoStock::draw(key, supply, career.seed);
     }
 
     /// The flotillas the captain may ask to join: every other flotilla active four weeks
@@ -265,14 +341,12 @@ impl CareerData {
         career.flotilla = to;
         career.flotilla_string = f.string;
         career.flotilla_since = career.date;
-        if let Some(e) = f.entry_at(year_month_of(career.date)) {
-            career.supply = e.torpedoes.clone();
-        }
         career.log(LogEvent::Transferred { flotilla: f.string });
         let number = career.patrols.len() as u32 + 1;
         if let Some(o) = self.orders_for(career, number, career.date) {
             career.orders = Some(o);
         }
+        self.restock(career);
     }
 
     /// The orders of patrol `number` leaving at `start` for the career's flotilla and boat.
@@ -308,236 +382,4 @@ impl CareerData {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::career::PatrolTracker;
-    use crate::career::tests::data;
-    use crate::radio::RadioSchedule;
-
-    /// The fixture with a second flotilla like the first.
-    fn two_flotillas() -> crate::career::CareerData {
-        let mut d = data();
-        let mut f = d.flotillas.flotillas[0].clone();
-        f.index = 1;
-        f.string += 1;
-        d.flotillas.flotillas.push(f);
-        d
-    }
-
-    /// A career of `d` that has finished one patrol (so only the other tests can refuse).
-    fn with_a_patrol(d: &crate::career::CareerData) -> Career {
-        let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        let o = c.orders.clone().unwrap();
-        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
-        d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
-        c
-    }
-
-    #[test]
-    fn transfers_ask_for_no_renown_and_no_boat_type_only_the_list() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 1;
-        let c = with_a_patrol(&d);
-        assert_eq!(d.transfer_targets(&c), vec![1]);
-        assert_eq!(d.check_transfer(&c, 1), Ok(()));
-        assert_eq!(d.check_transfer(&c, 0), Err(TransferRefusal::NotPossible));
-        // No renown test: the new flotilla's entry starts a richer captain.
-        let mut rich = d.clone();
-        for e in &mut rich.flotillas.flotillas[1].entries {
-            e.renown = c.renown + 1.0;
-        }
-        assert_eq!(rich.check_transfer(&c, 1), Ok(()));
-        // No boat test: a flotilla without the captain's boat type still takes him.
-        let mut other = d.clone();
-        for e in &mut other.flotillas.flotillas[1].entries {
-            e.boat.0 = 7;
-        }
-        assert_eq!(other.check_transfer(&c, 1), Ok(()));
-        // Not on the list: not founded four weeks ahead.
-        let mut later = d;
-        for b in &mut later.flotillas.flotillas[1].bases {
-            b.from += 1200;
-            b.to += 1200;
-        }
-        assert_eq!(
-            later.check_transfer(&c, 1),
-            Err(TransferRefusal::NotPossible)
-        );
-        assert!(later.transfer_targets(&c).is_empty());
-    }
-
-    #[test]
-    fn a_transfer_needs_a_patrol_and_stops_three_weeks_before_the_war_ends() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 0;
-        d.rules.months_in_flotilla = 0;
-        let c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        let no_patrol = Err(TransferRefusal::NoPatrol);
-        assert_eq!(d.check_transfer(&c, 1), no_patrol);
-        assert_eq!(TransferRefusal::NoPatrol.string(), 1776);
-        // The war-end cut: 19 April 1945 is the first refused day, 18 April the last allowed.
-        let mut late = with_a_patrol(&d);
-        for (day, ok) in [(18, true), (19, false)] {
-            late.date = CampaignTime::from_ymd_hm(1945, 4, day, 12, 0).unwrap();
-            let want = if ok {
-                Ok(())
-            } else {
-                Err(TransferRefusal::WarOver)
-            };
-            // The flotillas of the fixture end earlier: widen them to the cut.
-            for f in &mut d.flotillas.flotillas {
-                for b in &mut f.bases {
-                    b.to = year_month_of(late.date) + 3;
-                }
-            }
-            assert_eq!(d.check_transfer(&late, 1), want, "April {day}");
-        }
-        assert_eq!(TransferRefusal::WarOver.string(), 1949);
-    }
-
-    #[test]
-    fn the_top_rank_and_the_swords_transfer_at_once_but_not_near_the_war_end() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 9;
-        d.rules.months_in_flotilla = 99;
-        let mut c = with_a_patrol(&d);
-        assert!(matches!(
-            d.check_transfer(&c, 1),
-            Err(TransferRefusal::TooSoon { .. })
-        ));
-        c.rank = crate::career::TOP_RANK;
-        assert_eq!(d.check_transfer(&c, 1), Ok(()));
-        c.rank = 0;
-        c.decorations.push(crate::awards::Decoration {
-            index: crate::awards::SWORDS,
-            at: c.date,
-        });
-        assert_eq!(d.check_transfer(&c, 1), Ok(()));
-        c.decorations.clear();
-        // The first patrol is still asked for only in the "other tests"; with none, the
-        // top rank passes.
-        let mut fresh = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        fresh.rank = crate::career::TOP_RANK;
-        assert_eq!(d.check_transfer(&fresh, 1), Ok(()));
-    }
-
-    /// The top rank reached by renown is the saved top rank: the waiting period is skipped.
-    #[test]
-    fn the_top_rank_reached_by_renown_transfers_at_once() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 9;
-        d.rules.months_in_flotilla = 99;
-        let mut c = with_a_patrol(&d);
-        c.renown_earned = d.rules.rank_levels[3] + 1.0;
-        c.renown = 0.0;
-        c.test_rank(&d.rules);
-        assert_eq!(c.rank, crate::career::TOP_RANK);
-        assert!(c.may_always_transfer());
-        assert_eq!(d.check_transfer(&c, 1), Ok(()));
-    }
-
-    #[test]
-    fn a_transfer_moves_the_calendar_by_transfer_flotilla_days() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 1;
-        d.rules.transfer_flotilla = 5.0;
-        let mut c = with_a_patrol(&d);
-        let before = (c.date, c.planned);
-        assert_eq!(d.request_transfer(&mut c, 1), Ok(()));
-        assert_eq!(c.date.minutes_since(before.0), 5 * 1440);
-        assert_eq!(c.planned.minutes_since(before.1), 5 * 1440);
-        assert_eq!(c.orders.as_ref().map(|o| o.start), Some(c.date));
-    }
-
-    #[test]
-    fn transfers_wait_for_patrols_or_months() {
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 2;
-        d.rules.months_in_flotilla = 2;
-        let mut c = with_a_patrol(&d);
-        let too_soon = Err(TransferRefusal::TooSoon {
-            patrols: 2,
-            months: 2,
-        });
-        assert_eq!(d.check_transfer(&c, 1), too_soon);
-        assert_eq!(
-            TransferRefusal::TooSoon {
-                patrols: 2,
-                months: 2
-            }
-            .string(),
-            92
-        );
-        // Months: 2 x 31 days from the first patrol in the flotilla.
-        let first = c.patrols[0].start;
-        let mut waited = c.clone();
-        waited.date = first.plus_minutes(61.0 * 1440.0);
-        assert_eq!(d.check_transfer(&waited, 1), too_soon);
-        waited.date = first.plus_minutes(62.0 * 1440.0);
-        assert_eq!(d.check_transfer(&waited, 1), Ok(()));
-        // Patrols: the second one is enough.
-        let o = c.orders.clone().unwrap();
-        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
-        d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
-        assert_eq!(d.request_transfer(&mut c, 1), Ok(()));
-        assert_eq!(c.flotilla, 1);
-        assert!(
-            c.log
-                .iter()
-                .any(|e| matches!(e.event, LogEvent::Transferred { .. }))
-        );
-        // Both counts restart.
-        assert_eq!(
-            d.service(&c),
-            Service {
-                patrols: 0,
-                days: 0
-            }
-        );
-        assert_eq!(d.check_transfer(&c, 0), too_soon);
-        // The further awards (badge, clasp, cross) are no Swords.
-        assert!(!c.decorations.is_empty() && !c.may_always_transfer());
-    }
-
-    #[test]
-    fn a_flotilla_file_ending_before_the_date_keeps_the_career_where_it_is() {
-        // Both flotillas' last base period ends in September 1944 (the fixture's).
-        let mut d = two_flotillas();
-        d.rules.patrols_in_flotilla = 1;
-        let mut c = with_a_patrol(&d);
-        c.date = CampaignTime::from_ymd_hm(1945, 2, 1, 6, 0).unwrap();
-        // No flotilla is active: nothing to transfer to (the page lists the current one
-        // alone), a request is refused, and the career is not moved.
-        assert!(d.transfer_targets(&c).is_empty());
-        assert_eq!(d.check_transfer(&c, 1), Err(TransferRefusal::NotPossible));
-        assert_eq!(d.disbanded_to(&c), None);
-        // A patrol ending after the last period: the flotilla, its nearest base and a grid
-        // still give the next orders.
-        let o = d
-            .orders_for(&c, 2, c.date)
-            .expect("orders after the last period");
-        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
-        d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
-        assert_eq!((c.flotilla, c.ended.is_none()), (0, true));
-        let next = c.orders.as_ref().expect("next orders");
-        assert_eq!(next.base_name, "Away");
-        assert!(!next.grid.is_empty());
-        assert!(d.transfer_targets(&c).is_empty());
-    }
-
-    #[test]
-    fn boats_by_flotilla() {
-        let d = data();
-        let c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        let types = d.flotilla_types(&c);
-        assert!(types.contains(&c.boat.0));
-        assert!(d.flotilla_check(&c, Item::Boat((7, 0))).is_err());
-        assert_eq!(TransferRefusal::NotPossible.string(), 92);
-        assert_eq!(TransferRefusal::NoCareer.string(), 92);
-        let soon = TransferRefusal::TooSoon {
-            patrols: 3,
-            months: 6,
-        };
-        assert_eq!(soon.string(), 92);
-    }
-}
+mod tests;

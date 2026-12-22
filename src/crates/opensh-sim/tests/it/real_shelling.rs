@@ -572,3 +572,47 @@ fn real_shelling_player_gun_stock() {
         }
     }
 }
+
+/// A resupply fills the guns the boat carries, not the ones her class's year row lists: a
+/// VIIC of 1941 (one 2 cm by her class) with her boat type's 1944 guns, a heavy flak gun on
+/// `S01` among them, gets back exactly the rounds she sailed with.
+#[test]
+#[ignore]
+fn real_shelling_a_resupply_restocks_the_fitted_guns() {
+    use opensh_formats::ini::{Comments, Ini};
+    use opensh_sim::fit::{BoatFit, GunPos, class_boat};
+    use opensh_sim::guns::fitted;
+    let rounds = |s: &SimState, boat| -> Vec<(String, Vec<u32>)> {
+        let mounts = s.guns.mounts(boat).iter();
+        mounts
+            .map(|m| (m.gun.name.clone(), m.ammo.clone()))
+            .collect()
+    };
+    for (label, vfs) in data_sets() {
+        let mut s = mission::slice_scenario(&vfs, 1).expect("slice").state;
+        let boat = s.player().expect("player");
+        let text = vfs
+            .read(opensh_sim::weapons::load::BASIC_CFG)
+            .expect("basic");
+        let basic = Ini::parse(&text, Comments::Inline);
+        let class = s.class_of(boat).name.clone();
+        let kind = class_boat(&basic, &class).expect("boat type");
+        let fit = (1943..=1945)
+            .filter_map(|year| BoatFit::year_default(&basic, kind, year))
+            .find(|f| f.guns.contains_key(&GunPos::S01))
+            .expect("a late fit with a heavy flak gun");
+        assert_eq!(
+            fitted::fit_player(&mut s, boat, &basic, &fit),
+            fit.guns.len()
+        );
+        s.fit = Some(fit);
+        let sailed = rounds(&s, boat);
+        println!("{label}: {class} {sailed:?}");
+        assert!(
+            sailed.iter().all(|(_, n)| n.iter().sum::<u32>() > 0),
+            "{label}: every fitted gun has rounds"
+        );
+        opensh_sim::supplies::rearm_guns(&vfs, &mut s, boat, mission::SLICE_DATE);
+        assert_eq!(rounds(&s, boat), sailed, "{label}");
+    }
+}

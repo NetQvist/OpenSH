@@ -113,18 +113,17 @@ pub fn peak_wavenumber(peak_period: Option<f64>) -> f64 {
 }
 
 /// The direction the wind blows towards for a mission `WindHeading` (compass degrees), as a
-/// world `(x, z)` unit vector (`x` east, `z` south). Whether the files' heading is
-/// where the wind comes from or where it goes is not known; it is taken as the
-/// direction of travel, the wave model's convention. The game's renderer uses the same
-/// mapping (it must, or the hulls ride other waves than the drawn ones).
+/// world `(x, z)` unit vector (`x` east, `z` south). The heading is where the wind comes
+/// from, as the weather report says it (the data's German line 4128), so sea, clouds, rain
+/// and smoke run the other way. The game's renderer uses the same mapping (it must, or the
+/// hulls ride other waves than the drawn ones).
 pub fn wind_direction(heading_deg: f64) -> DVec2 {
-    let b = heading_deg.to_radians();
-    DVec2::new(b.sin(), -b.cos())
+    -opensh_core::angle::heading_xz(heading_deg.to_radians())
 }
 
 /// The sea state for a mission's weather: the observed wind sea (`SeaState::observed`: the
 /// original's young, steep sea, `documentation/ocean.md` "Spectrum") at `U₁₀` = `WindSpeed`
-/// (m/s; negative or non-finite values become calm), blowing towards [`wind_direction`] of
+/// (m/s; negative or non-finite values become calm), blowing along [`wind_direction`] of
 /// `WindHeading`.
 pub fn sea_state(weather: &Weather) -> SeaState {
     let speed = if weather.wind_speed.is_finite() {
@@ -330,11 +329,12 @@ mod tests {
     }
 
     #[test]
-    fn wind_towards_heading() {
+    fn the_wind_comes_from_its_heading() {
+        // From the east: it blows west; from the north: south (+z).
         let east = wind_direction(90.0);
-        assert!((east.x - 1.0).abs() < 1e-12 && east.y.abs() < 1e-12);
+        assert!((east.x + 1.0).abs() < 1e-12 && east.y.abs() < 1e-12);
         let north = wind_direction(0.0);
-        assert!((north.y + 1.0).abs() < 1e-12);
+        assert!((north.y - 1.0).abs() < 1e-12);
     }
 
     #[test]

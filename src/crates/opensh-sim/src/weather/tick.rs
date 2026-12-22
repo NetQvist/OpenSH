@@ -33,6 +33,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         Some(_) => None,
         None => return,
     };
+    let look = state
+        .weather
+        .as_ref()
+        .is_some_and(|w| w.port_near.is_none())
+        || tick
+            .0
+            .is_multiple_of(PORT_CHECK_S * u64::from(TICKS_PER_SECOND));
+    let port = look.then(|| port_near_boat(state));
     let Some(w) = state.weather.as_mut() else {
         return;
     };
@@ -98,6 +106,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         w.forced.remove(0);
         w.retarget(levels, tick, events);
+        w.forced_target = true;
     }
     if let Some(next) = w.next_change
         && tick >= next
@@ -108,6 +117,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         w.walk.first_cut = 0;
         w.last_change = Some(tick);
         w.next_change = None;
+    }
+    if let Some(near) = port {
+        w.port_near = Some(near);
+    }
+    // Near a port the wind aimed at is held, and stays there until the next change.
+    if w.port_near == Some(true) && w.rules.changes() && !w.forced_target {
+        w.target.wind_speed = w.target.wind_speed.min(PORT_WIND);
     }
     if !second {
         return;
@@ -123,11 +139,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         Some(h) => w.now = h.conditions(),
         None => {
             let target = w.target_conditions();
-            w.now.advance_at(
-                &target,
-                dt,
-                rule.wind_rates.unwrap_or((WIND_RATE, HEADING_RATE)),
-            );
+            w.now.advance(&target, dt, &rule.rates);
         }
     }
     let here = w.here();
@@ -182,6 +194,16 @@ fn change_now(
     }
     w.walk = walk;
     w.retarget(levels, tick, events);
+    w.forced_target = false;
+}
+
+/// True if a port or settlement stands near the player's boat
+/// (`crate::seabed::SeabedSource::port_near`).
+fn port_near_boat(state: &SimState) -> bool {
+    state.player().is_some_and(|p| {
+        let at = state.bodies[p.index()].position;
+        state.seabed.port_near(at.x, at.z)
+    })
 }
 
 /// The day of the year (as [`season_share`] counts it) and the latitude (degrees, + north)
@@ -253,7 +275,7 @@ pub fn wind_speed(state: &SimState) -> Option<f64> {
         .or_else(|| state.sea.sea_state().map(|s| s.wind.speed))
 }
 
-/// The world `(x, z)` direction a heading in degrees blows towards (`sea::wind_direction`).
+/// The wind as a world `(x, z)` vector (m/s), the way it blows (`sea::wind_direction`).
 pub fn wind_vector(c: &Conditions) -> DVec2 {
     sea::wind_direction(c.wind_heading_deg) * c.wind_speed
 }

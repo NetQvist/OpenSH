@@ -327,12 +327,19 @@ impl Mount {
 
     /// Changes the round in the breech to `kind`: one reload cycle before the first round
     /// of the new kind (the observer, 2026-12-12, from play); nothing if it is already that
-    /// kind or nothing is loaded yet.
+    /// kind or nothing is loaded yet. A further change while one is under way starts that
+    /// cycle again instead of adding another.
     fn change_ammo(&mut self, kind: AmmoKind) {
         match self.loaded_kind {
             Some(k) if k != kind => {
-                self.cooldown = self.cooldown.max(0.0) + self.reload_cycle();
+                let cycle = self.reload_cycle();
+                self.cooldown = if self.clock.changing {
+                    self.cooldown.max(cycle)
+                } else {
+                    self.cooldown.max(0.0) + cycle
+                };
                 self.clock.reloading = true;
+                self.clock.changing = true;
                 self.in_clip = self.gun.clip.max(1);
                 self.volley_left = self.gun.clip.clamp(1, VOLLEY_MAX);
                 self.loaded_kind = Some(kind);

@@ -55,6 +55,8 @@ impl Game {
             }
             GameOp::Request { request, order } => self.patrol_request(request, &order),
             GameOp::OfficerSolution => self.officer_solution(),
+            GameOp::TorpedoTarget(order) => self.torpedo_target(order),
+            GameOp::GunTarget(order) => self.gun_target(order),
             GameOp::MapTool(tool) => {
                 let out = self.map.press_tool(tool);
                 self.apply_map(out);
@@ -115,6 +117,9 @@ impl Game {
         {
             let r = opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
             self.log.report(snap.tick, r);
+            self.hud
+                .sounds
+                .push(opensh_gamesound::interface::ECHO_SOUNDER);
             self.hud.dirty = true;
         }
     }
@@ -210,6 +215,68 @@ impl Game {
             self.attack_action(AttackAction::Lock);
             self.attack_action(AttackAction::Send);
         }
+    }
+
+    /// The weapons officer locks the TDC on the target he finds; with assisted targeting
+    /// his estimate goes to the TDC with it.
+    fn torpedo_target(&mut self, order: opensh_hud::officer_targets::TargetOrder) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let range = self.scene.combat_view.crew.torpedo_recommended;
+        let found = opensh_hud::officer_targets::torpedo_target(&snap, order, range);
+        self.target_answer(order, found.is_some());
+        let Some(target) = found else {
+            return;
+        };
+        let pick = opensh_hud::tdc_panel::TargetPick::Unit(target);
+        self.attack_action_on(AttackAction::Lock, pick);
+        let assisted = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| !p.realism.manual_targeting);
+        if assisted {
+            self.attack_action_on(AttackAction::Send, pick);
+        }
+    }
+
+    /// The watch officer gives the deck gun the target he finds.
+    fn gun_target(&mut self, order: opensh_hud::officer_targets::TargetOrder) {
+        use opensh_sim::guns::{GunCommand, GunStation};
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let combat = &self.scene.combat_view;
+        let found = opensh_hud::officer_targets::gun_target(
+            &snap,
+            order,
+            combat.crew.deck_recommended,
+            &combat.stations,
+        );
+        self.target_answer(order, found.is_some());
+        if let (Some(target), Some(me)) = (found, self.link.player_id()) {
+            self.link.order(
+                me,
+                opensh_sim::Command::Guns(GunCommand::Target {
+                    station: GunStation::Deck,
+                    target: Some(target),
+                }),
+            );
+        }
+    }
+
+    fn target_answer(&mut self, order: opensh_hud::officer_targets::TargetOrder, found: bool) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let id = if found {
+            order.answer()
+        } else {
+            order.none_found()
+        };
+        let line = self.log.messages().text(id).to_string();
+        self.log.push(snap.tick, line);
+        self.hud.dirty = true;
     }
 
     fn gramophone(&mut self, order: opensh_gamesound::gramophone::GramophoneOrder) {
@@ -320,7 +387,15 @@ impl Game {
                 R::ContactReport | R::StatusReport | R::WeatherReport | R::NearestContact => true,
             }
         });
-        // No career patrol: no radio contact can have been heard (stock's 4810).
+        // A single mission in the campaign's world hears radio contacts too.
+        if request == R::NearestContact
+            && let Some(r) = self.radio.as_ref()
+        {
+            r.request(request);
+            self.hud.dirty = true;
+            return;
+        }
+        // No campaign around the boat: no radio contact can have been heard (stock's 4810).
         if request == R::NearestContact
             && !offered
             && let Some(snap) = self.link.latest()
@@ -406,13 +481,14 @@ fn weather_summary(snap: &Snapshot) -> Option<opensh_gamesound::speech::Report> 
 }
 
 /// The watch officer's nearest visual contact (the data's `Report_nearest_visual_contact`):
-/// the nearest ship or boat the boat holds in sight, its true bearing and range (rounded as
-/// the set's officers round them, `ReportRules::round_range`); none while dived (the watch
+/// the nearest ship or boat the boat holds in sight, its bearing off the bow and range (rounded
+/// as the set's officers round them, `ReportRules::round_range`); none while dived (the watch
 /// is below; the packs' documents: on the surface) or with nothing in sight.
 pub(super) fn nearest_visual(
     snap: &Snapshot,
     rules: &opensh_gamesound::events::ReportRules,
 ) -> opensh_gamesound::speech::Report {
+    use opensh_gamesound::speech::{off_bow, whole_degrees};
     let surfaced = snap.player.as_ref().is_some_and(|p| p.surfaced);
     let seen = snap
         .contacts
@@ -425,7 +501,7 @@ pub(super) fn nearest_visual(
         .filter(|_| surfaced);
     opensh_gamesound::speech::Report::NearestVisual(seen.map(|c| {
         (
-            opensh_gamesound::speech::whole_degrees(c.bearing),
+            whole_degrees(off_bow(snap, c.bearing)),
             rules.round_range(c.range),
         )
     }))
@@ -484,9 +560,13 @@ mod tests {
             nearest_visual(&snap, &ReportRules::default()),
             Report::NearestVisual(Some((90, 2_345)))
         );
-        if let Some(p) = snap.player.as_mut() {
-            p.surfaced = false;
-        }
+        // Off the bow of a boat on another course.
+        snap.units[0].heading = std::f64::consts::PI;
+        assert_eq!(
+            nearest_visual(&snap, &ReportRules::default()),
+            Report::NearestVisual(Some((270, 2_345)))
+        );
+        snap.player.as_mut().unwrap().surfaced = false;
         assert_eq!(nearest_visual(&snap, &rules), Report::NearestVisual(None));
     }
 }

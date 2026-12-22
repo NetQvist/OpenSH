@@ -13,6 +13,7 @@ use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, UnitKind, step};
 use opensh_vfs::Vfs;
 
+use crate::campaign::mission_world;
 use crate::combat::{CombatTracker, CombatView};
 use crate::controls::{Action, FireControl, FireSpec, Instruments, to_commands};
 use crate::effects::EffectsTracker;
@@ -232,11 +233,17 @@ pub fn load_from_args(
             patrol: Some(patrol),
         });
     }
-    let scenario = load_scenario(vfs, args.mission.as_deref(), args.builtin(), args.seed)?;
+    let mut scenario = load_scenario(vfs, args.mission.as_deref(), args.builtin(), args.seed)?;
+    let patrol = match args.mission.as_deref() {
+        Some(path) if mission_world::has_world(path) => {
+            mission_world::attach(vfs, &mut scenario, args.seed, rules.world.clone())?
+        }
+        _ => None,
+    };
     Ok(Loaded {
         scenario,
         own_weather: args.mission.is_some(),
-        patrol: None,
+        patrol,
     })
 }
 
@@ -248,7 +255,7 @@ pub struct Loaded {
     /// The scenario's own weather applies (missions and patrols; the built-in ones use
     /// the slice's).
     pub own_weather: bool,
-    /// The campaign traffic streamer of a patrol.
+    /// The campaign traffic streamer of a patrol or a single mission.
     pub patrol: Option<crate::campaign::PatrolStreamer>,
 }
 
@@ -313,7 +320,7 @@ pub struct Session {
     pub ships: SinkTracker,
     /// Hits on the hulls, for their damage marks (`crate::hull_marks`).
     pub marks: crate::hull_marks::MarkTracker,
-    /// Campaign traffic streaming (a patrol), run after every tick.
+    /// Campaign traffic streaming (a patrol, a single mission), run after every tick.
     pub patrol: Option<crate::campaign::PatrolStreamer>,
     /// The periscope a headless run's start station looks through, kept up
     /// ([`Session::raise_station_scope`]): raised at the start when the boat may have it up,
@@ -351,9 +358,9 @@ impl Session {
             state.detail.set_force_full(true);
         }
         Ok(Self {
+            fire: FireControl::of_player(&state),
             state,
             info,
-            fire: FireControl::default(),
             log: EventLog::default(),
             events: Vec::new(),
             weather: scenario.weather,

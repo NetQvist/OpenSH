@@ -75,9 +75,7 @@ impl CareerRun {
                 // first base within 25 km (the patrol is completed); else Return to base below 100
                 // % realism, "Abandon Career" at 100 %. The patrol is booked in full either way;
                 // only the completed-patrol items need the dock.
-                let afloat = player.is_some_and(|p| {
-                    opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
-                });
+                let afloat = player.is_some_and(|p| state.on_surface(p));
                 if !afloat {
                     return false;
                 }
@@ -100,13 +98,30 @@ impl CareerRun {
                     let line = self.texts.text(REPORT_FAILED);
                     self.radio(t, sent_line(line));
                 } else {
+                    let torpedoes = player.map_or(0, |p| state.weapons.torpedoes_aboard(p));
+                    if let Some(p) = player {
+                        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+                        let pos = origin.offset(state.bodies[p.index()].position);
+                        let report = sea_log::status_report(
+                            &|id: u32| self.texts.text(id),
+                            t,
+                            self.career.boat(),
+                            pos.wrapped().to_geo(),
+                            torpedoes,
+                            &self.tracker.kills,
+                        );
+                        self.radio(t, sent_line(report));
+                    }
                     let line = self.texts.text(REPORT_SENT);
                     self.radio(t, sent_line(line));
                     sent = true;
                     // One answer, late (from 10 minutes, by the hour; one report answered
-                    // per two hours): `hq::StatusReplies`, chosen when due (`kills.rs`).
+                    // per two hours): `hq::StatusReplies`; stock's is fixed now, the packs'
+                    // chosen when due (`kills.rs`).
                     let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
-                    self.status_replies.sent(t, seed);
+                    let tonnage = kills::enemy_tonnage_sunk(&self.tracker.kills);
+                    let stock = opensh_campaign::career::hq::StockAnswer::of(torpedoes, tonnage);
+                    self.status_replies.sent(t, seed, stock);
                 }
             }
             PatrolRequest::WeatherReport => {

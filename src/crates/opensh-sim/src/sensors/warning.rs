@@ -10,11 +10,9 @@ use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::SURFACED_MAX_DEPTH;
 use super::library::{ElectronicSet, ElectronicsLibrary};
 use crate::air::RadarSet;
 use crate::event::{SimEvent, SimEventKind};
-use crate::sensors::acoustic::hostile;
 use crate::state::{ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -438,10 +436,7 @@ fn aerial_height(
     set: &ElectronicSet,
     set_on_snorkel: bool,
 ) -> Option<f64> {
-    let body = &state.bodies[id.index()];
-    let h = if state.units[id.index()].kind != UnitKind::Submarine
-        || body.depth() <= SURFACED_MAX_DEPTH
-    {
+    let h = if state.units[id.index()].kind != UnitKind::Submarine || state.on_surface(id) {
         AERIAL_HEIGHT
     } else if set_on_snorkel && state.physics.snorkelling(id) {
         SNORKEL_AERIAL_HEIGHT
@@ -511,7 +506,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// A receiver's ear for one scan ([`hear`]).
 struct Ear<'a> {
     id: UnitId,
-    side: crate::state::Side,
     from: DVec3,
     aerial: f64,
     max_range: f64,
@@ -544,7 +538,6 @@ fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<Si
     let aerial = aerial_height(state, id, set, set_on_snorkel);
     let mut health = state.damage.equipment_health(id, RECEIVER_SLOT);
     health *= crate::crew::radio_set_factor(state, id, family.uses_crew);
-    let side = state.units[i].side;
     let from = state.bodies[i].position;
     let row = &mut state.sensors.warning.rows[i];
     row.working = row.on && alive && aerial.is_some() && health > 0.0;
@@ -563,7 +556,6 @@ fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<Si
         let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
         let ear = Ear {
             id,
-            side,
             from,
             aerial,
             max_range,
@@ -571,7 +563,9 @@ fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<Si
             bands,
             family: &family,
         };
-        let strongest = hear(&state.units, &ear, all, &mut row.signals, tick);
+        let (units, offenders) = (&state.units, &state.asw.offenders);
+        let foe = |u| crate::asw::hostile_by(units, offenders, tick, id, u);
+        let strongest = hear(foe, &ear, all, &mut row.signals, tick);
         report(row, id, strongest, tick, events);
     }
     let keep = family.decay.max(period);
@@ -581,7 +575,7 @@ fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<Si
 /// [`receiver`]'s scan: the hostile radars in reach join or refresh the signals; the
 /// strongest heard (0..1).
 fn hear(
-    units: &[crate::state::UnitInfo],
+    foe: impl Fn(UnitId) -> bool,
     ear: &Ear,
     all: &[Emitter],
     signals: &mut Vec<Signal>,
@@ -589,7 +583,7 @@ fn hear(
 ) -> f64 {
     let mut strongest: f64 = 0.0;
     for e in all {
-        if e.unit == ear.id || !hostile(ear.side, units[e.unit.index()].side) {
+        if e.unit == ear.id || !foe(e.unit) {
             continue;
         }
         let d = e.position - ear.from;

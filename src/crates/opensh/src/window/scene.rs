@@ -134,6 +134,8 @@ pub(crate) struct SceneInput<'a> {
     /// The main view shows the outside world: no room and no opaque full-screen page
     /// over it (the event camera's inset shows it too, [`Scene3d::world_seen`]).
     pub(crate) world_shown: bool,
+    /// The mark on the sea over the player's dived boat is switched off (Ctrl+NumPad Del).
+    pub(crate) mark_hidden: bool,
 }
 
 /// What [`Scene3d::build`] leaves for [`Scene3d::compose`] besides its own instances.
@@ -235,6 +237,7 @@ impl Scene3d {
         renderer.set_hull_water(None);
         renderer.set_hull_streams(&[], &[]);
         renderer.set_hull_bubbles(&[]);
+        renderer.set_surface_marks(&[]);
         renderer.set_terrain(None);
         renderer.reset_exposure();
         renderer.set_overlay(None);

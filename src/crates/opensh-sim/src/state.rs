@@ -136,6 +136,9 @@ pub struct UnitInfo {
     pub kind: UnitKind,
     /// Side.
     pub side: Side,
+    /// Its country (the file's `Origin`), whose side of the day it takes ([`crate::sides`]);
+    /// `None`: it keeps the side it was spawned with.
+    pub country: Option<std::sync::Arc<str>>,
     /// Its class.
     pub class: ClassId,
     /// The player's own boat.
@@ -280,6 +283,9 @@ pub struct SimState {
     /// The mission script (objectives, triggers, events) of a scenario loaded from a
     /// mission file; `None` for built-in scenarios and campaign patrols.
     pub mission: Option<Box<crate::mission::script::MissionScript>>,
+    /// The countries' sides over the scenario's dates ([`crate::sides`]), set by the mission
+    /// loader and for a campaign patrol; `None`: every unit keeps its side.
+    pub sides: Option<crate::sides::DatedSides>,
     /// Fuel, compressed air and the air aboard (`supplies`).
     pub supplies: crate::supplies::SuppliesState,
     /// The player's boat fit (`fit`): set by the game for a career patrol (the career's
@@ -449,6 +455,32 @@ impl SimState {
             Some(fit) if unit.is_some_and(|u| u.player) => fit.has(crate::fit::Slot::Snorkel),
             _ => !unit.is_some_and(|u| u.snorkel_dated_out),
         }
+    }
+
+    /// Whether the boat `id` is up: at her surfaced trim
+    /// ([`physics::SubmarineParams::surfaced`]), or riding low on her flood water: ordered to
+    /// the surface with her main ballast empty, her keel above the line her diesels run to
+    /// ([`physics::SubmarineParams::engines_line`]). Her crew, guns, air, sensors and the
+    /// ports go by this; the physics by the trim alone. False for other units.
+    pub fn on_surface(&self, id: UnitId) -> bool {
+        let Some(info) = self.units.get(id.index()) else {
+            return false;
+        };
+        if info.kind != UnitKind::Submarine {
+            return false;
+        }
+        let body = &self.bodies[id.index()];
+        if physics::SubmarineParams::surfaced(body) {
+            return true;
+        }
+        let ClassParams::Submarine(p) = &self.class_of(id).params else {
+            return false;
+        };
+        info.alive
+            && p.keel_depth(body) <= p.engines_line()
+            && p.depths.surfaces(self.physics.answered(id).ordered_depth)
+            && self.physics.main_flooded(id) <= 0.0
+            && self.damage.flooding(id) > 0.0
     }
 
     /// The player's boat, if any: the first unit flagged `player`. Cached: a change of the
@@ -687,6 +719,7 @@ impl SimState {
             name: name.into(),
             kind,
             side,
+            country: None,
             class,
             player,
             alive: true,

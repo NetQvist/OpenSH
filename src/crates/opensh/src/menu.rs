@@ -27,6 +27,7 @@ use opensh_ui::state::Key;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_vfs::Vfs;
 
+use crate::campaign::mission_world;
 use crate::profile::SetRules;
 use crate::session::{Loaded, load_scenario_as};
 
@@ -47,10 +48,10 @@ pub fn realism_model(vfs: &Vfs) -> RealismModel {
     }
 }
 
-/// An academy course's date (year, month, day), every course, training or exam
-/// (`documentation/open-values/audio-ui-campaign/ui-screens.md`): it sets the clock and the boat's
-/// dated fit (the Type VII family's 1939 fit; which variant of the family is A?).
-pub const ACADEMY_DATE: (i32, u32, u32) = (1939, 9, 1);
+/// The year of the boat's dated fit in every academy course, training or exam
+/// (`documentation/game/front-end.md`; the Type VII family's 1939 fit; which variant of the
+/// family is A?). The clock is the course's mission's own.
+const ACADEMY_FIT_YEAR: i32 = 1939;
 /// The boat family every academy course sets (a Type VII class name for the layout) and the
 /// roster tier it loads, `crew_config_VII_1.cfg` (`documentation/game/front-end.md`).
 const ACADEMY_CREW_FAMILY: &str = "Type VII";
@@ -58,8 +59,14 @@ const ACADEMY_CREW_FAMILY: &str = "Type VII";
 const ACADEMY_CREW_TIER: u8 = 1;
 
 /// The scenario a menu launch starts: the mission file with the chosen boat in place of
-/// the mission's (`session::load_scenario_as`) and the chosen realism switches.
-pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loaded> {
+/// the mission's (`session::load_scenario_as`) and the chosen realism switches; a single
+/// mission sails in the campaign's world (`campaign::mission_world`).
+pub fn load_launch(
+    vfs: &Vfs,
+    rules: &SetRules,
+    launch: &MissionLaunch,
+    seed: u64,
+) -> Result<Loaded> {
     if let Some(b) = &launch.boat {
         tracing::info!("mission {}: boat {} chosen", launch.mission.name, b.label());
     }
@@ -73,8 +80,8 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
-    // An academy course, training or exam: the course's guns and the date, 1 September
-    // 1939 at a random hour and minute.
+    // An academy course, training or exam: its own crew, fit, guns and torpedoes. The date
+    // and time stay the mission file's (*reference*).
     if let Some(course) = launch.course {
         // Every course sets the boat family to the Type VII and loads the crew from the first
         // tier's Type VII roster, `data/Cfg/crew_config_VII_1.cfg`, named directly: not the
@@ -95,30 +102,22 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {
             let basic =
                 opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
-            opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, ACADEMY_DATE.0);
+            opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, ACADEMY_FIT_YEAR);
         }
         let (deck, flak) = opensh_ui::screens::academy::AcademyFit::of_course(course).guns();
         opensh_sim::mission::retain_player_guns(&mut scenario.state, deck, flak);
         if !opensh_ui::screens::academy::course_has_torpedoes(course) {
             opensh_sim::mission::remove_player_torpedoes(&mut scenario.state);
         }
-        let mix = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (seed >> 31);
-        let minute_of_day = (mix >> 20) % (24 * 60);
-        opensh_sim::mission::set_start_clock(
-            &mut scenario,
-            (
-                ACADEMY_DATE.0,
-                ACADEMY_DATE.1,
-                ACADEMY_DATE.2,
-                (minute_of_day / 60) as u32,
-                (minute_of_day % 60) as u32,
-            ),
-        );
     }
+    let patrol = match launch.course.is_none() && mission_world::has_world(&launch.mission.path) {
+        true => mission_world::attach(vfs, &mut scenario, seed, rules.world.clone())?,
+        false => None,
+    };
     Ok(Loaded {
         scenario,
         own_weather: true,
-        patrol: None,
+        patrol,
     })
 }
 
@@ -440,7 +439,7 @@ impl Launch {
         seed: u64,
     ) -> Result<Loaded> {
         match self {
-            Launch::Mission(l) => load_launch(vfs, l, seed),
+            Launch::Mission(l) => load_launch(vfs, rules, l, seed),
             Launch::Career(l) => load_career(vfs, rules, careers_dir, l, seed),
             Launch::Saved(path, _) => crate::saves::load(vfs, rules, careers_dir, path),
             Launch::Replay(path, _) => {

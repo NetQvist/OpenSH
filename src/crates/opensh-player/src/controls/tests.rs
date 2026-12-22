@@ -72,6 +72,60 @@ fn tdc_fire_sends_settings_bearing_then_fire() {
         !at(&p).contains(&Command::Tdc(TdcCommand::Bearing(1.0))),
         "lock aims"
     );
+    // The optic input off: the bearing set by hand stands.
+    let mut by_hand = view(None);
+    by_hand.tdc.optic_input = false;
+    p.tdc = Some(by_hand);
+    let c = at(&p);
+    assert_eq!(c.last(), Some(&Command::Tdc(TdcCommand::Fire)));
+    assert!(
+        !c.iter()
+            .any(|c| matches!(c, Command::Tdc(TdcCommand::Bearing(_)))),
+        "set by hand"
+    );
+}
+
+/// The torpedo settings start as the TDC of the player's boat stands (its depth dial from
+/// the carried torpedoes), so the fire key changes none of its dials.
+#[test]
+fn the_fire_settings_start_as_the_tdc_stands() {
+    use opensh_sim::physics::SubmarineParams;
+    use opensh_sim::state::{ClassParams, UnitClass};
+    use opensh_sim::tdc::Tdc;
+    let start = FireControl::default();
+    let tdc = Tdc::default();
+    assert_eq!(
+        (start.tube, start.depth, start.speed),
+        (tdc.tube, tdc.depth, tdc.speed_setting)
+    );
+    let mut state = SimState::new(1);
+    assert_eq!(FireControl::of_player(&state), start, "no boat yet");
+    let class = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let boat = state.spawn(
+        "boat",
+        opensh_sim::UnitKind::Submarine,
+        opensh_sim::Side::Axis,
+        class,
+        true,
+        opensh_sim::Body::default(),
+    );
+    state.tdc.set_start_depth(boat, 6.0);
+    let mut events = Vec::new();
+    let orders = [TdcCommand::Tube(2), TdcCommand::SpeedSetting(1)].map(|c| opensh_sim::Order {
+        unit: boat,
+        command: Command::Tdc(c),
+    });
+    opensh_sim::step(&mut state, &orders, &mut events);
+    let set = FireControl {
+        tube: 2,
+        depth: 6.0,
+        speed: 1,
+    };
+    assert_eq!(FireControl::of_player(&state), set);
 }
 
 #[test]
@@ -112,7 +166,7 @@ fn relative_orders_use_the_instruments() {
         Some(Command::Fire {
             tube: 0,
             course: 1.0,
-            depth: 3.0,
+            depth: opensh_sim::tdc::DEFAULT_DEPTH,
             speed_setting: 0
         })
     );

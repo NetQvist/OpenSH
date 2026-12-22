@@ -11,8 +11,18 @@ pub(super) fn cargo_key(path: &str, cargo: &str) -> String {
     format!("{path}#cargo={cargo}")
 }
 
-/// The model slot key `key` of a unit fitted for `date` (`YYYYMMDD`), when that is not
-/// the world's date: a slot per model and date, as the `.eqp` picks by date.
+/// The first day of the stretch of `days` (`opensh_assets::unit::equipment_days`, ascending)
+/// that `date` lies in, 0 before them all: units fitted on two days of one stretch carry the
+/// same equipment and share a model.
+pub(super) fn fit_day(days: &[u32], date: u32) -> u32 {
+    match days.partition_point(|&d| d <= date) {
+        0 => 0,
+        n => days[n - 1],
+    }
+}
+
+/// The model slot key `key` of a unit fitted for `date` (`YYYYMMDD`; its [`fit_day`]), when
+/// that is not the world's: a slot per model and fit, as the `.eqp` picks by date.
 pub(super) fn date_key(key: &str, date: u32) -> String {
     format!("{key}#date={date}")
 }

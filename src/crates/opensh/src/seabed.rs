@@ -18,12 +18,14 @@ use opensh_core::coords::WorldPos;
 use opensh_sim::SimState;
 use opensh_sim::seabed::SeabedSource;
 use opensh_world::TerrainDatabase;
+use opensh_world::locations::{Locations, PortCells};
 
 use crate::land::LandData;
 
 /// The floor from the world relief, in the mission frame of `origin`.
 pub struct WorldSeabed {
     ground: Mutex<TerrainGround>,
+    ports: PortCells,
     origin: WorldPos,
 }
 
@@ -36,10 +38,12 @@ impl std::fmt::Debug for WorldSeabed {
 }
 
 impl WorldSeabed {
-    /// The floor of `db` around a mission whose frame starts at `origin`.
-    pub fn new(db: Arc<TerrainDatabase>, origin: WorldPos) -> Self {
+    /// The floor of `db` around a mission whose frame starts at `origin`, with the data's
+    /// ports and settlements.
+    pub fn new(db: Arc<TerrainDatabase>, locations: &Locations, origin: WorldPos) -> Self {
         Self {
             ground: Mutex::new(TerrainGround::new(db)),
+            ports: PortCells::new(locations),
             origin,
         }
     }
@@ -53,6 +57,10 @@ impl SeabedSource for WorldSeabed {
         let height = ground.height(w.0.x, w.0.z);
         height.is_finite().then_some(-height)
     }
+
+    fn port_near(&self, x: f64, z: f64) -> bool {
+        self.ports.near(self.origin.offset(DVec3::new(x, 0.0, z)))
+    }
 }
 
 /// Gives the simulation the world's sea floor and the harbours' quays and piers
@@ -62,6 +70,7 @@ pub fn install(state: &mut SimState, land: Option<&Arc<LandData>>) {
         return;
     };
     let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
-    state.set_seabed(Some(Arc::new(WorldSeabed::new(data.db.clone(), origin))));
+    let floor = WorldSeabed::new(data.db.clone(), &data.locations, origin);
+    state.set_seabed(Some(Arc::new(floor)));
     crate::quays::install(state, data);
 }

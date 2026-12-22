@@ -71,7 +71,6 @@ use opensh_vfs::Vfs;
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::{AmmoKind, GunLibrary, GunParams, GunRole};
-use crate::physics::SubmarineParams;
 use crate::rng::{Stream, unit_random};
 use crate::state::{Side, SimState, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
@@ -278,6 +277,9 @@ pub struct LandSiteSpec {
     pub class: String,
     /// Side.
     pub side: Side,
+    /// Country (`Origin`), whose side of the day it takes ([`crate::sides`]); `None`: it
+    /// keeps `side`.
+    pub country: Option<String>,
     /// Mission-frame position (metres; `y` ignored).
     pub position: DVec3,
     /// Heading: compass radians (the layer unit's `Heading`, *data*).
@@ -302,6 +304,9 @@ pub struct LandSite {
     pub kind: SiteKind,
     /// Side.
     pub side: Side,
+    /// Country, whose side of the day it takes ([`crate::sides`]); `None`: it keeps `side`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
     /// Mission-frame position of the guns (metres).
     pub position: DVec3,
     /// Heading of the model: compass radians (the layer's `Heading`, *data*).
@@ -361,6 +366,7 @@ impl Default for LandSite {
             class: String::new(),
             kind: SiteKind::Battery,
             side: Side::Neutral,
+            country: None,
             position: DVec3::ZERO,
             heading: 0.0,
             skill: 0.0,

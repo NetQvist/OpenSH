@@ -220,7 +220,6 @@ pub(super) fn radar_sweep(state: &mut SimState, id: UnitId) {
         return;
     };
     let me = state.bodies[i].position;
-    let side = state.units[i].side;
     let aerial = me.y.max(1.0);
     let family = state.sensors.radar.family;
     // The weather's clutter at the aircraft (`sensors::clutter`) and the sea under it.
@@ -237,7 +236,7 @@ pub(super) fn radar_sweep(state: &mut SimState, id: UnitId) {
         let info = &state.units[t.index()];
         if !info.alive
             || !matches!(info.kind, UnitKind::Submarine | UnitKind::Ship)
-            || !hostile(side, info.side)
+            || !hostile_units(state, id, t)
         {
             continue;
         }
@@ -298,7 +297,7 @@ pub(super) fn report_boats(state: &mut SimState, id: UnitId) {
         .ids()
         .filter(|&t| {
             let u = &state.units[t.index()];
-            u.alive && u.kind == UnitKind::Submarine && hostile(side, u.side)
+            u.alive && u.kind == UnitKind::Submarine && hostile_units(state, id, t)
         })
         .filter(|&t| holds(state, id, t))
         .map(|t| {
@@ -340,7 +339,7 @@ pub(super) fn announce(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
     use crate::sensors::radar::{EnemyRadarLook, enemy_echo, enemy_rate};
 
     /// A surfaced boat (Axis) at the origin and a patrol aircraft (Allies) `range` m north

@@ -19,6 +19,29 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
         .filter(|t| t.is_finite())
 }
 
+/// Gives the mission script the tonnage and renown of the state's classes it does not know
+/// yet, up to the last one that is no torpedo: at the load, and of the ones that join later
+/// (the campaign's traffic around a mission, a save's). A torpedo fired in play brings a
+/// class without figures, so the list is the same before and after a load. Nothing without
+/// a script.
+pub(crate) fn script_class_figures(vfs: &Vfs, catalog: &UnitCatalog, state: &mut SimState) {
+    let Some(script) = state.mission.as_mut() else {
+        return;
+    };
+    let torpedo = |c: &UnitClass| matches!(c.params, ClassParams::Torpedo(_));
+    let known = state.classes.iter().rposition(|c| !torpedo(c));
+    let classes = &state.classes[..known.map_or(0, |last| last + 1)];
+    for c in classes.iter().skip(script.class_tonnage.len()) {
+        script
+            .class_tonnage
+            .push(class_displacement(vfs, catalog, &c.name));
+    }
+    for c in classes.iter().skip(script.class_renown.len()) {
+        let renown = class_cfg_number(vfs, catalog, &c.name, "RenownAwarded");
+        script.class_renown.push(renown.unwrap_or(0.0));
+    }
+}
+
 /// The loading steps after spawning, shared by every scenario: the realism switches of
 /// the data's `[Normal]` preset (`realism::RealismSettings`; stock values if the file is
 /// missing), sensor and depth-charge fits for `date` (`YYYYMMDD`, `asw::equip`) and the
@@ -107,19 +130,6 @@ pub fn remove_player_torpedoes(state: &mut SimState) {
     let players: Vec<UnitId> = state.players().collect();
     for id in players {
         state.weapons.remove_torpedoes(id);
-    }
-}
-
-/// Sets a scenario's start to the local clock time `local` (year, month, day, hour, minute)
-/// of its origin's time zone and restarts the daylight clock on it (a naval academy
-/// course starts on 1 September 1939 at a random hour and minute;
-/// `documentation/game/front-end.md`). The equipment dated by the mission's own date stays as
-/// loaded.
-pub fn set_start_clock(scenario: &mut Scenario, local: (i32, u32, u32, u32, u32)) {
-    let t = (local.0, local.1, local.2, local.3, local.4, 0);
-    scenario.start_utc = super::load::shift_hours(t, -scenario.clock_offset_h);
-    if let Some(clock) = scenario.state.sensors.sky {
-        scenario.state.sensors.sky = sky_clock(scenario.start_utc, clock.origin, &scenario.weather);
     }
 }
 

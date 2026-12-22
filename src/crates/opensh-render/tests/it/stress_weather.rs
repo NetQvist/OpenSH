@@ -254,7 +254,7 @@ fn stress_weather_data_layers_cost() {
         width: 1024,
         height: 1024,
         pixels: (0..1024 * 1024)
-            .flat_map(|i: u32| [255, 255, 255, ((i * 2_654_435_761) >> 26) as u8])
+            .flat_map(|i: u32| [255, 255, 255, (i.wrapping_mul(2_654_435_761) >> 26) as u8])
             .collect(),
         color_space: ColorSpace::Srgb,
     };

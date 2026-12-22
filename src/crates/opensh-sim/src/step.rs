@@ -42,6 +42,8 @@ pub fn step_probed<P: StepProbe>(
     let first = events.len();
     // Flags changed on `units` between ticks are seen from here on.
     state.refresh_player();
+    // A new day may bring a country into the war or out of it.
+    crate::sides::update(state);
     // The weather first: the light, the sea and the sensors read it.
     crate::weather::update(state, events);
     probe.after("weather");

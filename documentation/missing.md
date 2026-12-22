@@ -95,6 +95,9 @@ Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S
   duration and the AI boats' tactics are ours; the air sessions' launches per day are to be
   measured again under their scoring rule; the packs' wolfpack rules use numbers of our own. All
   to check in play. M; `opensh-campaign`, `opensh-sim`. Open.
+- **Single missions in the campaign's world** (`simulation/missions.md`, "The world around a
+  single mission"): the missions whose targets are the campaign's to be played through in each
+  set; multiplayer battles still keep to their own file. S; `opensh`. Open.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
   grouping thresholds are open; whether finishing a plot with a point other than the
   boat selected starts following. S–M; `opensh-map`, `opensh`. Open.
@@ -146,8 +149,7 @@ teaching overlays.
 - Interface and content: the optional mods have OpenSH's "Mod options" page
   (`game/front-end.md`) but no data of their own in our data set (no mod folders, no
   selector data): the catalogue comes from the profile, the folders from the player's
-  install; the launcher's other settings (Commander tool) are not offered; some naval-grid
-  squares guessed.
+  install; the launcher's other settings (Commander tool) are not offered.
 
 ## Open questions
 Gathered from the open items above; to be checked in play, then settled here.

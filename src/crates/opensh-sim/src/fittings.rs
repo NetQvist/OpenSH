@@ -507,7 +507,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         return;
     }
     if let Command::Fitting { fitting, up } = order.command {
-        let surfaced = SubmarineParams::surfaced(&state.bodies[i]);
+        let surfaced = state.on_surface(order.unit);
         let tick = state.tick;
         let unit = order.unit;
         if up && fitting.needs_surface() && !surfaced {

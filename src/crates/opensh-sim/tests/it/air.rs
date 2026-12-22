@@ -250,6 +250,43 @@ fn flak_damages_or_downs_an_attacking_aircraft() {
     assert!(damaged > 0);
 }
 
+/// An aircraft looks with the visual record its own `.sns` links, as ships do: with a 16 km
+/// record it can see a boat 8.5 km off, beyond the shared `AI_Visual` set's 8 km, which holds
+/// only for one without a record of its own. Its reach (the map's circle, and what keeps the
+/// pair in play) goes with it.
+#[test]
+fn an_aircraft_sees_with_its_own_visual_record() {
+    use opensh_sim::asw::AswFit;
+    use opensh_sim::asw::data::{AiEye, EyeFit};
+    let look = |eye: EyeFit| {
+        let mut w = World::new(4, 8500.0, 500.0, 400_000.0);
+        w.state.sensors.visual.ai_range = 8000.0;
+        w.state.sensors.visual.aircraft_range = 8000.0;
+        let fit = AswFit {
+            eye,
+            ..AswFit::default()
+        };
+        opensh_sim::asw::set_fit(&mut w.state, w.plane, fit);
+        // The pair held 8.5 km apart for a few rounds (the first may be a slow one, 13 s).
+        for _ in 0..400 {
+            w.state.bodies[w.plane.index()].position = DVec3::new(0.0, 500.0, -8500.0);
+            w.state.bodies[w.boat.index()].position = DVec3::ZERO;
+            step(&mut w.state, &[], &mut w.events);
+        }
+        (
+            opensh_sim::sensors::sensor_ranges(&w.state, w.plane).visual,
+            w.state.sensors.time_to_detect(w.plane, w.boat),
+        )
+    };
+    let (reach, time) = look(EyeFit::Own(AiEye {
+        band: (0.0, 16_000.0),
+        ..AiEye::default_eyes()
+    }));
+    assert_eq!(reach, 16_000.0);
+    assert!(time.is_some(), "the boat is within its own record");
+    assert_eq!(look(EyeFit::Config), (8000.0, None));
+}
+
 #[test]
 fn aircraft_returns_and_lands_when_fuel_runs_low() {
     // 60 km radius of action: little time on patrol, then home.

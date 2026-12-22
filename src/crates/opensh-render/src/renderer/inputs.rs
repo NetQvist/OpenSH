@@ -170,6 +170,29 @@ impl Renderer {
         self.hull_water.bubbles.extend_from_slice(bubbles);
     }
 
+    /// Sets the marks over dived boats of every following frame (call every frame, empty to
+    /// clear; `documentation/rendering/effects/surface-mark.md`). Drawn with a sea once
+    /// [`Self::set_surface_mark_picture`] gave their picture, whatever the effects settings:
+    /// they are an aid, not a weather or battle effect.
+    pub fn set_surface_marks(&mut self, marks: &[crate::SurfaceMark]) {
+        self.hull_water.marks.clear();
+        self.hull_water.marks.extend_from_slice(marks);
+    }
+
+    /// Sets the picture of the marks over dived boats (its top towards the bow), kept until
+    /// changed; `None`: no mark is drawn.
+    pub fn set_surface_mark_picture(&mut self, picture: Option<&crate::TextureData>) {
+        self.hull_water.mark_picture = picture.is_some();
+        if let Some(t) = picture {
+            let pixels = crate::effects::sprites::sprite_from_picture(t.width, t.height, &t.pixels);
+            self.effects_pass.set_sprite(
+                &self.ctx.queue,
+                crate::effects::sprites::MARK_LAYER,
+                Some(&pixels),
+            );
+        }
+    }
+
     /// Sets (or with `None` clears) interior mode for every following frame
     /// (`documentation/rendering/interiors.md`, "Interiors"; build the frame with
     /// [`crate::InteriorView::prepare`]). While set, frames draw only the instances: no

@@ -54,7 +54,6 @@
 90100=Mission failed
 ; Campaign radio and orders (90200-90299)
 90200=%s (%s ships)
-90201=(%s ships)
 90202=grid %s
 90203=%s. Operate against it.
 90204=Intercept the convoy reported in grid %s

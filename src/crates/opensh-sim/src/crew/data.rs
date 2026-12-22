@@ -466,7 +466,8 @@ impl RosterEntry {
     /// - The gun crews (`NrComp` 9 deck gun, 10 flak) start in the bow quarters, in port and
     ///   at sea, surfaced or submerged: the damage page shows the deck casing and
     ///   the flak empty at the start of a mission at sea (surfaced VIIC) and the barracks
-    ///   page shows them in the bow quarters in port; the guns are manned by order.
+    ///   page shows them in the bow quarters in port; the guns are manned by order. (On the
+    ///   bridge while its watch is short: [`start_compartments`].)
     /// - Another compartment the boat lacks (the stern torpedo room of the II and XXI): the
     ///   quarters of his roster slot (67-82 bow, 83-98 stern), else not aboard (the II's
     ///   stern-torpedo-slot men are not shown).
@@ -490,6 +491,32 @@ impl RosterEntry {
         };
         layout.has(fallback).then_some(fallback)
     }
+}
+
+/// Where each man of a roster starts on a boat of `layout`: [`RosterEntry::start_compartment`],
+/// but gun crews first fill the bridge's empty places, so that the watch is whole (the first
+/// Type II roster has three men for its four places: its flak gunner stands on the bridge).
+pub fn start_compartments(
+    entries: &[RosterEntry],
+    layout: &BoatLayout,
+) -> Vec<Option<Compartment>> {
+    let at = |e: &RosterEntry| Compartment::from_id(e.compartment);
+    let watch = entries
+        .iter()
+        .filter(|e| at(e) == Some(Compartment::Bridge))
+        .filter(|e| e.member.crew_type != CrewType::Officer)
+        .count();
+    let mut free = (layout.places(Compartment::Bridge) as usize).saturating_sub(watch);
+    entries
+        .iter()
+        .map(|e| {
+            if free > 0 && at(e).is_some_and(|c| c.is_gun()) {
+                free -= 1;
+                return Some(Compartment::Bridge);
+            }
+            e.start_compartment(layout)
+        })
+        .collect()
 }
 
 /// Reads the named `[CREW_MEMBER_n]` slots of a roster in slot order (empty `Name=` slots
@@ -657,8 +684,9 @@ fn load_crew_with(
         .read(&path)
         .map_err(|e| DataError::NotFound(format!("{path}: {e}")))?;
     let mut roster = parse_roster(&Ini::parse(&bytes, Comments::Inline), &rules);
-    for e in &mut roster {
-        e.compartment = e.start_compartment(&layout).map_or(-1, |c| c.id() as i64);
+    let places = start_compartments(&roster, &layout);
+    for (e, place) in roster.iter_mut().zip(places) {
+        e.compartment = place.map_or(-1, |c| c.id() as i64);
     }
     if roster.is_empty() {
         return Err(DataError::Invalid {
@@ -753,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn start_compartments() {
+    fn start_compartment_of_a_man() {
         let rules = CrewRules::from_ini(&ini(""));
         let entry = |slot: u32, comp: i64| {
             let mut member = CrewMember::new("A", CrewType::Sailor, 0, &rules.rank(0));
@@ -778,6 +806,33 @@ mod tests {
         assert_eq!(at(entry(17, 9), &vii), Some(Compartment::BowQuarters));
         assert_eq!(at(entry(20, 0), &ii), Some(Compartment::Bridge));
         assert_eq!(at(entry(5, -1), &ii), None);
+    }
+
+    #[test]
+    fn gun_crews_complete_the_watch_first() {
+        let rules = CrewRules::from_ini(&ini(""));
+        let entry = |crew_type, slot: u32, comp: i64| {
+            let mut member = CrewMember::new("A", crew_type, 0, &rules.rank(0));
+            member.roster_slot = slot;
+            RosterEntry {
+                member,
+                compartment: comp,
+            }
+        };
+        let boat = BoatLayout::full(1);
+        assert_eq!(boat.places(Compartment::Bridge), 4);
+        let starts = |watch: u32| {
+            let mut men = vec![entry(CrewType::Officer, 0, 0)];
+            men.extend((0..watch).map(|k| entry(CrewType::Sailor, 13 + k, 0)));
+            men.extend([(17, 9), (18, 9), (20, 10)].map(|(s, c)| entry(CrewType::Sailor, s, c)));
+            let places = start_compartments(&men, &boat);
+            places[1 + watch as usize..].to_vec()
+        };
+        let (bridge, quarters) = (Some(Compartment::Bridge), Some(Compartment::BowQuarters));
+        assert_eq!(starts(4), [quarters; 3]);
+        assert_eq!(starts(3), [bridge, quarters, quarters]);
+        assert_eq!(starts(2), [bridge, bridge, quarters]);
+        assert_eq!(starts(0), [bridge; 3]);
     }
 
     #[test]

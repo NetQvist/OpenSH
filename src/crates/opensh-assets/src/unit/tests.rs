@@ -103,6 +103,22 @@ fn dates_and_loadouts() {
 }
 
 #[test]
+fn equipment_changes_only_on_its_days() {
+    let days = equipment_days(EQP.as_bytes());
+    assert_eq!(days, [19380101, 19421232, 19430101, 19451232]);
+    let on = |date| {
+        links(&UnitOptions {
+            date: Some(date),
+            ..UnitOptions::default()
+        })
+    };
+    for (first, inside) in [(19380101, 19410601), (19430101, 19451231)] {
+        assert_eq!(on(first), on(inside));
+    }
+    assert_ne!(on(19421231), on(19430101));
+}
+
+#[test]
 fn an_entry_fills_every_free_mount_of_its_name() {
     let mount = |name: &str, node| MountPoint {
         name: name.into(),

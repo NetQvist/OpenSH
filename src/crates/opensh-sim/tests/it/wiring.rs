@@ -469,10 +469,21 @@ fn lookouts_need_a_watch() {
     w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
     let unmanned = detected_after(&mut w, 300.0);
     eprintln!("merchant at 4 km: watch on the bridge {seen:?} s, bridge empty {unmanned:?}");
-    assert!(seen.is_some());
     // The command room's bar over two still gives a half-strength lookout with the bridge
-    // empty: later than with the watch, not never.
-    assert!(unmanned.is_some_and(|t| t > seen.unwrap()));
+    // empty: later than with the watch, not never. (Both runs draw the same numbers, so one
+    // draw may serve both; the mean time tells them apart.)
+    assert!(seen.is_some_and(|s| unmanned.is_some_and(|t| t >= s)));
+    let mean = |empty: bool| {
+        let mut w = World::new(true, 0.0, 4000.0);
+        if empty {
+            w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
+        }
+        w.run(5.0);
+        let t = w.state.sensors.time_to_detect(w.boat, w.ship);
+        t.expect("in reach")
+    };
+    let (manned, empty) = (mean(false), mean(true));
+    assert!(manned > 0.0 && empty > 1.5 * manned, "{manned} {empty}");
     // Without the command room too, nobody sees anything.
     let mut w = World::new(true, 0.0, 4000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
@@ -507,8 +518,13 @@ fn hydrophone_needs_its_operator() {
     assert!(!heard(false));
 }
 
-fn leak_stopped_after(w: &mut World) -> Option<f64> {
+/// Opens a leak in the command room, sends the team there if `send`, and returns when the
+/// leak was stopped.
+fn leak_stopped_after(w: &mut World, send: bool) -> Option<f64> {
     w.state.damage.add_leak(w.boat, 4, 0.1);
+    if send {
+        w.crew_order(CrewCommand::Repair(Some(Compartment::CommandRoom)));
+    }
     w.run(4.0 * 3600.0);
     w.events.iter().find_map(|e| match e.kind {
         SimEventKind::LeakStopped { unit, compartment } if unit == w.boat => {
@@ -522,13 +538,13 @@ fn leak_stopped_after(w: &mut World) -> Option<f64> {
 #[test]
 #[ignore = "slow: three runs of 1.5 simulated hours or more"]
 fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
-    let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0)).unwrap();
+    let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0), true).unwrap();
     let mut w = World::new(true, 0.0, 30_000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));
-    let local = leak_stopped_after(&mut w).unwrap();
+    let local = leak_stopped_after(&mut w, false).unwrap();
     let mut w = World::new(true, 0.0, 30_000.0);
     w.order(Command::SilentRunning(true));
-    let silent = leak_stopped_after(&mut w);
+    let silent = leak_stopped_after(&mut w, false);
     eprintln!(
         "leak of 0.1 m³/s stopped: team {team:.0} s, local crew {local:.0} s, silent {silent:?}"
     );
@@ -539,6 +555,40 @@ fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent(
     assert!((team - expected).abs() < 5.0, "{team} vs {expected:.0}");
     assert!((local / team - 2.0).abs() < 0.01, "{local}");
     assert!(silent.is_none());
+}
+
+#[test]
+fn flood_water_does_not_put_a_surfaced_boat_under() {
+    // Her tanks blown and her engines on the air, she rides low with the water in her: her
+    // decks are awash but she is on the surface, for her crew, guns, sensors and orders.
+    let mut w = World::new(false, 0.0, 30_000.0);
+    let reserve = w.state.damage.reserve_buoyancy(w.boat);
+    w.state
+        .damage
+        .set_system_health(w.boat, opensh_sim::damage::BoatSystem::Pumps, 0.0);
+    w.run(1.0);
+    let mut low = 0;
+    for _ in 0..120 {
+        let n = w.state.damage.compartments(w.boat).len();
+        let short = 0.35 - w.state.damage.flooding(w.boat);
+        for k in 0..n {
+            let water = short.max(0.0) * reserve / n as f64;
+            w.state.damage.add_water(w.boat, k, water);
+        }
+        w.run(1.0);
+        low += u32::from(!SubmarineParams::surfaced(&w.body()));
+        assert!(w.state.on_surface(w.boat), "depth {:.2}", w.body().depth());
+    }
+    eprintln!(
+        "flooded to {:.2} of the reserve: depth {:.2} m, below the surfaced trim for {low} s",
+        w.state.damage.flooding(w.boat),
+        w.body().depth()
+    );
+    assert!(low > 30, "{low}");
+    // Ordered down she is a submerged boat like any other, at once below the line.
+    w.order(Command::Depth(30.0));
+    w.run(60.0);
+    assert!(!w.state.on_surface(w.boat));
 }
 
 #[test]

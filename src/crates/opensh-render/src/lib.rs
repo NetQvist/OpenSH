@@ -117,7 +117,8 @@ pub use effects::{
     BowSpray, DataBitmap, DataEffect, DataEffectId, DataEmitter, EffectChoice, EffectSprite,
     EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook, HullStrip, LENS_DROPS_PER_S,
     LensSprayReach, NodeChoice, PointEffect, PointEffectKind, RootChoices, SmokeEmitter, SmokeKind,
-    SplashLook, SpriteAlpha, StripFoam, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
+    SplashLook, SpriteAlpha, StripFoam, SurfaceMark, TrailPoint, Wake, WakeFoamLayers, WakeKind,
+    WakeStrip,
 };
 pub use effects::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
 pub use error::RenderError;

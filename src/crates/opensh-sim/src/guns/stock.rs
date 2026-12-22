@@ -1,6 +1,6 @@
 //! The player's ammunition stock (`documentation/simulation/guns.md`, "Guns"): the boat's
 //! `[SUBMARINE_AMMOn]` row in `data/Cfg/Basic.cfg` names the deck gun (`M01_<row>0`) and
-//! the flak mounts (`A01_<row>0`, `A02_<row>0`, …) by ammunition type, and
+//! the flak mounts (`A01_<row>0`, `A02_<row>0`, …, then `S01_<row>0`, …) by ammunition type, and
 //! `[AMMO_TYPEn]` gives each type's rounds per kind (`AP`, `HE`, `AA`, `SS`; stock 8.8 cm:
 //! 40 AP, 160 HE, 40 star; stock 2 cm: 1000 AP). These, not the guns' own magazine values,
 //! stock the player's guns: observed by an agent playing the original stock game
@@ -53,7 +53,8 @@ impl AmmoType {
 pub struct GunStock {
     /// The deck gun's (`M01`; `None`: no deck gun that year).
     pub deck: Option<AmmoType>,
-    /// The flak mounts' (`A01`, `A02`, …) in order.
+    /// The flak mounts' in order: the light ones (`A01`, `A02`, …), then the heavy ones
+    /// (`S01`, …).
     pub flak: Vec<AmmoType>,
 }
 
@@ -75,9 +76,14 @@ pub fn gun_stock(basic: &Ini, class_name: &str, year: i32) -> Option<GunStock> {
     let row = year_row(ammo, year);
     let index = |key: String| ammo.get_i64(&key).filter(|&i| i >= 0);
     let deck = index(format!("M01_{row}0")).and_then(|i| ammo_type(basic, i));
-    let flak = (1..10)
-        .map_while(|n| ammo.get(&format!("A{n:02}_{row}0")).map(|_| n))
-        .filter_map(|n| index(format!("A{n:02}_{row}0")))
+    let flak = ['A', 'S']
+        .into_iter()
+        .flat_map(|kind| {
+            (1..10)
+                .map(move |n| format!("{kind}{n:02}_{row}0"))
+                .map_while(|key| ammo.get(&key).map(|_| key))
+        })
+        .filter_map(index)
         .filter_map(|i| ammo_type(basic, i))
         .collect();
     Some(GunStock { deck, flak })
@@ -145,8 +151,9 @@ mod tests {
 
     const BASIC: &str = "[SUBMARINE1]\nName1=VIIC\nVersion1=1\n\
         [SUBMARINE_AMMO3]\nType=1\nVersion=1\nNbYears=2\nYear0=1939\nYear1=1943\n\
-        M01_00=1\nA01_00=8\nM01_10=-1\nA01_10=6\nA02_10=6\n\
+        M01_00=1\nA01_00=8\nM01_10=-1\nA01_10=6\nA02_10=6\nS01_10=4\n\
         [AMMO_TYPE1];8.8\nIdx=1\nAP=40\nHE=160\nSS=40\n\
+        [AMMO_TYPE4];3.7cm\nIdx=4\nAP=1000\nAA=2000\n\
         [AMMO_TYPE6];2cm twin\nIdx=6\nAP=2000\n\
         [AMMO_TYPE8];2cm\nIdx=8\nAP=1000\n";
 
@@ -162,8 +169,8 @@ mod tests {
         assert_eq!(s.flak[0].rounds_of(AmmoKind::ArmourPiercing), 1000);
         let late = gun_stock(&ini, "SSTypeVIIC", 1944).expect("row");
         assert!(late.deck.is_none());
-        assert_eq!(late.flak.len(), 2);
-        assert_eq!(late.flak[1].index, 6);
+        let types: Vec<i64> = late.flak.iter().map(|t| t.index).collect();
+        assert_eq!(types, [6, 6, 4], "the light positions, then the heavy");
         assert!(gun_stock(&ini, "SSTypeIX", 1941).is_none());
     }
 }

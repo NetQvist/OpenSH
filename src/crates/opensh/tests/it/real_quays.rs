@@ -199,7 +199,7 @@ fn real_quays_stop_a_boat_at_the_face() {
         let face = quay_face(&walls, None).expect("a quay face");
         // For the headless stills (`--campaign --at`, the boat heading north): a face looking
         // north, the boat 45 m north of its middle.
-        let floor = opensh::seabed::WorldSeabed::new(data.db.clone(), origin);
+        let floor = opensh::seabed::WorldSeabed::new(data.db.clone(), &data.locations, origin);
         let open = |p: DVec2| floor.depth_at(p.x, p.y).is_some_and(|d| d > 8.0);
         if let Some(f) = quay_faces(&walls, Some(DVec2::new(0.0, -1.0)))
             .into_iter()

@@ -69,16 +69,18 @@ fn conditions_move_at_bounded_rates() {
     let calm = Conditions::settled(&levels(0, 0, 0, 2.0));
     let storm = Conditions::settled(&levels(3, 2, 2, 15.0));
     let mut c = calm;
+    let rates = ChangeRates::default();
     let dt = 60.0;
     for _ in 0..600 {
         let before = c;
-        c.advance(&storm, dt);
+        c.advance(&storm, dt, &rates);
         assert!((c.wind_speed - before.wind_speed).abs() <= WIND_RATE * dt + 1e-12);
-        assert!((c.cloud_cover - before.cloud_cover).abs() <= CLOUD_RATE * dt + 1e-12);
-        assert!((c.deck - before.deck).abs() <= DECK_RATE * dt + 1e-12);
+        let clouds = CLOUD_RATE * before.wind_speed * dt;
+        assert!((c.cloud_cover - before.cloud_cover).abs() <= clouds + 1e-12);
+        assert!((c.deck - before.deck).abs() <= DECK_STEPS * clouds + 1e-12);
         assert!((c.precip_intensity - before.precip_intensity).abs() <= PRECIP_RATE * dt + 1e-12);
         let dln = (c.fog_visibility_m.ln() - before.fog_visibility_m.ln()).abs();
-        assert!(dln <= FOG_RATE * dt + 1e-9);
+        assert!(dln <= fog_span() * FOG_RATE * dt + 1e-9);
         assert!(c.sea_wind_speed <= c.wind_speed + 1e-9);
     }
     assert_eq!(c.wind_speed, 15.0);
@@ -87,11 +89,11 @@ fn conditions_move_at_bounded_rates() {
     // The wind follows at 1 m/s a second (0 to 15 in about 15 s), the sea within minutes.
     let mut c = calm;
     for _ in 0..13 {
-        c.advance(&storm, 1.0);
+        c.advance(&storm, 1.0, &rates);
     }
     assert_eq!(c.wind_speed, 15.0);
     for _ in 0..300 {
-        c.advance(&storm, 1.0);
+        c.advance(&storm, 1.0, &rates);
     }
     assert!(c.sea_wind_speed > 14.0, "{}", c.sea_wind_speed);
     // Headings turn the short way round, a degree a second.
@@ -103,7 +105,7 @@ fn conditions_move_at_bounded_rates() {
         wind_heading_deg: 10.0,
         ..levels(0, 0, 0, 5.0)
     });
-    c.advance(&target, 6.0);
+    c.advance(&target, 6.0, &rates);
     assert!(
         (c.wind_heading_deg - 356.0).abs() < 1e-9,
         "{}",
@@ -228,7 +230,7 @@ fn the_packs_change_on_their_own_rules() {
         past_max: WindPastMax::Redraw,
         storm_end: true,
         least_wind: None,
-        wind_rates: None,
+        rates: ChangeRates::default(),
     };
     let w = DynamicWeather::new(levels(0, 1, 0, 8.0), WeatherRules::patrol())
         .with_region(Some(0), Some(1));
@@ -361,21 +363,110 @@ fn round_9_storms_and_the_floor() {
 }
 
 #[test]
-fn the_data_rates_slow_the_wind() {
+fn the_data_sets_how_fast_the_weather_turns() {
+    let rates = ChangeRates {
+        wind: 0.01,
+        heading: 0.01,
+        fog: 0.001,
+        rain: 0.017,
+    };
     // 0.01 m/s and 0.01 degrees per game second (every set's data): 0 to 15 m/s in 1500 s.
     let calm = Conditions::settled(&levels(0, 0, 0, 0.0));
     let storm = Conditions::settled(&levels(0, 0, 0, 15.0));
     let mut c = calm;
     for _ in 0..1499 {
-        c.advance_at(&storm, 1.0, (0.01, 0.01));
+        c.advance(&storm, 1.0, &rates);
     }
     assert!(
         c.wind_speed < 15.0 && c.wind_speed > 14.9,
         "{}",
         c.wind_speed
     );
-    c.advance_at(&storm, 1.0, (0.01, 0.01));
+    c.advance(&storm, 1.0, &rates);
     assert!((c.wind_speed - 15.0).abs() < 1e-9);
+    // Rain in a minute (0.017 a second), the thickest fog in 1000 s, the clouds as fast as the
+    // wind drives them: 400 s at 10 m/s, never in a dead calm.
+    let after = |from: &Levels, to: &Levels, seconds: usize| {
+        let (mut c, to) = (Conditions::settled(from), Conditions::settled(to));
+        for _ in 0..seconds {
+            c.advance(&to, 1.0, &rates);
+        }
+        c
+    };
+    let clear = levels(0, 0, 0, 10.0);
+    let c = after(&clear, &levels(0, 2, 2, 10.0), 59);
+    assert!(c.precip_intensity == 1.0 && c.cloud_cover < 0.2, "{c:?}");
+    let c = after(&clear, &levels(0, 2, 2, 10.0), 399);
+    assert!(c.cloud_cover < 1.0 && c.deck < 2.0, "{c:?}");
+    let c = after(&clear, &levels(0, 2, 2, 10.0), 401);
+    assert!(c.cloud_cover == 1.0 && c.deck == 2.0, "{c:?}");
+    let thick = visibility::fog_level_visibility(3);
+    let c = after(&clear, &levels(3, 0, 0, 10.0), 990);
+    assert!(c.fog_visibility_m > thick * 1.01, "{c:?}");
+    let c = after(&clear, &levels(3, 0, 0, 10.0), 1001);
+    assert!((c.fog_visibility_m - thick).abs() < 1e-6, "{c:?}");
+    let c = after(&levels(0, 0, 0, 0.0), &levels(0, 2, 0, 0.0), 5000);
+    assert_eq!(c.cloud_cover, 0.0);
+}
+
+/// Deep water with a port at the frame's origin, seen from within 15 km.
+#[derive(Debug)]
+struct Port;
+
+impl crate::seabed::SeabedSource for Port {
+    fn depth_at(&self, _x: f64, _z: f64) -> Option<f64> {
+        Some(100.0)
+    }
+    fn port_near(&self, x: f64, z: f64) -> bool {
+        x.hypot(z) < 15_000.0
+    }
+}
+
+#[test]
+fn a_port_holds_the_wind() {
+    let start = |x: f64, rules: WeatherRules| {
+        let mut s = state_no_sea(3, DynamicWeather::new(levels(0, 1, 0, 14.0), rules));
+        let class = s.add_class(crate::state::UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: crate::state::ClassParams::Submarine(Default::default()),
+        });
+        let mut body = crate::state::Body::default();
+        body.position.x = x;
+        let kind = crate::state::UnitKind::Submarine;
+        s.spawn("boat", kind, crate::state::Side::Axis, class, true, body);
+        s.set_seabed(Some(std::sync::Arc::new(Port)));
+        s.tuning.weather.rates.wind = 0.01;
+        s
+    };
+    let wind = |s: &SimState| {
+        let w = s.weather.as_ref().unwrap();
+        (w.levels().wind_speed, w.conditions().wind_speed)
+    };
+    // In port the wind falls to 6 m/s at the data's rate: 8 m/s in 800 s.
+    let mut s = start(2_000.0, WeatherRules::patrol());
+    run(&mut s, 0.1, 1, |_, _| {});
+    let (aim, now) = wind(&s);
+    assert!(aim == 6.0 && now < 14.0 && now > 6.0, "{aim} {now}");
+    run(&mut s, 0.2, 1, |_, _| {});
+    assert_eq!(wind(&s), (6.0, 6.0));
+    // At sea again it blows on at that until the next change.
+    let boat = s.player().unwrap();
+    s.bodies[boat.index()].position.x = 40_000.0;
+    run(&mut s, 0.1, 1, |_, _| {});
+    assert_eq!(wind(&s), (6.0, 6.0));
+    // Out at sea nothing holds it; neither a weather that does not change nor a forced one.
+    let mut s = start(40_000.0, WeatherRules::patrol());
+    run(&mut s, 0.3, 1, |_, _| {});
+    assert_eq!(wind(&s), (14.0, 14.0));
+    let mut s = start(2_000.0, WeatherRules::default());
+    run(&mut s, 0.3, 1, |_, _| {});
+    assert_eq!(wind(&s), (14.0, 14.0));
+    let mut s = start(2_000.0, WeatherRules::patrol());
+    let w = s.weather.as_mut().unwrap();
+    w.force(Tick::from_seconds(60.0), levels(0, 2, 2, 15.0));
+    run(&mut s, 0.5, 1, |_, _| {});
+    assert_eq!(wind(&s).0, 15.0);
 }
 
 #[test]

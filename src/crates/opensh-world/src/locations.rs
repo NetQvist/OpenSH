@@ -155,6 +155,38 @@ impl Locations {
     }
 }
 
+/// Side of the land's cells (m), counted from the world's origin.
+const CELL_M: f64 = 5000.0;
+/// The land around a boat: the cell she is in and this many each way.
+const CELLS_AROUND: i64 = 3;
+
+/// The cells of the land that hold a port or settlement: what holds the wind near it
+/// (`documentation/simulation/sensors-light-weather.md`).
+#[derive(Debug, Clone, Default)]
+pub struct PortCells(std::collections::HashSet<(i64, i64)>);
+
+impl PortCells {
+    /// The cells of the locations with a placement file.
+    pub fn new(locations: &Locations) -> Self {
+        let placed = locations.locations.iter().filter(|l| l.file.is_some());
+        Self(placed.map(|l| Self::cell(l.world())).collect())
+    }
+
+    fn cell(at: WorldPos) -> (i64, i64) {
+        let n = |v: f64| (v / CELL_M).floor() as i64;
+        (n(at.0.x), n(at.0.z))
+    }
+
+    /// True if a port or settlement stands in the 7 × 7 cells around `at`.
+    pub fn near(&self, at: WorldPos) -> bool {
+        let (x, z) = Self::cell(at);
+        let around = -CELLS_AROUND..=CELLS_AROUND;
+        around
+            .clone()
+            .any(|i| around.clone().any(|j| self.0.contains(&(x + i, z + j))))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +219,22 @@ mod tests {
         assert_eq!(near.len(), 2);
         assert_eq!(near[0].index, 1);
         assert!((kiel.yaw() + 50f64.to_radians()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_port_is_near_within_three_cells() {
+        let l = Locations::parse(CFG.as_bytes());
+        let ports = PortCells::new(&l);
+        let kiel = l.find("Kiel").unwrap().world();
+        let at = |x: f64, z: f64| ports.near(WorldPos(kiel.0 + glam::DVec3::new(x, 0.0, z)));
+        assert!(at(0.0, 0.0) && at(14_900.0, -14_900.0) && at(-14_900.0, 0.0));
+        assert!(
+            !at(20_100.0, 0.0) && !at(0.0, -20_100.0),
+            "the fourth cell is out"
+        );
+        // A name without a placement file is no port.
+        let bare = b"[Location 1]\nLong=1\nLat=2\nLocationName=Nowhere\n";
+        let bare = Locations::parse(bare);
+        assert!(!PortCells::new(&bare).near(bare.locations[0].world()));
     }
 }

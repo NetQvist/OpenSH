@@ -16,9 +16,11 @@
   is the still's one extra input. The still logs what each part holds
   (`Scene3d::log_parts`).
 - **Models** (`world.rs`): each distinct unit model (`UnitView::model`) is assembled once with
-  `opensh_assets::load_unit` (equipment for the mission date; an AI unit whose `CfgDate`
-  differs, `UnitView::fit_date`, in a slot of its own per date, `world::date_key`, so its
-  guns and gear are drawn as the simulation fits them) and uploaded; every live
+  `opensh_assets::load_unit` (equipment for the mission date; an AI unit fitted for another
+  date, `UnitView::fit_date`, whose equipment then differs, in a slot per fit: the units
+  whose dates lie between the same two changes of the `.eqp` share one,
+  `unit::equipment_days`, `world::fit_day`; so its guns and gear are drawn as the simulation
+  fits them) and uploaded; every live
   unit is one set of instances at its pose. A unit whose model fails to load is drawn as a
   magenta box. Sunk units keep being drawn at the pose the simulation gives them (they go
   under).
@@ -95,9 +97,8 @@
 - **Sea** (`sea.rs`): the renderer's ocean pass (`rendering/ocean/README.md`, "Ocean") fed with wave grids
   from `opensh-ocean` (`ocean.md`).
   - Sea state: a fully developed wind sea, `U₁₀` = the mission's `WindSpeed` (m/s),
-    direction from `WindHeading`. Whether that heading is where the wind comes from or goes
-    to is not known; we take it as the direction of travel, the wave model's
-    convention (`wind_direction`), until it is checked in play. The built-in slice
+    direction from `WindHeading`: where the wind comes from, as the weather report says it
+    (`wind_direction` gives the way it blows). The built-in slice
     scenario sets no weather; the game gives it 5 m/s (the mission editor's default)
     blowing south (`sea::scenario_weather`) until the slice carries its own. `--wind`
     overrides the speed. Seed: the simulation's seed. The field is rebuilt

@@ -243,6 +243,7 @@ fn real_texanim_caustics_from_the_data() {
             width: image.width,
             height: image.height,
             rgba: image.rgba,
+            ..Default::default()
         };
         let any = Caustics {
             scale: [0.0, -1.0, 1.0],

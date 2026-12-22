@@ -513,12 +513,12 @@ fn perceive(state: &SimState, players: &[UnitId], lists: &mut CheckLists) {
         );
     let near_hostile = |i: usize, m: f64| {
         let at = pos(i);
-        let mine = state.units[i].side;
+        let me = UnitId(i as u32);
         let mut found = false;
         hostiles.query(at.x, at.z, widest.max(any[i]) + m, |h| {
             let h = h as usize;
             found = found
-                || (crate::sensors::acoustic::hostile(mine, state.units[h].side)
+                || (crate::asw::hostile_units(state, me, UnitId(h as u32))
                     && flat_distance(at, pos(h)) <= any[h].max(any[i]) + m);
         });
         found

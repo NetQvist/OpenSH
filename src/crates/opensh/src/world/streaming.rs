@@ -42,7 +42,7 @@ impl World {
     /// path. Failures are logged once and drawn as a placeholder.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for u in units {
-            let Some(slot) = self.resolve(u) else {
+            let Some(slot) = self.resolve(vfs, u) else {
                 continue;
             };
             if self.is_prepared(u) {
@@ -78,7 +78,7 @@ impl World {
         self.take_loaded(renderer);
         for u in units {
             // Every unit resolves its model once (the frame's lookups use the slot).
-            let Some(slot) = self.resolve(u) else {
+            let Some(slot) = self.resolve(vfs, u) else {
                 continue;
             };
             if self.is_prepared(u) || !matches!(self.slots[slot.index()].state, SlotState::Unloaded)
@@ -137,7 +137,7 @@ impl World {
         }
         let (mut slots, mut jobs) = (Vec::new(), Vec::new());
         for u in units {
-            let Some(slot) = self.resolve(u) else {
+            let Some(slot) = self.resolve(vfs, u) else {
                 continue;
             };
             if self.is_prepared(u) || !matches!(self.slots[slot.index()].state, SlotState::Unloaded)

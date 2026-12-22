@@ -63,8 +63,8 @@ The window adds `log` (the message log's lines with their ticks, the radio
 messages page, the captain's log; the log's other state, the reports last seen, starts as
 at a mission start, and a career board's radio lines are not repeated), `notepad`
 (under `notepad` the attack notepad's class, mast height, range, AOB and speed and a running
-speed clock's first sighting (`clock`), and under `fire` the TDC panel's selection: tube,
-running depth, speed setting), `view` (the station shown, set again on load, then
+speed clock's first sighting (`clock`); the panel's tube, running depth and speed setting are
+the TDC's, saved with the simulation), `view` (the station shown, set again on load, then
 under `view` the camera: mode, orbit, look angles, zoom, each periscope's own aim in
 `scope_aims` (attack, observation): train, elevation, power; gun and flak sight, free and
 ship cameras (the ship camera's ridden ship, its held bearing and zoom step too; a save

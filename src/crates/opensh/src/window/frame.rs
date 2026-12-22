@@ -66,6 +66,10 @@ impl Game {
             // A group known by radio counts for the smoke report as a sighted one.
             self.log
                 .set_radio_groups(plot.iter().map(|r| r.ships).collect());
+        } else if let Some(plot) = self.radio.as_ref().and_then(|r| r.take_plot()) {
+            self.map.set_radio_reports(&plot);
+            self.log
+                .set_radio_groups(plot.iter().map(|r| r.ships).collect());
         }
         // The attack notepad's identified class of the TDC's locked target is the map's
         // identification of that contact (her sensor shapes, `opensh-map/src/sensor_rings.rs`).
@@ -111,7 +115,11 @@ impl Game {
             .ghud
             .as_mut()
             .map_or_else(Vec::new, |g| g.hud.take_sounds());
+        let own_sounds = std::mem::take(&mut self.hud.sounds);
         if let Some(sound) = sound {
+            for name in own_sounds {
+                sound.ui_sound(name);
+            }
             for s in &ui_sounds {
                 play_ui_sound(sound, s);
             }
@@ -134,6 +142,7 @@ impl Game {
                 dt,
                 hydrophone: &self.hydrophone,
                 world_shown: !world_hidden,
+                mark_hidden: self.input.hide_mark,
             },
         );
         if size.width == 0 || size.height == 0 {
@@ -170,6 +179,7 @@ impl Game {
             dt,
             hydrophone: &self.hydrophone,
             world_shown: !world_hidden,
+            mark_hidden: self.input.hide_mark,
         };
         let desc = self.scene.compose(renderer, &input, built);
         // The temporal history (TAA, upscaling, motion blur) follows the render origin and

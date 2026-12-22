@@ -102,8 +102,8 @@
   scores the captain's decorations. The
   next date is the return day plus the stay (`dockyard.md`, "Time in base": the larger of
   `NbDaysInBase` and the hull and equipment repairs), at a random hour and
-  minute (below). The boat follows the
-  flotilla's dated entry when that boat is newer; the torpedo load is the year's default
-  load. The next orders are set. The career ends when the boat is lost, when a single patrol
+  minute (below). The boat stays the captain's (`dockyard.md`, "The captain's boat"); the torpedo
+  load is the year's default load. The next orders are set; a flotilla disbanded by then sends
+  him to another one (`awards-and-office.md`). The career ends when the boat is lost, when a single patrol
   scores below `EndCampaign` (the patrol's own renown, not the balance), when the next patrol would leave on the war's last day, 8 May 1945 (`WAR_END`), or later (`CareerEnd::WarOver`, no orders; a patrol leaving on 7 May still goes; test `the_war_ends_careers_from_its_last_day`), or at sea by capture after abandoning ship in the packs
   (below; `CareerEnd::Captured`, saved as `Ended=captured`).

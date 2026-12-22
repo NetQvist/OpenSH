@@ -139,14 +139,27 @@ impl DialDef {
     }
 
     /// The value for a needle angle (inverse of [`DialDef::angle`], clamped). Angles a
-    /// full turn away count (a pointer at -90° on a dial running 20°..340° is 270°).
+    /// full turn away count (a pointer at -90° on a dial running 20°..340° is 270°); in the gap
+    /// of a circular dial the nearer end counts.
     pub fn value(&self, angle: f32) -> f32 {
         let (a0, a1) = self.sweep();
         let (lo, hi) = (a0.min(a1), a0.max(a1));
+        let in_gap = |a: f32| {
+            if !self.circular {
+                return a;
+            }
+            // Past the high end by up to half the gap, else short of the low one.
+            let past = (a - hi).rem_euclid(360.0);
+            if past <= (360.0 - (hi - lo)) / 2.0 {
+                hi
+            } else {
+                lo
+            }
+        };
         let angle = [angle, angle + 360.0, angle - 360.0]
             .into_iter()
             .find(|a| (lo..=hi).contains(a))
-            .unwrap_or(angle);
+            .unwrap_or_else(|| in_gap(angle));
         let t = if (a1 - a0).abs() < f32::EPSILON {
             0.0
         } else {
@@ -264,5 +277,25 @@ mod tests {
         assert_eq!(throttle.angle(4.5), 180.0);
         assert_eq!(throttle.value(-30.0), 9.5);
         assert_eq!(throttle.value(60.0), 0.5);
+        // The gap from flank (345°) to emergency astern (45°): each half its own end.
+        assert_eq!(throttle.value(-10.0), 10.0);
+        assert_eq!(throttle.value(350.0), 10.0);
+        assert_eq!(throttle.value(14.0), 10.0);
+        assert_eq!(throttle.value(16.0), 0.0);
+        assert_eq!(throttle.value(40.0), 0.0);
+        // A half-circle dial, pointed at just past its end.
+        let spread = DialDef {
+            angles: (0.0, 180.0),
+            values: (0.0, 20.0),
+            ..dial.clone()
+        };
+        assert_eq!(spread.value(-160.0), 20.0);
+        assert_eq!(spread.value(-20.0), 0.0);
+        // A straight one has no gap: clamped.
+        let straight = DialDef {
+            circular: false,
+            ..spread
+        };
+        assert_eq!(straight.value(-160.0), 0.0);
     }
 }

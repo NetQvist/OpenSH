@@ -166,8 +166,8 @@ lists them for binding): `Maintain_current_depth`, `Navigation_map`, `Attack_map
 `Deactivate_radar`, `Man_the_deck_gun`, `Man_the_flak_gun`, `Man_the_deck_and_flak_guns`,
 `Knuckle_*` and `Double_knuckle_*` (hard over, as the chief's menu), `Lock_target` /
 `Unlock_target`, `Select_tube_1`..`6`, `WP_Target_nearest_*` / `WP_Target_recommended`
-(the weapons officer's solution), `WA_Target_nearest_*` / `WA_Target_recommended` (the
-watch officer's menu entries: lock and send), `Send_contact_report`, `Send_patrol_report`
+(the weapons officer's target for the TDC), `WA_Target_nearest_*` / `WA_Target_recommended`
+(the watch officer's for the deck gun; `ui/officer-orders.md`, "The target orders"), `Send_contact_report`, `Send_patrol_report`
 (the radio man's menu entries), `Return_to_course` (the navigator back on the plotted
 course). The officers' menu orders and their data commands (the navigator's reports,
 `Plot_course` and `Search_pattern_1..3`, the gramophone's `Gramophone_*`, the gun crews'
@@ -219,7 +219,7 @@ the menus' "Weather"): the navigator's weather summary (string 4128, text only),
 graphs' `Report_weather` order to the simulation (OAE's aerial goes up,
 `simulation/fittings.md`). OAE's `Report_nearest_visual_contact` (Ctrl+Q; the watch
 officer's "Nearest visual contact"): "Nearest visual contact at bearing NNN, range N
-meters!" (string 4616: the nearest ship or boat held in sight, true bearing, the range
+meters!" (string 4616: the nearest ship or boat held in sight, bearing off the bow, the range
 rounded as the set's officers round it) or "No visual contact!" (4617; also while dived:
 the report is for the surface); no voice line in the data. OAE's
 `Radar_rotate` (the wheel, key code `0x05`, "M.wheel"; `KeyMap::wheel_bound`): on the radar

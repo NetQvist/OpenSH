@@ -87,8 +87,8 @@ and the latitude/longitude grid is straight. North is up.
   bare move redraws nothing. The layered
   chart differs from the earlier single-pass one by at most one level in about 0.2–6 %
   of the pixels (rounding of the marks layer). Costs: `game/memory.md` (map redraws).
-- **Naval grid** (`opensh-map/src/grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; AN
-  irregular): one-pixel dark green lines (40/108/80) at 25 % between the
+- **Naval grid** (`opensh-map/src/grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; the
+  irregular squares as `campaign/careers/flotilla-and-grids.md` lists them): one-pixel dark green lines (40/108/80) at 25 % between the
   two-digit squares, 48 % between blocks, solid on the large squares' outlines (each edge
   classed by the names on both sides). From `KriegZoom` (2000) up the letters once per
   large square (black) and the digits per square (grey); below it each square's whole name
@@ -111,8 +111,11 @@ and the latitude/longitude grid is straight. North is up.
   reported position (a report was entered only from within the data's `Display Range To
   Important / Opportunity Radio Contacts` of the boat, below), fading evenly over `Decay Time For Important / Opportunity Radio
   Contacts` from when it was heard; warships (a single warship, a task force) are the
-  important ones, the rest of opportunity; its symbol is sized by the group's ship count (the data's contact sizes) and a
-  group of several carries the count. They show also with "No map contact update".
+  important ones, the rest of opportunity; its symbol, in the side's colour, is sized by the
+  group's ship count (the data's contact sizes) with a line astern of the reported course as
+  long as the symbol is wide *(reference)*, and a group of several carries the count. A click
+  on it writes the report beside it: time, type, course by compass name and speed class
+  (strings 2100–2103, 2110–2130; classes from `[ContactSpeeds] Convoy`; `RadioContact::lines`). They show also with "No map contact update".
   The plot holds one entry per reported group: a later report of it moves the entry
   to the newly reported position and starts its full decay again, the decay chosen anew at
   each update by the contact's kind (a warship or warship group important, all else
@@ -180,8 +183,9 @@ and the latitude/longitude grid is straight. North is up.
   clears the whole route. The boat's own starting point is not a waypoint (the course starts
   at the boat): a click on the boat selects her mark like any waypoint (a red ring; it lays
   no point and closes nothing), with it selected a plain click starts a fresh course and
-  Ctrl+click puts the new point first; neither Del nor Shift+Del can delete it. With a waypoint selected a plain click discards every
-  point after it and lays the new one after it; Ctrl+click (`MapState::set_ctrl`, set by the
+  Ctrl+click puts the new point first of those still ahead; neither Del nor Shift+Del can delete it. With a waypoint selected a plain click discards every
+  point after it and lays the new one after it (after a point already passed the new one is
+  the next to sail to); Ctrl+click (`MapState::set_ctrl`, set by the
   window before each mouse button) inserts the new point after it and keeps the rest; the new
   point is then the selected one. With nothing selected clicks append. Taking another tool
   deselects. The data's help page lists "Del", "Shift+Del" and "Ctrl+Left Click" (insert
@@ -311,20 +315,20 @@ the bearing. While a map is open, Ctrl+key never falls through to the plain-key 
 and flak a filled square, searchlights a ring, structures a hollow square, in the side's
 colour, faded once destroyed). With no tool in hand a click within 12 px of a site that is
 not destroyed and not the own side's orders the deck gun to engage it
-(`GunCommand::TargetSite` for `GunStation::Deck`, the log line "Deck gun: land target
-designated"); the designated site is circled until it is destroyed or gone. The gun then
+(`GunCommand::TargetSite` and fire at will for `GunStation::Deck`, the log line "Deck gun:
+land target designated"); the designated site is circled until it is destroyed or gone. The gun then
 lays on it within its range and the visibility (`simulation/land-defences.md`, "Shooting at
-sites"); structures are engaged only so. Test `a_click_picks_the_nearest_live_enemy_site`.
+sites"); structures are engaged only so. Tests `a_click_picks_the_nearest_live_enemy_site`,
+`a_click_on_a_site_orders_the_deck_gun_to_engage_it`.
 
-**Open.** The grid beyond AN draws the regular bands everywhere
-(`tools/local/game/map2/sbs_z1.jpg`). The tool
+**Open.** The tool
 drawer's tab and buttons are the HUD's (it lowers on hover); friendly ships'
 blue symbols carry no fading line; the thin grey ellipse round the boat at the far zooms is
 not drawn;
 the eraser removes a mark on a click, not on a drag over it, and Clear map removes the marks; what else the eraser removes, and the tool helper (OpenSH's shows the next step) are open; the warship and stale contacts, sound bearings and grouping thresholds are open
 (the contact colours and the "No map contact update" option are set: enemy red, own
 blue, nothing drawn with the option); the attack map's land and grid when zoomed out;
-search patterns; a loader thread for chart cells; a navigator for headless scripts.
+a loader thread for chart cells; a navigator for headless scripts.
 
 ## After-action map
 

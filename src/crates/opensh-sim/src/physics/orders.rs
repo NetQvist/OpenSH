@@ -640,8 +640,7 @@ pub(crate) fn cap_deck_work_telegraph(state: &SimState, orders: &mut Vec<Order>)
             return None;
         };
         let max = p.ship.max_speed();
-        (SubmarineParams::surfaced(&state.bodies[unit.index()]) && max > 0.0)
-            .then_some((&p.ship.telegraph, max))
+        (state.on_surface(unit) && max > 0.0).then_some((&p.ship.telegraph, max))
     };
     let mut ordered = Vec::new();
     for o in orders.iter_mut() {
@@ -684,7 +683,6 @@ fn refuse_dive_orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mu
     let tick = state.tick;
     let mut kept = Vec::with_capacity(orders.len());
     for o in orders.drain(..) {
-        let i = o.unit.index();
         let ClassParams::Submarine(p) = &state.class_of(o.unit).params else {
             kept.push(o);
             continue;
@@ -703,10 +701,7 @@ fn refuse_dive_orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mu
             });
             continue;
         }
-        if !state.tuning.dive_waits_for_transfer
-            || !dive
-            || !SubmarineParams::surfaced(&state.bodies[i])
-        {
+        if !state.tuning.dive_waits_for_transfer || !dive || !state.on_surface(o.unit) {
             kept.push(o);
             continue;
         }

@@ -68,7 +68,7 @@ pub use stragglers::{
 /// Game seconds between two report scans (ours; the report slots are hours to days long).
 pub const REPORT_INTERVAL: f64 = 600.0;
 /// The player's side code (Axis).
-const PLAYER_SIDE: i64 = 2;
+pub(super) const PLAYER_SIDE: i64 = 2;
 /// The player's country (the naval bases of the player's own country are home bases).
 const PLAYER_ORIGIN: &str = "German";
 /// Radius of the search for ports and supply ships around the boat (map metres).
@@ -193,7 +193,7 @@ impl RerouteWatch {
 }
 
 /// The side code of a simulation side (1 Allies, 2 Axis, 0 neutral).
-fn side_code(side: Side) -> i64 {
+pub(super) fn side_code(side: Side) -> i64 {
     match side {
         Side::Allies => 1,
         Side::Axis => 2,
@@ -353,6 +353,9 @@ pub struct WorldRun {
     pub reports: ContactReports,
     /// Generated orders.
     pub orders: WorldOrders,
+    /// The boat docks at ports and takes supplies (a patrol); off around a single mission,
+    /// which ends in no port (*reference*).
+    pub docks: bool,
     /// Resupply state.
     pub resupply: ResupplyState,
     /// The other U-boats' attacks (abstract and in the simulation) and the ships gone.
@@ -493,6 +496,7 @@ impl WorldRun {
             aircraft: Vec::new(),
             reports,
             orders,
+            docks: true,
             resupply: ResupplyState::new(seed),
             attacks,
             log: Vec::new(),
@@ -868,6 +872,10 @@ impl WorldRun {
                 self.note_radio_report(r, boat);
                 let line = r.text(&self.texts);
                 self.say(t, line);
+                // Neutral and own ships are news, no order to intercept.
+                if r.standing != world::Standing::Enemy {
+                    continue;
+                }
                 for e in self.orders.on_report(r, centre, &self.texts) {
                     self.order_event(t, e);
                 }
@@ -887,7 +895,9 @@ impl WorldRun {
             self.abstract_attacks(vfs, catalog, &groups, t, &bubble);
         }
         self.ai_fire(state);
-        self.dock(state, campaign, vfs, t, centre);
+        if self.docks {
+            self.dock(state, campaign, vfs, t, centre);
+        }
         // Lying in port (a home base or a foreign port): the boat's harbour cue (GWX's
         // flag graph raises the flag on `UboatState InHarbor`).
         if let Some(player) = state.player() {

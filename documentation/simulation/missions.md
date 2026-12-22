@@ -8,11 +8,11 @@ Module `mission` (`src/crates/opensh-sim/src/mission/`).
 |------|------|
 | Parse | `mission::mis::parse(bytes)` on the shared INI dialect (line comments only). Keeps `[Mission]` (date, time, weather, title), `[Group N]` + `[Group N.Unit M]`, `[Unit N]`, their waypoints, `[MapZone N]`, `[Objective N]`, `[Trigger N]` and `[Event N]` (unknown kinds kept as `Other(code)`). Random groups, ordnance and map notes are only counted (`LoadReport::ignored_sections`). Never panics; a unit without class or position is dropped and counted (`malformed`). Every key it does not take is counted (`MisFile::unread_keys`, `LoadReport::unread_keys`; see "Keys"). |
 | Placement | Random radii first (`mission::placement::scatter`, before anything else): a group's `RandStartRadius` moves its units' starts together (stations kept), a unit's `RandStartRadius` its own start, a waypoint's `Radius` the waypoint; evenly over the disc, radii in km (*Likely*, as the campaign reads the same keys: `opensh_campaign::campaign::RADIUS_UNIT_M`); waypoints stay where written when only the start moves. Each draw is a hash of the scenario seed and what is placed (group, unit, waypoint index): one seed, one placement (a save's rebuild places alike), another seed another. The player's boat too (GWX: 7 missions start her within 1 or 15 km). Counted in `LoadReport::scattered`. |
-| Head start | After the radii (`mission::head_start::advance`): a unit (a group: its command unit) whose `GameEntryDate` is the start date and whose `GameEntryTime` is set and earlier than the start has been under way since then and starts where its route takes it in those minutes (*Likely*: Narvik starts with the battle joined). It keeps its start speed to the first waypoint, each waypoint's `Speed` from there (0 stops a ship there; an aircraft keeps its speed), takes a `Loop` that always jumps (100 %) and not a chance one, and after the last waypoint holds its course. These minutes are run at the mission layer's knot (`MISSION_KNOT` = 0.51499933 m/s, about 0.1 % above the nautical knot, *reference*; `campaign/layers.md`, "Movement"). It starts on the course of its leg at that speed (in knots; the physics then moves it at true knots), steering for its next waypoint (`MisUnit::next_wp`, `AiState::set_route_at`, `AirState::set_route_at`). Members without waypoints keep their station (move with the command unit), members with their own route are reckoned on it. The player's boat never moves. An entry time of 0 (the editor's default) and an entry on an earlier day give no head start (*ours*: unobserved). Counted in `LoadReport::under_way`; real-data test `real_missions_narvik_starts_with_the_ships_under_way`. |
+| Head start | After the radii (`mission::head_start::advance`): a unit (a group: its command unit) whose `EvolveFromEntryDate` is set has been under way since its `GameEntryDate` and `GameEntryTime`, whether minutes or years before the start, and starts where its route takes it in that time; without the flag it starts where the file puts it, however early it entered *(reference)*. Only a unit in play at the start (inside its entry and exit) has one. It keeps its start speed to the first waypoint, each waypoint's `Speed` from there (0 stops a ship there; an aircraft keeps its speed), takes a `Loop` that always jumps (100 %) and not a chance one, and after the last waypoint holds its course. A long head start is worked out leg by leg, whole laps of an endless loop at once, never stepped. A unit with `DeleteOnLastWaypoint` that reached its last waypoint in that time is gone at the start, a group whole with its command unit *(reference)*: spawned out of play (its unit number stays), counted in `LoadReport::out_of_service`. These minutes are run at the mission layer's knot (`MISSION_KNOT` = 0.51499933 m/s, about 0.1 % above the nautical knot, *reference*; `campaign/layers.md`, "Movement"). It starts on the course of its leg at that speed (in knots; the physics then moves it at true knots), steering for its next waypoint (`MisUnit::next_wp`, `AiState::set_route_at`, `AirState::set_route_at`). Members without waypoints keep their station (move with the command unit), members with their own route are reckoned on it. The player's boat never moves. Counted in `LoadReport::under_way`. Data: the Narvik mission's battle groups (every set) are under way; the carrier group of the Bismarck mission (stock, GWX), entered 1939 on a route it leaves at the end, is gone. Test `real_missions_narvik_starts_with_the_ships_under_way`. |
 | Origin | The player's start (`Commander=1`), else the first unit, else 0 E / 0 N, at sea level. `Scenario::origin_lat_lon` is its latitude/longitude. |
 | Frame | `mission_frame_position(origin, Long, Lat, Height)` = `origin.delta_to(WorldPos::from_mission(..))` (`opensh-core::coords`): map metres, wrapped across the date line, `y` = height. |
 | Units | Type 0..199 ship, 200..299 submarine, 300..305 aircraft (routes in `air`, see Aircraft); land units (306, 400..499) become land sites ("Land units" below), type 406 units air bases, naval bases (407) nothing (no model, as in the campaign); ordnance types in unit sections (none in any set: minefields and nets are `[OrdnanceUnit N]`, read by `hazards`) and unknown codes are skipped (`unsupported`). Skipped as well: mission date outside `GameEntryDate`..`GameExitDate`, or on the exit date at or after `GameExitTime` (`out_of_service`). A unit (a group: its command unit) whose `GameEntryDate` is the start date with a `GameEntryTime` later than the start waits dormant until then *(ours: the entry window read to the minute; GWX 25 units)*. Units with `DelayMin > 0` are spawned **dormant** (`delayed`, not skipped): not alive and `removed` until their delay runs out or a spawn event wakes them (see `mission-script.md`); a group waits whole with its command unit (the data puts `DelayMin` only on command units, 27/27). The data's only start delay is 99 days (`mission::UNTIL_SPAWNED_MIN`, the editor's "until spawned"); it holds a unit or group only when a spawn event names it or its group, else they are in play from the start (*Likely*: the academy's convoy, gun and torpedo courses hold their convoy or large merchant so without any event, yet their briefings, primary objectives and messages need them). Before this the convoy course's whole convoy, escorts included, stayed out of play, and before the mission script only its command unit was skipped. The player's boat never waits. Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one, which keeps each class and each submarine fit it read, `UnitCatalog::load`, `UnitCatalog::submarine_fit`), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
-| Spawn | Position as above, heading from `Heading` (degrees), speed from `Speed` (knots), side 0 neutral / 1 Allies / 2 Axis. The first commander submarine is the player and gets no helmsman. |
+| Spawn | Position as above, heading from `Heading` (degrees), speed from `Speed` (knots), side by its country and the date ("Sides"). The first commander submarine is the player and gets no helmsman. |
 | AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` stops the unit at that waypoint (10 of 500 stock ship waypoints), a missing `Speed` key keeps the speed; aircraft keep their speed on 0), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end, or with `DeleteOnLastWaypoint` leave the mission there (see `mission-script.md`, Leaving; aircraft fly home, see Aircraft). A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
 | Time | `Year`..`Minute` are the local clock of the origin's nautical time zone (UTC + longitude / 15° rounded, `mission::clock_zone_hours`); `load_mission` converts them to UTC (`Scenario::start_utc`) and keeps the zone in `Scenario::clock_offset_h`. Built-in scenarios and patrols give UTC (offset 0). Tuned so sunrise, sunset and the sun's bearings fall right by the game clock. |
 
@@ -96,17 +96,80 @@ exit window as the units (counted in `LoadReport::land_sites`). They never leave
 among the missions OpenSH offers, no land unit but one GWX air base. Test
 `mission::land` (a battery becomes a site, an air base does not).
 
+### Sides
+
+A unit fights for its country: every unit of a mission, the player's boat included, is on
+the side its country (`Origin`) has on the start date in `data/Roster/DefSide.cfg`
+(`sides::SideTable`, one table for missions and the campaign; `UnitInfo::country`)
+*(reference)*. The file's own `Side` (0 neutral, 1 Allies, 2 Axis) holds only where the table
+does not know the country on that day. Land sites and mission aircraft follow the same rule
+(`mission::dated::settle`, before anything is built), and a group that joins later joins on
+its countries' sides (`mission::spawn_group`). When the scenario's own clock passes
+midnight the sides are set again (`sides::DatedSides`, `SimState::sides`; in a career patrol
+too, for the traffic in play), so a country that enters the war during a mission brings its
+ships in. The player's boat of a career has no country and stays Axis; campaign air bases
+keep the side they had when the patrol began. Torpedoes and shells in the way are not touched.
+
+Before 1 September 1939 every country is neutral. A mission dated earlier whose file still
+puts the boat on a side of the war is an exercise with an enemy, as the academy's courses
+are ("The enemy will attack you"): all its units keep the sides their file gives them for as
+long as it runs, midnight included (`mission::dated::exercise`, *ours*). In any other mission
+at peace nobody attacks the boat until she hits somebody, which makes her every neutral's
+enemy for 24 hours (`escorts/contacts-and-crews.md`, "Neutrals").
+
+| Set | Missions with a unit on another side than its file's |
+|-----|------------------------------------------------------|
+| Stock | No single mission. The five courses of the academy (1939-06-15) keep their files' sides: the boat Axis, the convoy course's ships Allied. The multiplayer missions with British ships marked neutral (Allied) or seats marked neutral (Axis). |
+| OAE | No single mission. The convoy, gun, flak and torpedo courses, dated in the war, whose boat is marked neutral (Axis; the flak course's aircraft Allied); the navigation course (1939) keeps its file's. |
+| GWX | About a third of the single missions: British, American and Norwegian ships marked neutral in the war (Allied), Swedish, Greek, American, Brazilian and Panamanian ships marked Allied before their country's entry (neutral), boats marked neutral (Axis). The academy keeps its files' sides but for its flak course (1940). Two thirds of the multiplayer missions. |
+
+Tests: `sides` (a country's side of the day, units change at midnight of the scenario's
+clock), `mission::dated` (the countries' sides, an exercise's), `an_old_save_takes_its_fits_and_the_countries_sides`; real data
+`real_missions_slow_sides_follow_the_countries` (every mission of every set),
+`real_academy_convoy_course_units_present`.
+
+### The world around a single mission
+
+A single mission sails in the campaign's world of its date (*reference*;
+`opensh::campaign::mission_world`): the traffic of the three campaign layers, their harbours,
+shore defences, minefields and nets, the air bases' aircraft and the radio contact reports,
+as on a patrol (`campaign/living-world.md`). Many files hold little more than the boat: their
+targets are the campaign's (stock's harbour raid; GWX: seven missions, among them the convoy,
+fjord and channel ones).
+
+- The mission keeps its own units, script, clock, weather and sides; the campaign is asked for
+  the mission's start on its own clock, and its groups come and go around the boat within
+  200 km as on a patrol. A ship that joins counts for the script's goals with her class's
+  tonnage and renown (`mission::script_class_figures`).
+- Left to patrols (*reference*): headquarters' intercept orders and docking.
+- The radio's lines go to the radio messages page and the message log, the reported contacts
+  to the navigation map; "Report contacts" and the contact report work
+  (`mission_world::RadioReader`; a career patrol has its board instead).
+- Alone in their own file: the academy's courses, the museum, the menus' backgrounds, the
+  built-in scenarios and multiplayer battles (*ours* for the last, `missing.md`).
+- A save keeps the world; one made without it goes on without it (`game/saving.md`).
+- By the data's own dates and speeds the convoy of one GWX mission (7 July 1942) is still
+  468 km from the boat at the start.
+
+Real data (`opensh-campaign`, `real_world_single_missions_have_their_surroundings`): every
+mission whose file holds only the boat finds ships within 200 km (stock and GWX; OAE has no
+such mission).
+
 ### Fit date
 
-An AI unit is fitted for its `CfgDate` (`MisUnit::fit_date`; `UnitInfo::fit_date`,
-`SimState::fit_date`): its guns and searchlights (`guns::equip_units`), depth charges and
-hedgehogs (`asw::equip_units`), an aircraft's radar and dated torpedo racks
-(`air::equip_units`). A unit with `EvolveFromEntryDate=true` keeps the scenario date (it
-"evolves" with the war); a malformed date (outside 1900–2099, a bad month or day, GWX's
-two 7-digit typos) is none. The player's boat keeps the mission's date (its fit year from
-the boat list, "The player's boat"). The group's `EvolveFromEntryDate` repeats its units'
-own in every group of the three sets, so the units' keys decide. Saved (`fit_date` per
-unit). Campaign traffic is fitted for the campaign date (its layers' `CfgDate` picks the
+An AI unit is fitted for its `CfgDate` (`UnitInfo::fit_date`, `SimState::fit_date`): its
+guns and searchlights (`guns::equip_units`), depth charges and hedgehogs
+(`asw::equip_units`), an aircraft's radar and dated torpedo racks (`air::equip_units`), and
+its drawn model. No ship goes to sea with a fit years old: a `CfgDate` more than half a year
+before the start, or none, is brought up to the start less a random 0 to 180 days, never
+before 1938-01-01 *(reference)*. The days are drawn from the scenario's seed and the unit's
+place in the file (`mission::dated::settle`), so one seed gives one fit, in a rebuilt save
+too, and every system reads the one date. `EvolveFromEntryDate` plays no part. A malformed
+date (outside 1900–2099, a bad month or day, GWX's two 7-digit typos) counts as none. The
+player's boat keeps the mission's date (its fit year from
+the boat list, "The player's boat"). Saved (`fit_date` per unit); a save whose units have
+other dates than the rebuilt scenario keeps its own, and its units are fitted for them.
+Campaign traffic is fitted for the campaign date (its layers' `CfgDate` picks the
 class version only, `campaign/living-world.md`); `spawn_group` stamps that date into every
 new AI unit without a `CfgDate`, so a save restored into a scenario of the patrol's start date
 rebuilds the same fits (guns, depth charges, aircraft racks). An AI submarine whose fit date
@@ -116,9 +179,10 @@ year (`weapons::dated::equip_units`, after the class's fit of the scenario year;
 unit's model assembled for its fit date (`UnitView::fit_date`; `game/rendering.md`,
 "Models"), so the guns, radar and other `.eqp` gear shown are those the simulation fits.
 
-In the data most AI units carry an earlier date (`real_missions_slow_fit_dates_and_air_groups`,
-every mission): stock 576 of 618 spawned AI units fitted for their `CfgDate` (576 earlier
-than the mission), OAE 163 of 179 (155), GWX 4988 of 5436 (4776).
+In the data most files date their units years before the start
+(`real_missions_slow_fit_dates_and_air_groups`, every mission): stock 80 of 618 spawned AI
+units keep their own `CfgDate`, OAE 20 of 179, GWX 1965 of 5436; the others are brought up to
+the half year before the start.
 
 ### Air groups
 
@@ -167,7 +231,8 @@ carries any).
 
 `mis::UNAPPLIED` lists every key and section the loader knows but leaves to other readers or
 does not apply, with the reason: the briefing (the front end's mission list), the editor's
-view, group `DeleteOnLastWaypoint` / `EvolveFromEntryDate` (units carry their own), the
+view, group `DeleteOnLastWaypoint` / `EvolveFromEntryDate` (the units carry their own; the
+command unit's count for the group), the
 report keys
 (`ReportPosMin`, `ReportPosProbability`, `SecondsUntilReport`: the campaign's contact
 reports, `documentation/campaign/living-world.md`; among playable missions only one GWX
@@ -198,6 +263,7 @@ OAE none (`real_missions_multiplayer`).
 | Seats | `seats(text)`, `seat_count`, `seat_classes` (each seat's own `Class`, the default boat). |
 | Choice | `apply_seats(text, &[SeatChoice { seat, class }])`: the chosen seats' units stay (the others and their waypoints are removed: an empty seat is not spawned), a chosen `class` replaces the seat's `Class=`; everything else is kept byte for byte. Refused: no seat, a seat out of range or chosen twice, a class name with other than letters, digits, `_`, `-`. |
 | Loading | `load_mission_bytes(vfs, catalog, label, &mission_bytes(text), seed, LoadOptions { seated: true, .. })` (or `build_scenario_with(.., BuildOptions { seated: true })`): every commander submarine spawns as a player boat, each with its crew, in seat order, so `seat_units(state, seats)` maps each chosen seat to its unit (an error when a seat's class did not load). Without `seated` only the first commander submarine plays (single missions). |
+| Sides | Each seat's boat is on its country's side of the start date, whatever the file says ("Sides"); every seat of the data is German and every mission in the war, so all seats are Axis. |
 | Texts | Mission texts are the file decoded from cp1252 (`opensh_formats::text::decode_cp1252`); `mission_bytes` encodes one back for loading. |
 
 Tests: `mission::seats` unit tests (seat order, removal, class swap, refusals, the seat map);

@@ -30,10 +30,9 @@ pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
 /// Speed of ahead slow for `unit` on its present plant (diesels surfaced, electric
 /// submerged; m/s). An ordered speed at or below it is left alone by silent running.
 pub(super) fn slow_speed(state: &SimState, unit: UnitId) -> f64 {
-    let body = &state.bodies[unit.index()];
     match &state.class_of(unit).params {
         ClassParams::Submarine(p) => {
-            let max = if crate::physics::SubmarineParams::surfaced(body) {
+            let max = if state.on_surface(unit) {
                 p.ship.max_speed()
             } else {
                 p.electric.max_speed

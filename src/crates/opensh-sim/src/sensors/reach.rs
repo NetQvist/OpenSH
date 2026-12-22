@@ -31,8 +31,8 @@ pub(crate) struct Reach {
     /// The eye's terms (`None`: it sees nothing now).
     eye: Option<EyeTerms>,
     lookouts: f64,
-    /// Its eye's band: its set's range (an AI lookout's, an aircraft's eyes, the watch's,
-    /// a periscope's).
+    /// Its eye's band: its set's range (an AI unit's own record's, the watch's, a
+    /// periscope's).
     cap: f64,
     /// The longest range of its hydrophone, active sonar (as heard: a ping betrays the
     /// pinger farther than it reaches), radar and radar warning receiver (m).
@@ -45,7 +45,7 @@ pub(crate) struct Reach {
 /// navigation map's sensor circles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SensorRanges {
-    /// The end of the eye's band: an AI lookout's `AI_Visual` set, an aircraft's, the
+    /// The end of the eye's band: the visual record an AI ship, boat or aircraft links, the
     /// watch's or the periscope's.
     pub visual: f64,
     /// The hydrophone's `MaxRange`.
@@ -89,8 +89,7 @@ pub fn sensor_ranges(state: &SimState, id: UnitId) -> SensorRanges {
     if !info.alive || info.removed || info.kind == UnitKind::Torpedo {
         return SensorRanges::default();
     }
-    let through_periscope =
-        info.kind == UnitKind::Submarine && state.bodies[id.index()].depth() > SURFACED_MAX_DEPTH;
+    let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(id);
     let a = &state.sensors.acoustic;
     let radar = state
         .sensors
@@ -108,10 +107,10 @@ pub fn sensor_ranges(state: &SimState, id: UnitId) -> SensorRanges {
                 .map_or(0.0, |s| s.max_range),
         )
         .max(state.air.radar_range_of(id));
-    let eye_arc = if !info.player && info.kind != UnitKind::Aircraft {
-        ai_eye(state, id).map_or(ALL_ROUND, |e| e.bearings)
-    } else {
+    let eye_arc = if info.player {
         ALL_ROUND
+    } else {
+        ai_eye(state, id).map_or(ALL_ROUND, |e| e.bearings)
     };
     SensorRanges {
         visual: unit_eye_cap(state, id, through_periscope),
@@ -141,10 +140,9 @@ impl Reach {
             _ => state
                 .damage
                 .hull(id)
-                .and_then(|d| eye_height(info.kind, body, d.height, scope)),
+                .and_then(|d| eye_height(info.kind, body, d.height, state.on_surface(id), scope)),
         };
-        let through_periscope =
-            info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
+        let through_periscope = info.kind == UnitKind::Submarine && !state.on_surface(id);
         let cap = unit_eye_cap(state, id, through_periscope);
         let a = &state.sensors.acoustic;
         let hydrophone = a.hydrophone(id).map_or(0.0, |s| s.max_range);

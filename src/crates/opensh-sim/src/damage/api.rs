@@ -783,10 +783,14 @@ impl DamageState {
             .and_then(|r| r.hull)
             .is_some_and(|h| h.submarine);
         if boat {
-            1.0
-        } else {
-            self.screw_share(id) * ship_flood_throttle(self.ship_flooding(id))
+            return 1.0;
         }
+        // Nearly every ship is whole and dry, and she is asked several times a tick.
+        let zones = self.flotation_zones(id);
+        if zones.iter().all(|w| w.wreck <= 0.0 && w.fill <= 0.0) {
+            return ship_flood_throttle(self.flooding(id));
+        }
+        self.screw_share(id) * ship_flood_throttle(self.ship_flooding(id))
     }
 
     /// A ship's flooding x for her throttle ([`ship_flood_throttle`]): the sum of her zones'
@@ -796,8 +800,8 @@ impl DamageState {
     pub fn ship_flooding(&self, id: UnitId) -> f64 {
         let zones = self
             .keel
-            .plan(id)
-            .map_or(0.0, |plan| flotation::held(&plan, self.flotation_zones(id)));
+            .plan_ref(id)
+            .map_or(0.0, |plan| flotation::held(plan, self.flotation_zones(id)));
         zones.max(self.flooding(id))
     }
 

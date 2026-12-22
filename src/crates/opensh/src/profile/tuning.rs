@@ -112,11 +112,18 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         }
     }
     load_random_options(&mut t, settings);
-    // How fast the actual wind follows a weather change: the environment data's rates
-    // (every set 0.01, D).
-    t.weather.wind_rates = opensh_world::environment::wind_change_speeds(vfs);
-    if t.weather.wind_rates.is_none() {
-        tracing::info!("no wind change rates in the environment data: the built-in rates");
+    // How fast the weather follows a change: the environment data's rates, the fog no faster
+    // than GWX's (stock's and OAE's would turn it within a second).
+    let read = opensh_world::environment::ChangeSpeeds::load(vfs);
+    let built_in = opensh_sim::tuning::ChangeRates::default();
+    t.weather.rates = opensh_sim::tuning::ChangeRates {
+        wind: read.wind.unwrap_or(built_in.wind),
+        heading: read.heading.unwrap_or(built_in.heading),
+        fog: read.fog.map_or(built_in.fog, |f| f.min(built_in.fog)),
+        rain: read.rain.unwrap_or(built_in.rain),
+    };
+    if [read.wind, read.heading, read.fog, read.rain].contains(&None) {
+        tracing::info!("weather change rates missing in the environment data: {read:?}");
     }
     t.air = air_model(settings);
     load_combat_rules(&mut t, global.as_ref(), settings);

@@ -641,8 +641,8 @@ pub fn ship_rudder_efficiency(
 
 /// Ship `id`'s rudder efficiency from her zones' damage ([`ship_rudder_efficiency`]).
 pub fn ship_rudder_health(state: &crate::state::SimState, id: crate::state::UnitId) -> f64 {
-    let plan = state.damage.keel.plan(id);
-    ship_rudder_efficiency(plan.as_deref(), state.damage.flotation_zones(id))
+    let plan = state.damage.keel.plan_ref(id);
+    ship_rudder_efficiency(plan, state.damage.flotation_zones(id))
 }
 
 /// The helmsman's wanted turn rate (rad/s, towards the course) for a heading error `error`

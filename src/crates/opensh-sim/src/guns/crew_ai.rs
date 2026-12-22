@@ -36,6 +36,12 @@ pub struct CrewGunnery {
     pub deck_selection: f64,
     /// The flak firing at will picks aircraft this close (m; `AAGuns Selection Range`).
     pub flak_selection: f64,
+    /// The weapons officer recommends torpedo targets this close (m; `Recomended Torpedo
+    /// Range`).
+    pub torpedo_recommended: f64,
+    /// The watch officer recommends deck gun targets this close (m; `Recomended Deck Guns
+    /// Range`).
+    pub deck_recommended: f64,
 }
 
 impl Default for CrewGunnery {
@@ -46,6 +52,8 @@ impl Default for CrewGunnery {
             flak_bands: [500.0, 1000.0, 1500.0],
             deck_selection: 8000.0,
             flak_selection: 2000.0,
+            torpedo_recommended: 2000.0,
+            deck_recommended: 2000.0,
         }
     }
 }
@@ -74,6 +82,9 @@ impl CrewGunnery {
         }
         read("Cannon Selection Range", &mut g.deck_selection);
         read("AAGuns Selection Range", &mut g.flak_selection);
+        // The data's own spelling.
+        read("Recomended Torpedo Range", &mut g.torpedo_recommended);
+        read("Recomended Deck Guns Range", &mut g.deck_recommended);
         g
     }
 
@@ -123,6 +134,7 @@ mod tests {
             flak_bands: [1000.0, 3000.0, 4000.0],
             deck_selection: 15_000.0,
             flak_selection: 6000.0,
+            ..CrewGunnery::default()
         };
         assert_eq!(
             g.engage_range(GunStation::Deck, DECK_ENGAGE_RANGES[1]),

@@ -39,9 +39,9 @@
 - Engine-drawn parts over the layout (`StationView::engine_overlay`, called from
   `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
   the frame's picture so the frame cuts it), the `Compass` strip scrolled to
-  `HudModel.optic_look` (relative bearing) in black fading to its ends, and the lock
-  triangle (green and pointing up under the crosshair while locked, orange and
-  pointing down over it while a torpedo runs). On every optic page
+  `HudModel.optic_look` (relative bearing) in black fading to its ends. On the periscope and
+  UZO pages of every set the locked target's mark (`target_mark::draw`;
+  `game/periscope-and-tdc.md`, "Target mark"). On every optic page
   the card's tick (`Accept`) shows its highlighted orange material while the TDC is locked
   and the cross (`Reject`) otherwise (`UiState::set_lit`: the cross orange before
   the lock, the tick from the lock on and after the shot), and the gyro counter holds the
@@ -104,7 +104,7 @@
   - The data set's engine-drawn reticle parts (profile `[OPTICS] EngineReticle`,
     `Hud::set_engine_reticle`, set at the HUD's load beside the stopwatch items) gate these
     marks: `centre` the stock periscope's cross-hair and the UZO's centre line,
-    `graduations` the rulers and their ticks of both, `lock` the UZO's lock triangle
+    `graduations` the rulers and their ticks of both
     (`game/periscope-and-tdc.md`, "Engine-drawn reticle").
 - Scene blur: the periscope views blur the 3D scene (not the interface) while the scope
   travels or the boat is above the blur speed (`Renderer::set_scene_blur`, a 17-tap blur in

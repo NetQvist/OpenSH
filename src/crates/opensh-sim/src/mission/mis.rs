@@ -158,11 +158,16 @@ pub struct MisUnit {
     pub cargo_int: Option<i64>,
     /// `CargoExt`: index into `Sea/CargoDef.cfg` (deck cargo); `None` if absent or negative.
     pub cargo_ext: Option<i64>,
-    /// `CfgDate` (`YYYYMMDD`): the date of the class's fit the unit carries; `None` if
-    /// absent or not a date (one GWX file writes 7 digits).
+    /// `CfgDate` (`YYYYMMDD`): the date of the class's fit the unit carries, brought up to
+    /// the mission's start when it loads (`mission::dated`); `None` if absent or not a date
+    /// (one GWX file writes 7 digits).
     pub cfg_date: Option<u32>,
-    /// `EvolveFromEntryDate`: the fit follows the date the unit is in play, not `CfgDate`.
+    /// `EvolveFromEntryDate`: the unit has been under way since its entry date and time
+    /// ([`super::head_start`]; a group: its command unit's).
     pub evolve: bool,
+    /// Its route ended before the start and took it out of the mission
+    /// ([`super::head_start`]); false as read.
+    pub route_ended: bool,
     /// Waypoints in order.
     pub waypoints: Vec<MisWaypoint>,
     /// Index of the waypoint the unit steers for first: 0 as read; set by the head start of
@@ -189,14 +194,6 @@ pub struct MisGroup {
 /// A group's `Category` of aircraft: its members without waypoints fly the command
 /// unit's route at their start offset (`documentation/simulation/missions.md`, "Missions").
 pub const AIR_CATEGORY: i64 = 1;
-
-impl MisUnit {
-    /// The date (`YYYYMMDD`) of the fit the unit carries when it is not the mission's: its
-    /// `CfgDate`, unless `EvolveFromEntryDate` lets the fit follow the date in play.
-    pub fn fit_date(&self) -> Option<u32> {
-        if self.evolve { None } else { self.cfg_date }
-    }
-}
 
 impl MisGroup {
     /// Index of the command unit: the unit named by `CommandUnitName`, else the first.

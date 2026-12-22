@@ -97,15 +97,16 @@ impl WorldRun {
     }
 
     /// Stock's "Report contacts" (2905): the radio man names the nearest radio contact
-    /// still standing, or that none was heard (`world::nearest_contact_line`); in a set
-    /// without those lines he says nothing.
-    pub fn nearest_contact(&mut self, t: CampaignTime, centre: GeoPos) {
+    /// still standing, its bearing off the bow of the boat on `heading` (radians), or that none
+    /// was heard (`world::nearest_contact_line`); in a set without those lines he says nothing.
+    pub fn nearest_contact(&mut self, t: CampaignTime, centre: GeoPos, heading: f64) {
         let near = world::nearest_radio_contact(
             &self.heard,
             t,
             WorldPos::from_geo(centre),
             &self.reports.contacts,
-        );
+        )
+        .map(|(bearing, km)| ((bearing - heading.to_degrees()).rem_euclid(360.0), km));
         if let Some(line) = world::nearest_contact_line(&self.texts, near) {
             self.say(t, line);
         }

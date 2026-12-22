@@ -49,8 +49,8 @@ fn sightings(
             }
             let shooter = state.weapons.run(w.torpedo).map(|r| r.shooter);
             if shooter
-                .and_then(|b| state.units.get(b.index()))
-                .is_some_and(|b| !hostile(u.side, b.side))
+                .filter(|b| b.index() < state.units.len())
+                .is_some_and(|b| !crate::asw::hostile_units(state, s, b))
             {
                 continue;
             }
@@ -150,8 +150,8 @@ pub(crate) fn alarms(
                 .iter()
                 .any(|(_, _, p)| plan_units(p).iter().any(|&u| u != a.victim));
         for (due, leader, from) in passed {
-            // An aircraft that takes the contact attacks its datum (a boat seen moves on
-            // at the speed it had; a torpedo's fix is a still point).
+            // An aircraft that takes the contact attacks its datum once it has reached it (a
+            // boat seen moves on at the speed it had; a torpedo's fix is a still point).
             if state.units[leader.index()].kind == UnitKind::Aircraft {
                 if let Some(boat) = a.shooter {
                     let velocity = if a.found {
@@ -160,7 +160,16 @@ pub(crate) fn alarms(
                     } else {
                         DVec3::ZERO
                     };
-                    crate::air::take_contact(state, leader, boat, a.fix, velocity);
+                    let on_its_way = due.0.saturating_sub(tick.0) as f64 * DT;
+                    let r = &mut state.asw.rows[leader.index()];
+                    if r.queued_contact.is_none_or(|q| due < q.due) {
+                        r.queued_contact = Some(PassedContact {
+                            due,
+                            boat,
+                            fix: a.fix + velocity * on_its_way,
+                            velocity,
+                        });
+                    }
                 }
                 continue;
             }
@@ -220,14 +229,44 @@ pub(crate) fn alarms(
     {
         group_share(state);
     }
-    // Alarms due arrive (the victim's group's in the tick of the attack).
+    // Alarms due arrive (the victim's group's in the tick of the attack), and the contacts
+    // passed on to aircraft.
+    let mut passed_on: Vec<(UnitId, PassedContact)> = Vec::new();
     for i in state.live_ids().map(|id| id.index()) {
         let r = &mut state.asw.rows[i];
+        if let Some(q) = r.queued_contact.take_if(|q| q.due <= tick) {
+            passed_on.push((UnitId(i as u32), q));
+        }
         if let Some((due, fix)) = r.queued_alarm
             && due <= tick
         {
             r.queued_alarm = None;
             r.alarm = Some(fix);
+        }
+    }
+    for (aircraft, q) in passed_on {
+        crate::air::take_contact(state, aircraft, q.boat, q.fix, q.velocity);
+    }
+}
+
+/// A contact on its way to an aircraft: when it arrives (the passing unit's round), the
+/// boat, where she is reckoned then and how she moves.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct PassedContact {
+    pub(super) due: Tick,
+    pub(super) boat: UnitId,
+    pub(super) fix: DVec3,
+    pub(super) velocity: DVec3,
+}
+
+impl Default for PassedContact {
+    fn default() -> Self {
+        Self {
+            due: Tick(0),
+            boat: UnitId(0),
+            fix: DVec3::ZERO,
+            velocity: DVec3::ZERO,
         }
     }
 }
@@ -429,11 +468,10 @@ pub(super) fn attackers_left(state: &SimState, i: usize, hunting: &[usize]) -> b
 
 /// Whether `u`'s own sensors hold a live hostile ship, submarine or aircraft.
 fn holds_hostile(state: &SimState, u: UnitId) -> bool {
-    let side = state.units[u.index()].side;
     state.sensors.held_by(u).any(|t| {
         state.units.get(t.index()).is_some_and(|x| {
             x.alive
-                && crate::sensors::acoustic::hostile(side, x.side)
+                && crate::asw::hostile_units(state, u, t)
                 && matches!(
                     x.kind,
                     UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
@@ -777,5 +815,65 @@ mod tests {
         // A member off patrol.
         state.asw.rows[b.index()].set_mode(EscortMode::Search, state.tick);
         assert!(group_busy(&state, g, boat));
+    }
+
+    /// A contact passed on to an aircraft reaches it at the passing ship's round, the boat
+    /// reckoned on to where she is then, not at the moment of the detection.
+    #[test]
+    fn an_aircraft_takes_a_passed_contact_after_its_delay() {
+        use crate::air::{AirMode, AircraftParams};
+        use crate::physics::SubmarineParams;
+        use crate::state::{Body, ClassParams, Side, UnitClass};
+        let mut state = SimState::new(5);
+        let ship = destroyer(&mut state, DVec3::ZERO);
+        let class = state.add_class(UnitClass {
+            name: "plane".into(),
+            model: String::new(),
+            params: ClassParams::Aircraft(AircraftParams::stand_in_patrol()),
+        });
+        let body = Body {
+            position: DVec3::new(0.0, 500.0, 5000.0),
+            speed: 60.0,
+            ..Body::default()
+        };
+        let plane = state.spawn("p", UnitKind::Aircraft, Side::Allies, class, false, body);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let body = Body {
+            position: DVec3::new(0.0, 0.0, -2000.0),
+            speed: 5.0,
+            ..Body::default()
+        };
+        let boat = state.spawn("b", UnitKind::Submarine, Side::Axis, class, true, body);
+        state.detail.set_force_full(true);
+        state.sensors.force_hold(ship, boat);
+        let mut events = Vec::new();
+        let mut scratch = crate::asw::AswScratch::default();
+        let attacks = |state: &SimState| {
+            let view = state.air.view(plane).expect("an aircraft");
+            view.mode == AirMode::Attack && view.target == Some(boat)
+        };
+        alarms(&mut state, &mut events, &mut scratch);
+        let q = state.asw.rows[plane.index()]
+            .queued_contact
+            .expect("on its way");
+        assert!(q.due > state.tick && q.boat == boat);
+        let seconds = (q.due.0 - state.tick.0) as f64 * DT;
+        assert!((0.05..=1.3).contains(&seconds), "{seconds} s");
+        let fix = own_fix(&state, ship, boat).expect("held").1.position;
+        let moved = flat(q.fix) - flat(fix);
+        assert!((moved - q.velocity * seconds).length() < 1e-9);
+        assert!((q.velocity.length() - 5.0).abs() < 1e-9);
+        assert!(!attacks(&state), "not at the moment of the detection");
+        state.tick = Tick(q.due.0 - 1);
+        alarms(&mut state, &mut events, &mut scratch);
+        assert!(!attacks(&state), "not before it is due");
+        state.tick = q.due;
+        alarms(&mut state, &mut events, &mut scratch);
+        assert!(attacks(&state), "when it is due");
+        assert_eq!(state.asw.rows[plane.index()].queued_contact, None);
     }
 }

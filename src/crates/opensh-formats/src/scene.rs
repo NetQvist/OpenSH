@@ -162,14 +162,31 @@ pub struct Material {
 }
 
 impl Material {
-    /// Bit 0: the texture has an alpha channel (Likely).
-    pub fn has_alpha(&self) -> bool {
+    /// Bit 0: drawn blended, by the texture's alpha (*reference*).
+    pub fn blended(&self) -> bool {
         self.texture_flags & 1 != 0
     }
 
-    /// Bit 1 set and bit 15 clear: the texture alpha is a cut-out mask (Likely).
+    /// Bit 1: both sides of the faces are drawn (*reference*).
+    pub fn two_sided(&self) -> bool {
+        self.texture_flags & 0x2 != 0
+    }
+
+    /// Bit 6: the pixels in the colour of the picture's first stored pixel are cut away, the
+    /// alpha is tested (*reference*).
+    pub fn colour_keyed(&self) -> bool {
+        self.texture_flags & 0x40 != 0
+    }
+
+    /// Whether the surface has holes: colour keyed, or a two-sided one that is blended (by
+    /// its flag or its opacity), whose alpha is no gloss mask: panes, nets, propeller discs
+    /// (*ours*: cut out by the alpha, not blended). Any other surface is solid whatever its
+    /// texture's alpha holds.
     pub fn alpha_cutout(&self) -> bool {
-        self.texture_flags & 0x2 != 0 && !self.alpha_is_gloss()
+        self.colour_keyed()
+            || (self.two_sided()
+                && (self.blended() || self.opacity < 255)
+                && !self.alpha_is_gloss())
     }
 
     /// Bit 15: the texture alpha is a gloss/specular mask, not transparency (Likely).

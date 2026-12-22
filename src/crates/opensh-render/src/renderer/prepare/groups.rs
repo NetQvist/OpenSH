@@ -201,9 +201,22 @@ impl Renderer {
                 groups,
             );
         }
+        // The marks over dived boats: an aid, so drawn with the particles switched off too.
+        let marks = if v.ocean && !v.indoor && self.hull_water.mark_picture {
+            crate::effects::surface_mark::marks(
+                &self.hull_water.marks,
+                camera.position,
+                &sea_surface,
+                groups,
+            )
+        } else {
+            0
+        };
         let lights = &mut sea.ships.lights;
         add_combat_lights(lights, &combat.lights, camera.position);
-        let particles: &[ParticleRaw] = if fx.particles {
+        // With the particles off only the marks are in the groups; nothing else is drawn.
+        let none = (!fx.particles && marks > 0).then(crate::effects::EffectsState::default);
+        let particles: &[ParticleRaw] = if fx.particles || marks > 0 {
             // One clock: the ships' when set (the game passes the same time to both).
             let time = if self.ships.is_empty() {
                 self.effects.time
@@ -218,10 +231,14 @@ impl Renderer {
             particles::build_into(
                 &mut scratch.particles,
                 &ParticleSources {
-                    state: &self.effects,
+                    state: none.as_ref().unwrap_or(&self.effects),
                     time,
-                    ship_smoke: &sea.ships.smoke,
-                    ships: &sea.ships.particles,
+                    ship_smoke: if fx.particles { &sea.ships.smoke } else { &[] },
+                    ships: if fx.particles {
+                        &sea.ships.particles
+                    } else {
+                        &[]
+                    },
                     extra: scratch.groups.as_slice(),
                     density: fx.particle_density,
                     camera: camera.position,
@@ -238,7 +255,11 @@ impl Renderer {
             &self.ctx.device,
             &self.ctx.queue,
             particles,
-            &EffectsUniforms::new(camera, v.width, v.height),
+            &EffectsUniforms::new(camera, v.width, v.height).with_exposure(
+                // As `write_post_uniforms` (the data's sky shows at its own exposure).
+                self.display_exposure.map_or(v.lighting.exposure, |_| 1.0),
+                self.exposure.is_auto(),
+            ),
         );
     }
 }

@@ -26,7 +26,7 @@ pub fn scenario_weather(weather: Weather, is_mission: bool, wind: Option<f64>) -
     let mut w = weather;
     if !is_mission {
         w.wind_speed = SLICE_WIND_SPEED;
-        w.wind_heading_deg = 180.0;
+        w.wind_heading_deg = 0.0;
     }
     if let Some(speed) = wind {
         w.wind_speed = speed;
@@ -40,18 +40,18 @@ mod tests {
     use glam::DVec2;
 
     #[test]
-    fn wind_heading_is_the_direction_of_travel() {
+    fn wind_heading_is_where_the_wind_comes_from() {
         let east = wind_direction(90.0);
-        assert!((east - DVec2::X).length() < 1e-12, "{east}");
+        assert!((east + DVec2::X).length() < 1e-12, "{east}");
         let north = wind_direction(0.0);
-        assert!((north - DVec2::new(0.0, -1.0)).length() < 1e-12, "{north}");
+        assert!((north - DVec2::Y).length() < 1e-12, "{north}");
         let s = sea_state(&Weather {
             wind_speed: 12.0,
             wind_heading_deg: 180.0,
             ..Weather::default()
         });
         assert_eq!(s.wind.speed, 12.0);
-        assert!((s.wind.direction - DVec2::Y).length() < 1e-12);
+        assert!((s.wind.direction + DVec2::Y).length() < 1e-12);
         let bad = sea_state(&Weather {
             wind_speed: f64::NAN,
             wind_heading_deg: f64::INFINITY,

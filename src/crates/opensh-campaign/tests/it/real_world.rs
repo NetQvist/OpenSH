@@ -11,7 +11,7 @@ use opensh_campaign::world::{
     ContactReports, DockKind, RadioContacts, Reporter, WorldOrders, WorldTexts, site_specs,
     supply_points,
 };
-use opensh_campaign::{Area, Campaign, CampaignTime, GroupCategory};
+use opensh_campaign::{Area, Campaign, CampaignTime, GroupCategory, SpawnGroup};
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::event::SimEventKind;
@@ -819,5 +819,81 @@ fn real_world_reactive_air_cover() {
             "{label}: Biscay 1943-06-01, 5 seeds: {plain} launches, {raised} after a sighting"
         );
         assert!(raised >= plain);
+    });
+}
+
+/// The single missions in the campaign's world (`documentation/simulation/missions.md`,
+/// "The world around a single mission"): prints what the layers place around each mission's
+/// boat at its start. The missions whose file holds only the boat (stock's harbour raid,
+/// many of GWX's) find ships there, and a ship that joins counts for the mission's script
+/// with her class's tonnage and renown.
+#[test]
+#[ignore]
+fn real_world_single_missions_have_their_surroundings() {
+    par_sets(|label, vfs| {
+        let campaign = load(vfs);
+        let catalog = UnitCatalog::build(vfs);
+        let paths: Vec<String> = vfs
+            .files_in("data")
+            .into_iter()
+            .map(|e| e.path.clone())
+            .filter(|p| {
+                let p = p.to_ascii_lowercase();
+                p.starts_with("data/singlemissions/english/") && p.ends_with(".mis")
+            })
+            .collect();
+        assert!(!paths.is_empty(), "{label}");
+        let mut joined = 0;
+        for path in &paths {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
+            let h = &f.header;
+            let t = CampaignTime::from_ymd_hm(h.year, h.month, h.day, h.hour, h.minute).unwrap();
+            let boat = f.all_units().find(|u| u.commander).expect("a boat");
+            let at = WorldPos::from_mission(boat.long, boat.lat, 0.0);
+            let near = campaign.spawns_in(t, &Area::around(at.to_geo(), 200_000.0), 1);
+            let sea: Vec<_> = near
+                .iter()
+                .filter(|g| g.category == GroupCategory::Sea && !g.units.is_empty())
+                .collect();
+            let alone = f.all_units().count() == 1;
+            println!(
+                "{label} {} {t}: {} others in the file, {} groups at sea around",
+                h.title,
+                f.all_units().count() - 1,
+                sea.len()
+            );
+            if !alone {
+                continue;
+            }
+            assert!(!sea.is_empty(), "{label} {path}: an empty sea");
+            // The nearest group joins the running mission.
+            let g = sea
+                .iter()
+                .min_by(|a, b| {
+                    let km = |g: &SpawnGroup| g.position.horizontal_distance(at);
+                    km(a).total_cmp(&km(b))
+                })
+                .unwrap();
+            let mut state = mission::load_mission_with(vfs, &catalog, path, 1)
+                .unwrap()
+                .state;
+            let group = g.to_mis_group();
+            let (ids, _) = mission::spawn_group(&mut state, vfs, &catalog, &group, t.date_code());
+            let Some(&id) = ids.first() else { continue };
+            joined += 1;
+            let script = state.mission.as_deref().expect("a script");
+            assert_eq!(script.class_tonnage.len(), state.classes.len());
+            let class = state.units[id.index()].class.0 as usize;
+            let renown = mission::class_cfg_number(
+                vfs,
+                &catalog,
+                &state.classes[class].name,
+                "RenownAwarded",
+            );
+            assert_eq!(script.renown_awarded(&state, id), renown.unwrap_or(0.0));
+            assert!(script.class_tonnage[class].is_some_and(|t| t > 0.0));
+        }
+        println!("{label}: {joined} missions with only the boat");
+        assert!(joined >= 1 || label == "oae", "{label}");
     });
 }

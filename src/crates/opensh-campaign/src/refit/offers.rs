@@ -74,19 +74,11 @@ impl GunOffer {
 pub struct TorpedoOffer {
     /// `Idx`.
     pub index: usize,
-    /// Regular supply from (year-month ordinal).
+    /// On sale from its regular `Year`/`Month` (year-month ordinal). The section's
+    /// `PrototypeYear`/`PrototypeMonth` sell nothing (*reference*).
     pub from: i32,
-    /// Prototype from (year-month ordinal; the earliest purchase).
-    pub prototype: Option<i32>,
     /// Price per torpedo.
     pub price: f64,
-}
-
-impl TorpedoOffer {
-    /// The earliest month it can be loaded: the prototype date, else the supply date.
-    pub fn earliest(&self) -> i32 {
-        self.prototype.map_or(self.from, |p| p.min(self.from))
-    }
 }
 
 /// A system (`[EQUIP<n>]`, `[SPECIAL<n>]` item).
@@ -172,6 +164,8 @@ pub enum Refusal {
     },
     /// No torpedo of the free load left to replace.
     NoRoom,
+    /// The flotilla has none of this torpedo left in this stay ([`TorpedoStock`]).
+    OutOfStock,
     /// A boat type the flotilla does not sail (`office`).
     NotInFlotilla,
     /// An emblem the captain's renown gives no right to (`crate::emblems::may_carry`).
@@ -207,6 +201,7 @@ impl std::fmt::Display for Refusal {
             Refusal::Downgrade => write!(f, "an older boat"),
             Refusal::NotEnoughRenown { price } => write!(f, "not enough renown ({price:.0})"),
             Refusal::NoRoom => write!(f, "no torpedo of the free load left to replace"),
+            Refusal::OutOfStock => write!(f, "none left in the flotilla's stock"),
             Refusal::NotInFlotilla => write!(f, "not a boat of the flotilla"),
             Refusal::NoEmblemRight => write!(f, "no right to this emblem yet"),
             Refusal::WarOver => write!(f, "the war ends before the boat could sail"),

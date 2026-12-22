@@ -73,6 +73,7 @@ mod keys;
 mod lifecycle;
 mod officer_keys;
 pub(crate) mod scene;
+mod sea_log;
 mod shell;
 mod sim_link;
 mod stations;
@@ -148,6 +149,8 @@ struct Game {
     /// Frame time statistics of the game frames (CPU time of `redraw`).
     frame_stats: FrameStats,
     log: EventLog,
+    /// What the captain's log's own entries need in a mission without a career.
+    mission_log: sea_log::MissionLog,
     fire: FireControl,
     view: View,
     /// Navigation and attack maps (F5, F6), the plotted course and its navigator.
@@ -164,6 +167,9 @@ struct Game {
     stations: StationTrail,
     /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
     board: Option<crate::campaign::career::BoardReader>,
+    /// A single mission's radio (the campaign's world around it; a career patrol has its
+    /// board).
+    radio: Option<crate::campaign::mission_world::RadioReader>,
     /// The career patrol ended (the shell then shows the report).
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
     /// The mission's debriefing as last published (missions with a script).

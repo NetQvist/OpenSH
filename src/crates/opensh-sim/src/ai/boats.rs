@@ -303,7 +303,7 @@ pub(crate) fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         let body = state.bodies[i];
         let mut row = state.ai.boats.rows[i].clone();
         let was = row.mode;
-        let crash = choose_mode(state, id, &body, &mut row, dark, orders);
+        let crash = choose_mode(state, id, &mut row, dark, orders);
         let look = Look {
             was,
             crash,
@@ -326,13 +326,12 @@ fn seconds_since(tick: Tick, since: Option<Tick>) -> f64 {
 fn choose_mode(
     state: &SimState,
     id: UnitId,
-    body: &Body,
     row: &mut Row,
     dark: bool,
     orders: &mut Vec<Order>,
 ) -> bool {
     let tick = state.tick;
-    let surfaced = SubmarineParams::surfaced(body);
+    let surfaced = state.on_surface(id);
     let was = row.mode;
     let seconds = |since: Option<Tick>| seconds_since(tick, since);
     // Threats first.

@@ -29,11 +29,16 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   same components.
 - **Visual sensors:** what a target shows (silhouette, top, its light) and
   the observer's eye terms are computed once per tick instead of once per pair; a pair
-  beyond its eye's band and horizon (squared distance first) skips the exact rule. Both are exact. A held contact in sight is re-evaluated every 5 ticks
-  (`HELD_RECHECK_TICKS`, staggered by observer and target) and kept in sight in between:
-  its loss is noticed at most 0.2 s late against the 60 s it is kept anyway. Contacts being
-  gained are evaluated every tick (detection times unchanged). In a convoy by day nearly
-  every pair is in sight, so the re-check carries most of the gain.
+  beyond its eye's band and horizon (squared distance first) skips the exact rule. Both are exact. A contact the
+  player's watch holds in sight is re-evaluated every 5 ticks (`HELD_RECHECK_TICKS`,
+  staggered by observer and target) and kept in sight in between: its loss is noticed at
+  most 0.2 s late against the 60 s it is kept anyway. Contacts being gained are evaluated
+  every tick (detection times unchanged). An enemy eye looks at its rounds only (about once
+  a second), at its held contacts too, and keeps them in between. In a convoy by day nearly
+  every pair is in sight, so the two carry most of the gain.
+- **Hulls that hide contacts** (`blocking::Screens`): the hulls in play are noted once per
+  tick, and only a look that would catch a contact is tested against them, by place and
+  height before any angle.
 - **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
   no set is cloned per tick; target velocities and disturbed water once per tick. Exact.
 - **Spatial broad phase** (`broad`): no pairwise query loops over every pair. A
@@ -116,6 +121,15 @@ lost unchanged (1289/96).
   OAE 49.7–53.4 → 33.8–36.9, GWX 38.9–51.4 → 22.3–33.5.) The traces of the pilot (every
   10 s), the round trips and the summaries are identical to the build before, a patrol
   lost to mines included.
+- **Ships' zone plans** (`damage::flotation`): how fast a ship can go is asked by her
+  convoy, her engines and her rudder several times a tick, and each answer went through the
+  names of her hundred or so zone boxes for her engine rooms, screws and rudders. Now a ship
+  whose boxes are all whole and dry, as nearly every ship is, answers without looking at
+  them; a box that takes no water is passed over before its zone is looked up, and the crush
+  check turns her hull once, not once per box. Before → after on a loaded machine
+  (`stress_sim_tick_41_units`, stock, µs per tick): 3095–3479 → 497–551, orders 1133–1280 →
+  96–108, damage 426–472 → 47–56; contacts gained and lost unchanged. Run ahead of the other
+  programs (high priority) the step takes 389–391 stock, 289–292 OAE and 292–296 GWX.
 - **Long patrols** (rows kept for every unit ever streamed in, the removed units' rows,
   their per-row work, streaming ahead): `performance-long-patrols.md`.
 - **Hull waves near the player** (Physics → "Sea"): the hulls within 3 km of the player's

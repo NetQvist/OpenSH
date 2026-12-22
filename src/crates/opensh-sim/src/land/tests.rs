@@ -1,7 +1,7 @@
 use super::*;
 use crate::guns::AmmoDamage;
 use crate::guns::data::{AmmoSlot, ShellParams};
-use crate::physics::{HullDims, ShipParams};
+use crate::physics::{HullDims, ShipParams, SubmarineParams};
 use crate::state::{Body, ClassParams, UnitClass};
 
 fn gun(name: &str, role: GunRole) -> GunParams {
@@ -47,6 +47,7 @@ fn spec(class: &str, side: Side, x: f64) -> LandSiteSpec {
         name: class.into(),
         class: class.into(),
         side,
+        country: None,
         position: DVec3::new(x, 0.0, 0.0),
         heading: 0.0,
         crew_rating: 4,

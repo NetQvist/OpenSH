@@ -12,6 +12,11 @@ impl Game {
     /// Applies an attack-station action (keys, panel buttons): sends its TDC orders and
     /// logs its report. A lock in the external view also turns the camera to the target.
     pub(super) fn attack_action(&mut self, action: AttackAction) {
+        self.attack_action_on(action, TargetPick::of_view(&self.view));
+    }
+
+    /// [`Self::attack_action`] with the lock picking by `pick`.
+    pub(super) fn attack_action_on(&mut self, action: AttackAction, pick: TargetPick) {
         let Some(snap) = self.link.latest() else {
             return;
         };
@@ -21,7 +26,7 @@ impl Game {
         let ctx = AttackContext {
             snap: &snap,
             view_bearing: self.view_bearing(&snap),
-            pick: TargetPick::of_view(&self.view),
+            pick,
         };
         let out = self.attack.apply(action, &ctx, &mut self.fire);
         for command in out.commands {

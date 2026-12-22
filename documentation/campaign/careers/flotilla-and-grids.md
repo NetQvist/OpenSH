@@ -3,7 +3,8 @@
 ## Careers (`career`, `flotilla`, `grid`, `radio`, `save`)
 
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
-  dated entries (start boat, renown, monthly grid pools, torpedo supply).
+  dated entries (start boat, renown, monthly grid pools, torpedo supply: `dockyard.md`,
+  "Torpedo supply").
 - **A new career's boat** is its dated entry's (`TypeSub<f><d>`, `VersionSub<f><d>`;
   `CareerData::new_career`), named by `Basic.cfg` `[SUBMARINE<n>] Name<v>`; nothing carries
   over from careers made before (GWX, *data*: 1945 entries give a VIIC, VIIC/41 or IXD2, 1939
@@ -43,17 +44,19 @@
   measured from it (stock Wilhelmshaven: the naval base lies about 8.6 km from it).
 - `grid::GridSquare` turns a naval grid name (`AN47`, `CA5432`, and the mods' named seas)
   into a latitude/longitude box (`parse`), and a position into the square that holds it
-  (`at`, `name_at`, 0..4 digits). No data file gives the squares' positions. The rows
-  (`grid::BANDS`) are measured from the stock printed campaign map. AN is irregular
-  (`grid::IRREGULAR`): its lines and labels follow the in-game navigation map
-  (blocks not in reading order, 1.8125° cells in the north, 1.5° in the south, tenth
-  places such as `AN09`); `cells_in` and `squares_in` list the cells and labels of a view
-  for the map. A square is 8.1° of latitude tall. Its width is 8.1°, 10.8°, 13.5° or about 20.2°,
-  growing to the north. The digits split a regular square 3×3 in reading order
-  (`grid::part_cell`). Known gaps: the strip south of 52.8° N outside AN lies in no square.
-  Rows north of 69° and the Black Sea squares are ours. About 2–4 %
-  of the pool squares are coastal squares less than half at sea (test
-  `real_campaign_grid_pool_sea`).
+  (`at`, `name_at`, 0..4 digits). No data file gives the squares' positions; the grid's edges
+  and layout are *reference* values. The large squares are 8.1° of latitude tall and 8.1°,
+  10.8°, 13.5° or about 20.2° wide, growing to the north. Most (`grid::BANDS`) are split 3×3
+  in reading order by each digit (`grid::part_cell`). Fifteen are irregular
+  (`grid::IRREGULAR`, `grid/irregular.rs`: AD, AH, AJ..AO, BF..BH, CF, CH, CJ, CN): their
+  edges step, their upper rows can have wider squares, and their blocks are numbered each in
+  its own way, with tenth places such as `AN09`. They are listed row by row with every
+  square's label; `cells_in` and `squares_in` list the squares and labels of a view for the
+  map. Together the squares cover the sea from the Bay of Biscay to the Baltic without a
+  hole. Every patrol square of all three sets' flotilla tables has its place in the grid;
+  1–2 % of them are coastal squares less than half at sea (test
+  `real_campaign_grid_pool_sea`). Rows north of 67.2° (AA..AC, AP..AS) and the Black Sea
+  squares (CL, CM) are *ours*.
 - `radio::RadioSchedule` holds the headquarters messages
   (`data/Campaigns/Campaign/messages_<lang>.txt`) by date, with a probability roll and
   repeats. Messages are received only while the boat can listen (surfaced or within 1 m of

@@ -302,6 +302,7 @@ impl Report {
             Self::OverloadWarning,
             Self::BatteryLow(20),
             Self::BatteryEmpty,
+            Self::BatteryRecharged(75),
             Self::Fuel {
                 percent: 50,
                 range_nm: Some(3250),

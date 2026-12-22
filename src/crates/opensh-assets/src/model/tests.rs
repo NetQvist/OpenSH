@@ -124,6 +124,7 @@ fn two_texel_map() -> TextureAsset {
         width: 2,
         height: 1,
         rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
+        ..TextureAsset::default()
     }
 }
 

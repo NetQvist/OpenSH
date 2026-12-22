@@ -36,7 +36,6 @@ use glam::DVec3;
 use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
-use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -309,7 +308,7 @@ pub fn update(state: &mut SimState) {
                     && !u.removed
                     && match u.kind {
                         UnitKind::Ship => true,
-                        UnitKind::Submarine => SubmarineParams::surfaced(&state.bodies[id.index()]),
+                        UnitKind::Submarine => state.on_surface(id),
                         UnitKind::Aircraft => true,
                         _ => false,
                     }
@@ -463,7 +462,8 @@ fn light_preference(state: &SimState, id: UnitId) -> u8 {
     }
 }
 
-/// The contact a light turns on: among those within [`REACH_M`] its owner knows of (a
+/// The contact a light turns on: among the hostile ones within [`REACH_M`] (for a ship
+/// `asw::hostile_units`: for a neutral, a boat that attacked neutrals) its owner knows of (a
 /// ship's: held by any of her sensors or remembered by her hunt, [`knowledge`]; a site's:
 /// in its sight), the highest [`light_preference`], then the nearest.
 fn nearest_spotted(
@@ -476,7 +476,10 @@ fn nearest_spotted(
     candidates
         .iter()
         .copied()
-        .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
+        .filter(|&id| match l.unit {
+            Some(u) => crate::asw::hostile_units(state, UnitId(u), id),
+            None => crate::sensors::acoustic::hostile(side, state.units[id.index()].side),
+        })
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
             d <= REACH_M
@@ -540,7 +543,7 @@ pub fn beams(state: &SimState) -> Vec<BeamView> {
 mod tests {
     use super::*;
     use crate::land::{LandSiteSpec, site_of};
-    use crate::physics::{HullDims, ShipParams};
+    use crate::physics::{HullDims, ShipParams, SubmarineParams};
     use crate::state::{Body, ClassParams, Side, UnitClass};
 
     fn scene(daylight: f64, boat_x: f64) -> SimState {
@@ -612,6 +615,20 @@ mod tests {
         far.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut far);
         assert_eq!(far.searchlights.lights[0].target, None);
+    }
+
+    #[test]
+    fn a_neutral_escort_lights_up_a_boat_that_attacked_neutrals() {
+        let mut s = scene(0.0, 1500.0);
+        s.units[1].side = Side::Neutral;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        update(&mut s);
+        assert_eq!(s.searchlights.lights[0].target, None, "at peace");
+        s.asw
+            .offenders
+            .push((UnitId(0), crate::time::Tick(1_000_000)));
+        update(&mut s);
+        assert_eq!(s.searchlights.lights[0].target, Some(0));
     }
 
     #[test]
@@ -793,6 +810,7 @@ mod tests {
             name: "light".into(),
             class: "CDSearchLight".into(),
             side: Side::Allies,
+            country: None,
             position: DVec3::ZERO,
             heading: 0.0,
             crew_rating: 3,

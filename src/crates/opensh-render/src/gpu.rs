@@ -574,7 +574,8 @@ pub(crate) struct EffectsUniforms {
     pub camera_right: [f32; 4],
     /// xyz: camera up (billboard y axis).
     pub camera_up: [f32; 4],
-    /// x, y: output size in pixels; z: camera near distance; w unused.
+    /// x, y: output size in pixels; z: camera near distance; w: the frame's manual exposure,
+    /// negative with the auto-exposure on top ([`Self::with_exposure`]; 0: not given).
     pub viewport: [f32; 4],
 }
 
@@ -587,6 +588,14 @@ impl EffectsUniforms {
             camera_up: (camera.rotation * glam::Vec3::Y).extend(0.0).to_array(),
             viewport: [width as f32, height as f32, camera.near, 0.0],
         }
+    }
+
+    /// With the exposure the frame will be shown at: the `manual` factor and whether the
+    /// auto-exposure multiplies it (what is drawn unlit takes both out again).
+    pub fn with_exposure(mut self, manual: f32, auto: bool) -> Self {
+        let manual = manual.max(1e-9);
+        self.viewport[3] = if auto { -manual } else { manual };
+        self
     }
 }
 

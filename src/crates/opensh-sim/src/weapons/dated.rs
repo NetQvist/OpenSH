@@ -19,6 +19,18 @@ fn year_of(date: u32) -> i32 {
 /// another year than `date` (`YYYYMMDD`) with its class's fit of that year; each class and
 /// year is read once. A fit that does not load leaves the scenario year's (a warning).
 pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
+    let dated: Vec<UnitId> = ids
+        .iter()
+        .copied()
+        .filter(|&id| year_of(state.fit_date(id, date)) != year_of(date))
+        .collect();
+    refit_units(vfs, state, date, &dated);
+}
+
+/// Gives every AI submarine of `ids` its class's fit of the year of its fit date, whatever
+/// fit it has (each class and year is read once; a fit that does not load changes nothing,
+/// with a warning).
+pub(crate) fn refit_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     let mut fits: HashMap<(String, i32), Option<SubmarineFit>> = HashMap::new();
     for &id in ids {
         let info = &state.units[id.index()];
@@ -26,9 +38,6 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             continue;
         }
         let year = year_of(state.fit_date(id, date));
-        if year == year_of(date) {
-            continue;
-        }
         let class = state.class_of(id).name.clone();
         let fit = fits
             .entry((class.to_ascii_lowercase(), year))

@@ -16,8 +16,8 @@ through, from the model and the simulation (`session::periscope_camera_height`, 
 (`opensh_world::tiles::height_at` through `opensh_app::harbour::TerrainGround`, own 16-cell
 cache behind a mutex): depth = − terrain height at world `origin + p` (the mission frame's
 origin, `SimState::mission_origin`). So the floor the boat touches is the floor the player
-sees; at a coast the tiles' waterline rule gives at least about 20 m of water 100 m out where the 200 m
-mask says sea; the deep ocean (relief byte 0) is 1,000 m. `seabed::install(state, land)`
+sees; at a coast the tiles' waterline rule gives at least 16 m of water 100 m out where the 200 m
+mask says sea; the deep ocean (relief byte 0) is 1,500 m. `seabed::install(state, land)`
 is called in `Game::new` before the simulation thread starts and in headless runs before
 the session starts (nothing without land data: `--no-land` keeps the deep ocean). Cells decode on the
 simulation thread on first use (0.1-0.5 ms each); the simulation queries only every few
@@ -25,24 +25,24 @@ metres of travel (`simulation/sea-floor.md`, "Sea floor").
 
 Messages and sound: a damaging `SeabedContact` of the player's boat brings "We're taking
 damage, sir!" and its `Damaged` event "Hull damaged, sir!", the damaged compartments' and
-systems' lines and the damage sounds as for collisions, (there is no "shallow waters" line). A boat aground
-pounds and reports new damage every few seconds. Inside
+systems' lines and the damage sounds as for collisions, (there is no "shallow waters" line). A boat driven
+on aground pounds and reports new damage every few seconds; stopped, she lies quiet. Inside
 the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
 `audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
 string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is
-text only) when asked (a navigator officer order with "keel" in its name) and once when
+text only), from 1000 m on that it is deeper than 1000 meters (4706; the sounder finds no bottom,
+*reference*), when asked with the echo sounder's ping (`game/sound.md`, "Interface sounds"; a navigator officer order with "keel" in its name) and once when
 less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
 than 30 m).
 
-Real data (`tests/it/real_seabed.rs`, with the sea fill): floor depths stock / OAE /
-GWX at Dogger Bank 44 / 33 / 44 m, central North Sea 100 / 74 / 100 m, western Channel
-105 / 69 / 105 m, the open Atlantic and the Biscay abyssal plain 1020 m (byte 0, the fill and
-the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in a new cell,
-0.1 µs after. Single missions with the floor installed, first minute: stock 20 missions,
+Real data (`tests/it/real_seabed.rs`): floor depths stock / OAE / GWX at Dogger Bank
+31 / 24 / 31 m, central North Sea 76 / 56 / 76 m, western Channel 80 / 52 / 80 m, the open
+Atlantic and the Biscay abyssal plain 1500 m (byte 0), the Paris basin −38 m (land); about
+0.1-0.5 ms for a query in a new cell, 0.1 µs after. Single missions with the floor installed, first minute: stock 20 missions,
 322 ships and boats, 0 start below the floor, 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 /
-2758 / 2 exempt / 0 contacts. Player boats start with about 1000 m median water under the
-keel (minimum stock 7 m, OAE 85 m, GWX −2 m). The academy navigation course (stock) starts
-over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; `world.md` Heights).
+2758 / 0 / 0. Player boats start with about 1490 m median water under the
+keel (minimum stock 7 m, OAE 69 m, GWX 0 m). The academy navigation course (stock) starts
+over 17 m of water, 12.3 m under the keel (`real_seabed_academy_navigation_start`; `world.md` Heights).
 
 ## Quays and piers
 

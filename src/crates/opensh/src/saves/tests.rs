@@ -124,32 +124,22 @@ fn save_names_become_safe_file_names() {
     assert_eq!(save_path(d, "  "), d.join("quicksave.patrol"));
 }
 
-/// The notepad and the TDC panel's selection come back from a save; a save without the
-/// selection loads with the panel as it was (the speed clock's round trip:
-/// `opensh_hud::tdc_panel` tests).
+/// The notepad comes back from a save, also from one that holds the torpedo settings beside
+/// it (the speed clock's round trip: `opensh_hud::tdc_panel` tests).
 #[test]
-fn notepad_and_selection_round_trip() {
-    use crate::controls::FireControl;
+fn the_notepad_round_trips() {
     use opensh_hud::tdc_panel::Notepad;
     let mut pad = Notepad::default();
     pad.ship = Some(3);
     pad.range = Some(1800.0);
-    let fire = FireControl {
-        tube: 2,
-        depth: 4.5,
-        speed: 1,
-    };
-    let mut s = save_notepad(&pad, &fire);
-    let (mut pad2, mut fire2) = (Notepad::default(), FireControl::default());
-    load_notepad(&mut pad2, &mut fire2, &s).unwrap();
+    let mut s = save_notepad(&pad);
+    let mut pad2 = Notepad::default();
+    load_notepad(&mut pad2, &s).unwrap();
     assert_eq!(pad2, pad);
-    assert_eq!(fire2, fire);
-    // A save without the selection: only the figures.
-    assert!(s.as_object_mut().unwrap().remove("fire").is_some());
-    let (mut pad3, mut fire3) = (Notepad::default(), fire);
-    load_notepad(&mut pad3, &mut fire3, &s).unwrap();
-    assert_eq!(pad3.range, pad.range);
-    assert_eq!(fire3, fire);
+    s["fire"] = opensh_save::json!({ "tube": 2, "depth": 3.0, "speed": 1 });
+    let mut pad3 = Notepad::default();
+    load_notepad(&mut pad3, &s).unwrap();
+    assert_eq!(pad3, pad);
 }
 
 #[test]

@@ -271,6 +271,7 @@ impl Report {
             Self::OxygenOut => vec![P("We_have_to_surface_sir")],
             Self::BatteryLow(_)
             | Self::BatteryEmpty
+            | Self::BatteryRecharged(_)
             | Self::Fuel { .. }
             | Self::FuelEmpty
             | Self::OxygenLow(_)

@@ -16,13 +16,13 @@ pub const SLICE_CREW_RATING: i64 = mis::DEFAULT_CREW_RATING;
 /// Merchant speed in the slice, knots.
 pub const SLICE_MERCHANT_SPEED_KN: f64 = 8.0;
 /// Weather of the built-in slice scenario: the mission editor's default wind, 5 m/s,
-/// blowing south (heading 180); the
+/// blowing south (from heading 0); the
 /// game's stand-in weather for the slice is the same.
 pub const SLICE_WEATHER: Weather = Weather {
     fog: 0,
     clouds: 0,
     precip: 0,
-    wind_heading_deg: 180.0,
+    wind_heading_deg: 0.0,
     wind_speed: 5.0,
 };
 

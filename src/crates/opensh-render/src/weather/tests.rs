@@ -44,8 +44,8 @@ fn mission_levels_map_to_weather() {
     assert_eq!(storm.precipitation, PrecipitationKind::Rain);
     assert_eq!(storm.precipitation_intensity, 1.0);
     assert_eq!(storm.visibility_m, FOG_LEVEL_VISIBILITY_M[1]);
-    // Heading 90 = blowing towards the east, +X.
-    assert!(storm.wind.abs_diff_eq(Vec3::new(15.0, 0.0, 0.0), 1e-4));
+    // Heading 90 = coming from the east, blowing towards -X.
+    assert!(storm.wind.abs_diff_eq(Vec3::new(-15.0, 0.0, 0.0), 1e-4));
     assert!(storm.effective_visibility_m() < 1500.0);
 
     // Rain from a clear sky gets a deck; out-of-range levels clamp.

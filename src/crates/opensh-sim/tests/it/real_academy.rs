@@ -65,7 +65,8 @@ fn boat_orders(boat: UnitId, depth: f64, telegraph: EngineOrder, silent: bool) -
 
 /// The course's whole convoy (held back by its command unit's 99-day "until spawned"
 /// delay, which no event releases) is at sea from the start, escorts included; they are
-/// Allied, the boat Axis.
+/// Allied, the boat Axis, though the course is dated before the war
+/// (`documentation/simulation/missions.md`, "Sides").
 #[test]
 #[ignore]
 fn real_academy_convoy_course_units_present() {
@@ -169,12 +170,48 @@ fn real_academy_escorts_attack_a_surfaced_boat() {
 }
 
 /// Sighted on the surface, the boat dives to 60 m and creeps away rigged for silent
-/// running: the escorts do not go back to their stations at once but search for it.
+/// running: the escorts do not go back to their stations at once but search for it, as long
+/// as it lives (whether a pattern gets it is chance: about one boat in three is lost).
 #[test]
 #[ignore]
 fn real_academy_escorts_search_for_a_silent_deep_boat() {
     let Some(vfs) = stock() else { return };
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
+    let runs: Vec<Search> = std::thread::scope(|s| {
+        let vfs = &vfs;
+        let runs: Vec<_> = (1..=6)
+            .map(|seed| s.spawn(move || search_for_a_silent_boat(vfs, seed)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    for (seed, r) in (1..).zip(&runs) {
+        println!("seed {seed}: {r:?}");
+        let dived = r.dived.expect("hunted on the surface first");
+        assert!(dived <= 180.0, "seed {seed}: hunted on the surface first");
+        let watched = r.lost.map_or(300.0, |t| (t - dived).min(300.0));
+        assert!(
+            r.hunted >= watched - 1.0,
+            "seed {seed}: still hunting 5 min after the dive"
+        );
+        assert!(r.pinging, "seed {seed}: searching with the sonar");
+    }
+    let lost = runs.iter().filter(|r| r.lost.is_some()).count();
+    assert!(lost <= 4, "boats get under: {lost} of 6 lost");
+}
+
+/// One boat's dive in [`real_academy_escorts_search_for_a_silent_deep_boat`] (s).
+#[derive(Debug)]
+struct Search {
+    /// When the escorts hunted it and it dived.
+    dived: Option<f64>,
+    /// How long of the next 300 s they hunted.
+    hunted: f64,
+    pinging: bool,
+    /// When it was lost, if it was.
+    lost: Option<f64>,
+}
+
+fn search_for_a_silent_boat(vfs: &Vfs, seed: u64) -> Search {
+    let mut state = opensh_sim::mission::load_mission(vfs, CONVOY_COURSE, seed)
         .expect("course loads")
         .state;
     let boat = state.player().expect("boat");
@@ -185,36 +222,34 @@ fn real_academy_escorts_search_for_a_silent_deep_boat() {
         &boat_orders(boat, 0.0, EngineOrder::Standard, false),
         &mut events,
     );
-    let mut dived = None;
-    let mut hunting_after = 0.0;
-    let mut pinging = false;
+    let mut out = Search {
+        dived: None,
+        hunted: 0.0,
+        pinging: false,
+        lost: None,
+    };
     for _ in 0..20 * 60 * 15 {
         step(&mut state, &[], &mut events);
         let t = state.tick.seconds();
+        if !state.units[boat.index()].alive {
+            out.lost = Some(t);
+            break;
+        }
         let hunting = esc.iter().any(|&e| mode(&state, e) != EscortMode::Patrol);
-        match dived {
+        match out.dived {
             None if hunting => {
-                dived = Some(t);
+                out.dived = Some(t);
                 let orders = boat_orders(boat, 60.0, EngineOrder::Slow, true);
                 step(&mut state, &orders, &mut events);
             }
             Some(at) if hunting && t - at <= 300.0 => {
-                hunting_after = t - at;
-                pinging |= esc.iter().any(|&e| state.sensors.acoustic.sonar_active(e));
+                out.hunted = t - at;
+                out.pinging |= esc.iter().any(|&e| state.sensors.acoustic.sonar_active(e));
             }
             _ => {}
         }
     }
-    println!(
-        "dived at {dived:?}; hunted for {hunting_after:.0} s of the next 300 s; pinging {pinging}"
-    );
-    assert!(
-        dived.is_some_and(|t| t <= 180.0),
-        "hunted on the surface first"
-    );
-    assert!(state.units[boat.index()].alive, "the boat got under");
-    assert!(hunting_after >= 299.0, "still hunting 5 min after the dive");
-    assert!(pinging, "searching with the sonar");
+    out
 }
 
 /// A boat that stays at 30 m at slow speed after being sighted is held and depth-charged.
@@ -318,12 +353,7 @@ fn real_academy_sweep_escorts_engage() {
         let Some(boat) = state.player() else { continue };
         let esc: Vec<UnitId> = escorts(&state)
             .into_iter()
-            .filter(|&e| {
-                opensh_sim::sensors::acoustic::hostile(
-                    state.units[e.index()].side,
-                    state.units[boat.index()].side,
-                )
-            })
+            .filter(|&e| opensh_sim::asw::hostile_units(&state, e, boat))
             .collect();
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         if esc.is_empty() {

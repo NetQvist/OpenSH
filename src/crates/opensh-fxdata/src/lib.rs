@@ -15,6 +15,7 @@
 //! - [`combat_sprites`]: the data textures for the gunfire spray and glow sprites.
 //! - [`visual_damage`]: a unit's hull damage marks.
 //! - [`hull`]: a unit model's hull extent and funnel smoke outlets.
+//! - [`surface_mark`]: the mark on the sea over a dived boat.
 //! - [`textures`]: a TGA from the data as a renderer texture.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -28,6 +29,7 @@ pub mod hull_bubbles;
 pub mod prop_wash;
 pub mod ship_spray;
 pub mod sinking;
+pub mod surface_mark;
 pub mod textures;
 pub mod torpedo_bubbles;
 pub mod visual_damage;

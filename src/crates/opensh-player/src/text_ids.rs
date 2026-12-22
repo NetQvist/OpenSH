@@ -138,6 +138,13 @@ pub const SPEED: u32 = 2019;
 pub const DRAFT: u32 = 2021;
 /// "Mast:".
 pub const MAST: u32 = 2022;
+/// The nearest ship is taken as the target (+1 the nearest warship, +2 the nearest
+/// merchant; all sets).
+pub const MARKING_NEAREST_SHIP: u32 = 4506;
+/// A target is recommended (all sets).
+pub const TARGET_RECOMMENDED: u32 = 1053;
+/// No target can be recommended (all sets).
+pub const CANNOT_RECOMMEND: u32 = 4530;
 /// "No target selected!".
 pub const NO_TARGET_SELECTED: u32 = 4914;
 /// "No more ammunition!".

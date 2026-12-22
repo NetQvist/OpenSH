@@ -210,7 +210,7 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   room and radio room show the boat's interior (see "Interiors"; a boat without the room
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
-  bearing strip and the lock triangle (`UzoPage`); the
+  bearing strip (`UzoPage`); the
   periscope and binocular pages' bearing strips scroll with the look too (relative
   bearing, `documentation/ui/hud/optics.md`). The station shown is the last one picked while the camera is
   still the one it set.

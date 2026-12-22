@@ -13,6 +13,17 @@ pub use commands::*;
 pub use panels::*;
 pub use station::*;
 
+/// Where the locked target lies in an optic's view and how far a torpedo must turn to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetMark {
+    /// Right of the view's centre (negative: left), in radii of the optic's field.
+    pub x: f32,
+    /// Above the view's centre line.
+    pub above: bool,
+    /// Gyro angle of the torpedo, either way (degrees, 0–180): the mark's colour.
+    pub gyro: f32,
+}
+
 /// What the HUD and the station screens show. The game fills it once per frame from the
 /// simulation snapshot; every value is in the units the instruments use. `None` hides an
 /// instrument's needle or readout.
@@ -172,6 +183,9 @@ pub struct HudModel {
     /// The title's string id when it is not the station's (the flak gun's position:
     /// 3709–3711).
     pub title: Option<u32>,
+    /// The locked target's mark on the optic pages ([`TargetMark`]); `None` without a lock,
+    /// under manual targeting or away from an optic.
+    pub target_mark: Option<TargetMark>,
     /// The optic's aim, degrees relative to the bow (the UZO's bearing strip); `None`
     /// away from an optic.
     pub optic_look: Option<f32>,
@@ -248,6 +262,7 @@ impl Default for HudModel {
             attack: None,
             damage: None,
             gun: None,
+            target_mark: None,
             optic_look: None,
             title: None,
             unavailable: Vec::new(),

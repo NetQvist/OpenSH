@@ -20,6 +20,7 @@ mod tests {
                 class: "CDBunkerMedium".into(),
                 kind: SiteKind::Structure,
                 side: Side::Allies,
+                country: Some("British".into()),
                 position: DVec3::new(1.5, 15.0, -2.25),
                 heading: 2.5,
                 skill: 0.8,

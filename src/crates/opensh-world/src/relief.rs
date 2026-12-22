@@ -15,18 +15,14 @@
 //!   geography, i.e. history-grade);
 //! - above 232 the last slope is extrapolated (OpenSH choice): 255 ≈ 7,000 m.
 //!
-//! Sea floor (confidence **Low**, history-grade): stock bytes at places of known depth
-//! (Dogger Bank 39, central North Sea 27, Celtic Sea 21, Gotland Deep 7, Norwegian Trench 6,
-//! the deep ocean 0) fit `depth ≈ 90 m · (exp((46 − v)/30) − 1)`, so the byte saturates at
-//! about 330 m: 0 means "deep ocean". Byte 0 maps to [`DEEP_OCEAN`] (OpenSH choice). The mods
-//! re-made the shelf bathymetry with other values (`bfd.md`).
+//! Sea floor ([`SEA_KNOTS`], *reference*): steps of 32 m from 448 m (byte 1), of 9 m in the
+//! middle and of 1-4 m near the coast, up to 17 m at 46 and 16 m at 47, the shallowest sea.
+//! Byte 0 is the deep ocean, [`DEEP_OCEAN`]. The packs re-made the shelf's bytes (`bfd.md`),
+//! not the scale.
 //!
-//! Under the sea mask the relief byte is not the floor by itself: whole bays, sounds and
-//! fjords hold exactly 46 (no bathymetry), next to channels whose bytes fall to the 30s
-//! (`bfd.md`, "Sea floor"). The floor there is [`sea_floor_f`]: [`SEA_FILL`] below the
-//! byte's depth (confidence **Likely** that 46 under the sea is a fill, **Low** for its
-//! depth, fitted to the observer's side-by-side screenshot of the original stock game,
-//! 2026-12-12).
+//! Whole bays, sounds and fjords hold exactly 46 (no bathymetry): 17 m of water. On land the
+//! byte 46 is sea level, so the floor under the sea mask has its own reading,
+//! [`sea_floor_f`].
 //!
 //! Everything that needs a height goes through [`metres`] / [`metres_f`] (land, and the
 //! raw byte scale), or [`sea_floor_f`] (the floor where the mask is sea).
@@ -37,9 +33,10 @@ use std::sync::LazyLock;
 pub const SEA_LEVEL: u8 = 46;
 /// Relief byte used for land at or below sea level and for ice shelves (a fill value).
 pub const BELOW_SEA_LEVEL_FILL: u8 = 49;
-/// Height of relief byte 0, the saturated deep ocean (OpenSH choice: deeper than any boat
-/// goes; the data only says "at least ~330 m").
-pub const DEEP_OCEAN: f32 = -1_000.0;
+/// Height of relief byte 0, the deep ocean (*reference*).
+pub const DEEP_OCEAN: f32 = -1_500.0;
+/// Relief byte of the shallowest sea floor.
+const SEA_TOP: f32 = 47.0;
 
 /// Land knots (byte, metres): the mission-editor fit up to 115, lake surfaces above, an
 /// extrapolated top (see the module docs). Between knots, `ln(1 + h / 50 m)` is linear.
@@ -64,15 +61,26 @@ const LAND_KNOTS: [(f64, f64); 18] = [
     (255.0, 7060.0), // extrapolated with the 206..232 slope
 ];
 const LAND_H0: f64 = 50.0;
-/// Depth of the sea floor under the sea mask where the relief byte is 46 or above (no
-/// bathymetry), and the offset of every sea byte's depth there (metres; Low: fitted to one
-/// observation of the original, a floor 10–20 m under a surfaced boat's keel in a sound of
-/// byte 46, with the tiles' 5 m coastal shelf on top; the stock navigation course orders
-/// periscope depth over such water, so the original's floor there is deeper than that).
-pub const SEA_FILL: f32 = 15.0;
-/// Sea floor fit: `depth = SEA_A · (exp((46 − v) / SEA_K) − 1)`.
-const SEA_A: f64 = 90.0;
-const SEA_K: f64 = 30.0;
+/// Sea knots (byte, depth in metres), even steps between them (*reference*).
+const SEA_KNOTS: [(f64, f64); 17] = [
+    (0.0, 1500.0),
+    (1.0, 448.0),
+    (7.0, 256.0),
+    (8.0, 234.0),
+    (9.0, 220.0),
+    (17.0, 148.0),
+    (18.0, 137.0),
+    (20.0, 120.0),
+    (21.0, 111.0),
+    (24.0, 90.0),
+    (26.0, 80.0),
+    (36.0, 40.0),
+    (40.0, 28.0),
+    (45.0, 18.0),
+    (46.0, 17.0),
+    (47.0, 16.0),
+    (255.0, 16.0),
+];
 
 fn land(v: f64) -> f64 {
     let enc = |h: f64| (1.0 + h / LAND_H0).ln();
@@ -87,16 +95,14 @@ fn land(v: f64) -> f64 {
 }
 
 fn sea(v: f64) -> f64 {
-    if v <= 0.0 {
-        return f64::from(DEEP_OCEAN);
-    }
-    let depth = SEA_A * (((f64::from(SEA_LEVEL) - v) / SEA_K).exp() - 1.0);
-    if v < 1.0 {
-        // Between byte 0 (saturated) and 1: blend to the deep-ocean value.
-        let d1 = SEA_A * (((f64::from(SEA_LEVEL) - 1.0) / SEA_K).exp() - 1.0);
-        return -(d1 + (-f64::from(DEEP_OCEAN) - d1) * (1.0 - v));
-    }
-    -depth
+    let v = v.max(0.0);
+    let i = SEA_KNOTS
+        .windows(2)
+        .position(|w| v <= w[1].0)
+        .unwrap_or(SEA_KNOTS.len() - 2);
+    let (a, b) = (SEA_KNOTS[i], SEA_KNOTS[i + 1]);
+    let t = ((v - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    -(a.1 + (b.1 - a.1) * t)
 }
 
 fn height(v: f64) -> f64 {
@@ -129,11 +135,11 @@ pub fn metres_f(relief: f32) -> f32 {
     TABLE[i] + (TABLE[i + 1] - TABLE[i]) * t
 }
 
-/// Height in metres of the sea floor under the sea mask for a fractional relief value:
-/// [`SEA_FILL`] below the byte's own sea depth, bytes at or above sea level (46) counting
-/// as 46 (the fill). Always at most `−SEA_FILL`; continuous and increasing in `relief`.
+/// Height in metres of the sea floor under the sea mask for a fractional relief value: the
+/// byte's sea depth, land bytes counting as the shallowest one (47, 16 m). Continuous and
+/// rising with `relief`.
 pub fn sea_floor_f(relief: f32) -> f32 {
-    metres_f(relief.min(f32::from(SEA_LEVEL))) - SEA_FILL
+    sea(f64::from(relief.min(SEA_TOP))) as f32
 }
 
 #[cfg(test)]
@@ -155,20 +161,22 @@ mod tests {
             let (a, b) = (metres(v), fit(f32::from(v)));
             assert!((a - b).abs() < 0.12 * b + 3.0, "{v}: {a} vs {b}");
         }
-        // About 1.5-2 m per step near sea level, shelf depths as surveyed.
         assert!((1.0..3.0).contains(&metres(47)));
-        assert!((15.0..40.0).contains(&-metres(39)));
-        assert!((200.0..300.0).contains(&-metres(7)));
     }
 
     #[test]
-    fn sea_floor_under_the_mask_has_the_fill() {
-        // 46 (and land bytes bled into the sea) is the fill, not a floor at sea level.
-        assert_eq!(sea_floor_f(46.0), -SEA_FILL);
-        assert_eq!(sea_floor_f(60.0), -SEA_FILL);
-        // Sea bytes keep their graded depth below the fill.
-        assert!((sea_floor_f(39.0) - (metres(39) - SEA_FILL)).abs() < 1e-4);
-        assert_eq!(sea_floor_f(0.0), DEEP_OCEAN - SEA_FILL);
+    fn the_sea_floor_has_the_shelfs_depths() {
+        // Water without bathymetry (46), land bytes bled into the sea.
+        assert_eq!(sea_floor_f(46.0), -17.0);
+        assert_eq!(sea_floor_f(60.0), -16.0);
+        // Dogger Bank, the central North Sea, the Celtic Sea, the Gotland Deep.
+        for (byte, depth) in [(39.0, 31.0), (27.0, 76.0), (21.0, 111.0), (7.0, 256.0)] {
+            assert_eq!(sea_floor_f(byte), -depth, "{byte}");
+        }
+        for (byte, depth) in [(4.0, 352.0), (13.0, 184.0), (22.0, 104.0), (30.0, 64.0)] {
+            assert_eq!(sea_floor_f(byte), -depth, "{byte}");
+        }
+        assert_eq!(sea_floor_f(0.0), DEEP_OCEAN);
         let mut last = sea_floor_f(0.0);
         for i in 1..=500 {
             let v = sea_floor_f(i as f32 * 0.1);

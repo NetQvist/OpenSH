@@ -125,7 +125,9 @@ output for given choices, seat count, boat class and data does not change.
 * **Sides.** Read from `DefSide.cfg` at the battle's date; before the war every country is
   neutral there, so the sides are read at the first month start after the date on which a
   country is Allied (`compose::side_date`, at most 96 months ahead), and the seats' `Side` the
-  same way.
+  same way. Such a battle's units are written without a country (`Origin`): a unit
+  with one takes its country's side of the day when the mission loads
+  (`simulation/missions.md`, "Sides") and would be at peace.
 * **Target ships.** Each ship is a copy of an entry of the group's mix (type, country,
   crew rating, cargo keys; entries of `No` copies count that many times), its class drawn
   from the roster's classes of that country and type available at the date

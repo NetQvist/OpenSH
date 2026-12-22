@@ -359,6 +359,11 @@ pub(crate) struct HullWaterState {
     pub streams: Vec<crate::HullStream>,
     /// The boats' hull bubble nodes ([`crate::Renderer::set_hull_bubbles`]).
     pub bubbles: Vec<crate::HullBubble>,
+    /// The marks over dived boats ([`crate::Renderer::set_surface_marks`]).
+    pub marks: Vec<crate::SurfaceMark>,
+    /// Whether the marks have a picture ([`crate::Renderer::set_surface_mark_picture`];
+    /// kept across frames).
+    pub mark_picture: bool,
     /// The places of the hulls whose data draws the water off their casing (a stream set):
     /// [`drain`] leaves them out.
     pub streamed: Vec<Vec3>,

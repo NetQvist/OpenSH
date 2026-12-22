@@ -44,6 +44,17 @@ impl Spawner {
             } = admitted;
             let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
             let id = place_unit(state, unit, class_id, kind, player, position);
+            if !unit.name.is_empty() {
+                self.named.push((unit.name.clone(), id));
+            }
+            if unit.route_ended {
+                // Gone before the start: it keeps its place in the unit list (a save's units
+                // are matched by it) and never plays.
+                state.units[id.index()].alive = false;
+                state.units[id.index()].removed = true;
+                report.out_of_service += 1;
+                continue;
+            }
             if delay > 0 {
                 report.delayed += 1;
                 held.push((id, delay));
@@ -60,9 +71,6 @@ impl Spawner {
                     units: vec![id],
                     at: minutes_to_tick(minutes),
                 });
-            }
-            if !unit.name.is_empty() {
-                self.named.push((unit.name.clone(), id));
             }
             if player {
                 // Not followed: the player's course, shown on the navigation map (the first
@@ -308,13 +316,15 @@ pub(super) fn place_unit(
         unit.name.clone()
     };
     let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
+    state.units[id.index()].country =
+        (!unit.origin.is_empty()).then(|| unit.origin.as_str().into());
     state.units[id.index()].loadout = unit.loadout.clone();
     state.units[id.index()].cargo = unit.cargo_int;
     state.units[id.index()].cargo_ext = unit.cargo_ext;
     state.units[id.index()].docked = docked;
     // An AI unit carries the fit of its `CfgDate`; the player's boat the mission's (or the
     // boat list's) year.
-    state.units[id.index()].fit_date = (!player).then(|| unit.fit_date()).flatten();
+    state.units[id.index()].fit_date = (!player).then_some(unit.cfg_date).flatten();
     crate::asw::set_crew_rating(state, id, unit.crew_rating);
     id
 }
@@ -452,6 +462,10 @@ pub fn spawn_group(
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),
     );
+    // A mission's script counts the newcomers by their classes' figures.
+    script_class_figures(vfs, catalog, state);
+    // They join on their countries' sides of the scenario's day, as a save restores them.
+    crate::sides::settle(state);
     // A unit without a `CfgDate` carries the fit of the date it joined on; a save restores it
     // into a scenario of the patrol's start date, so the date goes into the unit (saved).
     for &id in &ids {

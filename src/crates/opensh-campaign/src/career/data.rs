@@ -7,8 +7,9 @@ use super::berths::{Berth, base_key, load_berths};
 use super::*;
 use crate::awards::{Aces, medal_scores};
 use crate::barracks::{Barracks, BarracksRules, PatrolTally, Rosters, start_tier_of};
-use crate::flotilla::{Flotilla, FlotillaTable, year_month, year_month_of};
-use crate::refit::{BoatFit, Catalogue};
+use crate::flotilla::{Flotilla, FlotillaTable, year_month_of};
+use crate::refit::{BoatFit, Catalogue, TorpedoStock};
+use crate::roster::RosterClass;
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
 
 /// The data a career needs: flotillas, rules, the bases' berths, the dockyard, the crew
@@ -29,6 +30,9 @@ pub struct CareerData {
     pub crew: BarracksRules,
     /// The crew rosters.
     pub rosters: Rosters,
+    /// The German submarine classes with their boats and service dates (`data/Roster`): the
+    /// names of the boats the captain buys.
+    pub boat_classes: Vec<RosterClass>,
     /// `[PLAYER_RENOWN] MedalScore<n>`.
     pub medal_scores: Vec<f64>,
     /// The aces (`UboatAces.cfg`).
@@ -65,6 +69,7 @@ impl CareerData {
                 ..Catalogue::parse(&basic)
             },
             rosters: Rosters::load(vfs, &crew.crew),
+            boat_classes: crate::roster::load_classes(vfs, "German", "Submarine"),
             crew,
             medal_scores: medal_scores(&basic),
             aces: Aces::load(vfs),
@@ -82,7 +87,8 @@ impl CareerData {
     }
 
     /// Fills what a career read from an older save lacks: the year's default fit when it
-    /// has none, the starting crew and the recruits when it has no men.
+    /// has none, the starting crew when it has no men, the recruits when it has none or too
+    /// few to man the boat ([`Barracks::can_be_manned`]), the torpedoes on sale.
     pub fn complete(&self, career: &mut Career) {
         let (year, ..) = career.date.ymd_hm();
         if career.fit == BoatFit::default() {
@@ -99,13 +105,17 @@ impl CareerData {
                 career.sync_crew_count();
             }
         }
-        if career.barracks.recruits.is_empty() {
+        if career.barracks.recruits.is_empty()
+            || !career.barracks.can_be_manned(&self.crew, career.boat.0)
+        {
             career.barracks.refresh_recruits(
                 &self.rosters,
+                &self.crew,
                 career.boat.0,
                 career.seed ^ career.patrols.len() as u64,
             );
         }
+        self.restock(career);
     }
 
     /// The berth of a base by its name in `Flotilla.cfg`: the German naval base of that
@@ -239,7 +249,7 @@ impl CareerData {
             crew,
             patrols: Vec::new(),
             torpedoes: self.rules.default_load(e.boat, year),
-            supply: e.torpedoes.clone(),
+            stock: TorpedoStock::default(),
             orders: Some(orders),
             realism,
             seed,
@@ -316,8 +326,8 @@ impl CareerData {
     }
 
     /// Ends a patrol: the report and its renown, then the time in base (crew rest, refit
-    /// and re-arm), the flotilla's boat and base for the new date, and the next orders.
-    /// `hull` is the hull integrity at the end (0..1); `lost` ends the career.
+    /// and re-arm; the boat and what the captain fitted stay his), the flotilla's base for the
+    /// new date, and the next orders. `hull` is the hull integrity at the end (0..1); `lost` ends the career.
     pub fn finish_patrol(
         &self,
         career: &mut Career,
@@ -431,35 +441,8 @@ impl CareerData {
             career.orders = None;
             return record;
         }
-        // The flotilla's boat for the new date (a newer type or version replaces the
-        // boat; minimal re-equipment, no purchase).
-        if let Some(e) = self
-            .flotilla(career.flotilla)
-            .and_then(|f| f.entry_at(year_month(y, m)))
-        {
-            if e.boat > career.boat {
-                tracing::info!(
-                    "career: the flotilla re-equips with {}",
-                    r.boat_name(e.boat)
-                );
-                career.boat = e.boat;
-                career.boat_name = r.boat_name(e.boat);
-                career.fit = self.year_fit(e.boat, y);
-                if career.barracks.men.is_empty()
-                    && let Some(b) = r.boats.get(e.boat.0)
-                {
-                    career.crew = b.crew_max;
-                }
-                career.log_at(
-                    end,
-                    LogEvent::NewBoat {
-                        name: career.boat_name.clone(),
-                    },
-                );
-            }
-            career.supply = e.torpedoes.clone();
-        }
-        // The yard fits the year's standard kit where the boat has nothing (*ours*).
+        // The boat stays the captain's until he buys another, whatever the flotilla sails by
+        // then. The yard fits the year's standard kit where she has nothing (*ours*).
         let standard = self.year_fit(career.boat, y);
         for (slot, item) in standard.equipment {
             career.fit.equipment.entry(slot).or_insert(item);
@@ -474,6 +457,7 @@ impl CareerData {
         career.planned = next;
         career.barracks.refresh_recruits(
             &self.rosters,
+            &self.crew,
             career.boat.0,
             career.seed ^ u64::from(number),
         );
@@ -482,6 +466,7 @@ impl CareerData {
         if let Some(to) = self.disbanded_to(career) {
             self.move_to(career, to);
         }
+        self.restock(career);
         record
     }
 }

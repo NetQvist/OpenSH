@@ -244,6 +244,7 @@ mod tests {
             kind: ContactKind::Convoy,
             ships: 12,
             size: ContactSize::Medium,
+            standing: Default::default(),
             reporter: Reporter::Headquarters,
             warship: false,
         }

@@ -1,12 +1,12 @@
 use super::*;
 
-/// The UZO page's engine-drawn parts: the reticle, the scrolling bearing strip and the
-/// lock mark. Observed (an agent playing the original stock game, 2026-12-12, 1024 × 768):
+/// The UZO page's engine-drawn parts: the reticle and the scrolling bearing strip
+/// (the target's mark: [`super::target_mark`]). Observed (an agent playing the original stock game, 2026-12-12, 1024 × 768):
 /// a dark reticle in the lens (a horizontal ruler at y 176 across the whole lens with ticks
 /// down every 11.45 px, long every tenth; the centre line at x 388 from top to bottom; a
 /// vertical ruler at x 216 with ticks to the right every 11.45 px, long every 25th from
 /// y 176); the `Compass` strip in black, fading out towards its ends, centred on the aim's
-/// bearing; after locking (L) a small green triangle under the crosshair. The reticle's
+/// bearing. The reticle's
 /// angular meaning is unobserved: it is drawn in layout pixels (fitted), like the strip.
 #[derive(Debug, Default)]
 pub(crate) struct UzoPage {
@@ -22,11 +22,6 @@ pub(super) mod uzo_fit {
     pub const STEP: f32 = 11.45;
     pub const LENS: (f32, f32, f32, f32) = (30.0, 120.0, 745.0, 580.0);
     pub const INK: [u8; 4] = [8, 8, 8, 235];
-    pub const LOCK: [u8; 4] = [40, 190, 40, 255];
-    /// The lock mark once a torpedo is running (observed: orange and pointing down after
-    /// the shot; that it follows the running torpedo rather than the empty tube is *our
-    /// reading*).
-    pub const LOCK_FIRED: [u8; 4] = [230, 140, 30, 255];
 }
 
 impl UzoPage {
@@ -51,7 +46,7 @@ impl UzoPage {
     }
 
     /// Adds the reticle under the page's frame (so the frame cuts it at the lens edge),
-    /// scrolls and darkens the bearing strip, and draws the lock mark.
+    /// and scrolls and darkens the bearing strip.
     pub(super) fn overlay(
         &self,
         ui: &Ui,
@@ -123,25 +118,6 @@ impl UzoPage {
         // The bearing strip: the aim's bearing at its centre, black, fading to the ends.
         if let (Some(look), Some(id)) = (model.optic_look, self.compass) {
             scroll_bearing_strip(ui, placed, id, look, StripInk::FadedBlack, out);
-        }
-        // Lock mark, tip at the crosshair (observed): locked, a small green triangle under
-        // it pointing up; with a torpedo running, an orange one over it pointing down.
-        if marks.lock && model.tdc.as_ref().is_some_and(|t| t.locked) {
-            let fired = model.torpedoes_running > 0;
-            let colour = if fired { LOCK_FIRED } else { LOCK };
-            let (cx, cy) = (x0 + CX * k, y0 + ((ly0 + ly1) / 2.0 - 2.0) * k);
-            for row in 0..7 {
-                let half = (7 - row) as f32 * 0.6 * k;
-                let y = if fired {
-                    cy - (7 - row) as f32 * k
-                } else {
-                    cy + (6 - row) as f32 * k
-                };
-                out.push(DrawCmd::Fill {
-                    dst: Rect::new(cx - half, y, 2.0 * half + t, k.max(1.0)),
-                    color: colour,
-                });
-            }
         }
     }
 }

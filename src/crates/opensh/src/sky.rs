@@ -211,8 +211,7 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
         _ => PrecipitationKind::Rain,
     };
     let fade = (i / 0.2).clamp(0.0, 1.0);
-    let heading = c.wind_heading_deg.to_radians() as f32;
-    let speed = c.wind_speed.max(0.0) as f32;
+    let wind = opensh_sim::sea::wind_direction(c.wind_heading_deg) * c.wind_speed.max(0.0);
     debug_assert!(kind != CloudKind::Storm || mix == 0.0);
     Weather {
         cloud_cover: c.cloud_cover.clamp(0.0, 1.0) as f32,
@@ -230,7 +229,7 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
         } else {
             0.0
         },
-        wind: glam::Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
+        wind: glam::Vec3::new(wind.x as f32, 0.0, wind.y as f32),
         time_s: 0.0,
         origin: DVec2::ZERO,
         rain_drops: None,
@@ -449,6 +448,9 @@ pub struct MissionSky {
     /// The sky scene's aurora object's light and opacity (`WeatherView::night`, the
     /// simulation's northern lights; 0: not drawn).
     aurora: (f32, f32),
+    /// The season's share where the boat is now (`WeatherView::season`; before the first
+    /// one the mission's start), for the lightning.
+    season: f64,
     /// Lightning, lens drops and the cloud transition from the data
     /// (`documentation/rendering/storm.md`, "Lightning"); handed to the renderer once.
     storm: Option<opensh_app::storm::StormLook>,
@@ -474,17 +476,10 @@ pub struct Thunder {
 }
 
 impl MissionSky {
-    /// The lightning's strength in the weather drawn ([`opensh_app::storm::storm_strength`]):
-    /// only in the season at the mission's date and latitude
-    /// ([`opensh_app::storm::lightning_season`]).
+    /// The lightning's strength in the weather drawn ([`opensh_app::storm::storm_strength`]),
+    /// only in its season on today's date where the boat is.
     fn lightning_strength(&self) -> f32 {
-        let info = &self.sun.info;
-        let season = opensh_app::storm::lightning_season(
-            info.start.month,
-            info.start.day,
-            info.origin_lat_lon.0,
-        );
-        opensh_app::storm::storm_strength(&self.weather, season)
+        opensh_app::storm::storm_strength(&self.weather, self.season)
     }
 
     /// The sky of a mission with weather `weather` (see [`mission_weather`]).
@@ -497,6 +492,7 @@ impl MissionSky {
             data_sky: None,
             moon_light: 0.0,
             aurora: (0.0, 0.0),
+            season: season_at_start(&info),
             storm: None,
             rain_drops: None,
             storm_applied: false,
@@ -640,9 +636,10 @@ impl MissionSky {
 
     /// Follows the simulation's weather: the weather drawn ([`view_weather`]), the night's
     /// moonlight (`WeatherView::night`, a data set's moon light multiplier) and its northern
-    /// lights (the aurora object's light and opacity).
+    /// lights (the aurora object's light and opacity), and the season for the lightning.
     pub fn follow(&mut self, v: &opensh_sim::weather::WeatherView) {
         self.weather = view_weather(v);
+        self.season = v.season;
         self.moon_light = v.night.moon_light.max(0.0) as f32;
         self.aurora = (
             v.night.aurora_light.max(0.0) as f32,
@@ -731,6 +728,13 @@ impl MissionSky {
     }
 }
 
+/// The season's share at the mission's start and origin.
+fn season_at_start(info: &MissionInfo) -> f64 {
+    use opensh_sim::weather::{season_day, season_share};
+    let day = season_day(u32::from(info.start.month), u32::from(info.start.day), 0.0);
+    season_share(day, Some(info.origin_lat_lon.0))
+}
+
 /// The lightning schedule's seed of a mission: its start and place, so a mission replays
 /// the same flashes.
 fn storm_seed(info: &MissionInfo) -> u64 {
@@ -781,7 +785,7 @@ mod storm_set_tests {
         assert_eq!(sky.lightning_strength(), 1.0);
         assert_eq!(
             sky.lightning_strength(),
-            opensh_app::storm::storm_strength(&drawn, true)
+            opensh_app::storm::storm_strength(&drawn, 1.0)
         );
         // A new weather reaches both at once: nothing keeps the storm's.
         sky.set_weather(Weather::preset(WeatherPreset::Clear));
@@ -789,5 +793,45 @@ mod storm_set_tests {
         assert_eq!((clear.storm_blend(), clear.overcast_blend()), (0.0, 0.0));
         assert_eq!(clear.rain_drops_drawn(1.0), 0);
         assert_eq!(sky.lightning_strength(), 0.0);
+    }
+
+    #[test]
+    fn the_lightning_season_is_the_boats_own() {
+        // A patrol that set out in March meets thunderstorms in May, and in the south in
+        // January.
+        let march = MissionInfo {
+            start: UtcDateTime::new(1941, 3, 20, 0, 0, 0.0).unwrap(),
+            origin_lat_lon: (54.0, 10.0),
+            clock_offset_h: 0,
+        };
+        let mut sky = MissionSky::new(march, Weather::preset(WeatherPreset::Storm));
+        assert_eq!(sky.lightning_strength(), 0.0);
+        let state = opensh_sim::SimState::new(1);
+        let mut w = opensh_sim::weather::DynamicWeather::new(
+            opensh_sim::mission::Weather {
+                clouds: 2,
+                precip: 2,
+                ..Default::default()
+            },
+            opensh_sim::weather::WeatherRules::default(),
+        )
+        .view(state.sea.sea_state());
+        let share = |month, lat| {
+            opensh_sim::weather::season_share(
+                opensh_sim::weather::season_day(month, 15, 0.0),
+                Some(lat),
+            )
+        };
+        for (month, lat, strikes) in [
+            (5, 54.0, true),
+            (1, 54.0, false),
+            (1, -35.0, true),
+            (7, -35.0, false),
+            (1, 2.0, true),
+        ] {
+            w.season = share(month, lat);
+            sky.follow(&w);
+            assert_eq!(sky.lightning_strength() > 0.0, strikes, "{month} at {lat}");
+        }
     }
 }

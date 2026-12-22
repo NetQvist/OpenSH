@@ -50,7 +50,6 @@
 90100=Mission gescheitert
 ; Campaign radio and orders (90200-90299)
 90200=%s (%s Schiffe)
-90201=(%s Schiffe)
 90202=Planquadrat %s
 90203=%s. Angreifen.
 90204=Den in Planquadrat %s gemeldeten Geleitzug abfangen

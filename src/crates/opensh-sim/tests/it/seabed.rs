@@ -349,6 +349,36 @@ fn surfaced_boat_runs_aground_on_a_slope() {
 }
 
 #[test]
+fn a_boat_stopped_aground_keeps_her_hull() {
+    let (mut s, id) = boat(5.8, 8.0 * KNOT, shoal());
+    let mut events = Vec::new();
+    // Driven on for a while: she pounds.
+    run(
+        &mut s,
+        &[order(id, Command::Speed(8.0 * KNOT))],
+        150.0,
+        &mut events,
+    );
+    assert!(s.seabed.aground(id));
+    let driven = s.damage.integrity(id);
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Stop))],
+        60.0,
+        &mut events,
+    );
+    let stopped = s.damage.integrity(id);
+    // Ten minutes at rest on the shoal, longer than a driven boat lasts.
+    run(&mut s, &[], 600.0, &mut events);
+    let rest = s.damage.integrity(id);
+    println!("integrity driven {driven:.3}, stopped {stopped:.3}, after the rest {rest:.3}");
+    assert!(driven < 0.95, "{driven}");
+    assert!(s.units[id.index()].alive);
+    assert!(s.seabed.aground(id));
+    assert!(rest >= stopped, "{rest} {stopped}");
+}
+
+#[test]
 fn ship_runs_aground_and_is_holed() {
     let body = Body {
         speed: 10.0 * KNOT,

@@ -30,7 +30,7 @@ use opensh_sim::sensors::acoustic::{
     Aspect, ContactClass, RangeClass, SoundContactView, SpeedChange,
 };
 use opensh_sim::sensors::periscope::{Scope, StopReason};
-use opensh_sim::snapshot::PlayerView;
+use opensh_sim::snapshot::{PlayerView, Snapshot};
 
 use crate::messages::{Messages, id, telegraph_id};
 use crate::unit_sounds::Listening;
@@ -85,6 +85,8 @@ mod text {
     pub const AIR_DOWN: u32 = 4424;
     /// Oxygen reserve percent (+1: compressed air reserve).
     pub const OXYGEN_RESERVE: u32 = 4430;
+    /// The battery recharged to a step.
+    pub const BATTERY_RECHARGED: u32 = 4429;
     /// The packs' oxygen model: the oxygen content in whole percent, then back to normal
     /// (21 %), then the limit (17.5 %, the bottles; OAE asks whether to surface or use the
     /// breathing cartridges, GWX says the supply is in use). Not in stock's file.
@@ -457,7 +459,7 @@ pub enum HydrophoneReport {
     Lost {
         /// Its class.
         class: ContactClass,
-        /// Its last bearing (compass radians).
+        /// Its last bearing (radians off the bow).
         bearing: f64,
     },
 }
@@ -581,13 +583,13 @@ pub enum Report {
     /// navigator's line about 2 s after the torpedo impact that broke a merchant in two).
     UnitDestroyed(Allegiance),
     // Sound room.
-    /// A sound contact: type, speed, aspect, bearing, range word (string 815).
+    /// A sound contact: type, speed, aspect, bearing off the bow, range word (string 815).
     SoundContact(SoundContactView),
     /// The sound man answers a hydrophone order or reports the contact he follows.
     Hydrophone(HydrophoneReport),
     /// Active sonar echo with bearing and range (no data string).
     SonarEcho {
-        /// Bearing, whole degrees.
+        /// Bearing off the bow, whole degrees.
         bearing: u32,
         /// Range, metres.
         range: u32,
@@ -598,7 +600,7 @@ pub enum Report {
     /// A radar contact with bearing and range word (string 814; voiced by the radio
     /// man as `Message_RA.cfg` message 0, the bearing and the range word).
     RadarContact {
-        /// Bearing, whole degrees.
+        /// Bearing off the bow, whole degrees.
         bearing: u32,
         /// Range class.
         range: RangeClass,
@@ -631,7 +633,7 @@ pub enum Report {
     /// Target identification begun (string 4500; the weapons officer's voice line).
     IdentifyingTarget,
     /// The nearest visual contact's bearing and range (string 4616) or nothing in
-    /// sight (4617): the watch officer's answer, true bearing (whole degrees)
+    /// sight (4617): the watch officer's answer, bearing off the bow (whole degrees)
     /// and range (m, rounded as the set's officers round). No voice line in the data.
     NearestVisual(Option<(u32, u32)>),
     /// No decoys aboard (string 4414; no voice line).
@@ -760,6 +762,8 @@ pub enum Report {
     BatteryLow(u32),
     /// The battery is flat.
     BatteryEmpty,
+    /// The battery charge rose to a step (percent).
+    BatteryRecharged(u32),
     /// The fuel left (percent), with the range in nautical miles at the current
     /// speed when the captain asked (`range_nm`).
     Fuel {
@@ -774,7 +778,7 @@ pub enum Report {
     OxygenLow(u32),
     /// The oxygen is gone; the boat must surface.
     OxygenOut,
-    /// The oxygen reserve (percent; asked).
+    /// The oxygen reserve (percent; asked, or restored to a step).
     OxygenReserve(u32),
     /// The packs' oxygen model: the oxygen content fell to NN % (whole percent).
     OxygenPercent(u32),
@@ -787,7 +791,7 @@ pub enum Report {
     AirLow(u32),
     /// The compressed air is gone.
     AirEmpty,
-    /// The compressed air reserve (percent; asked).
+    /// The compressed air reserve (percent; asked, or restored to a step).
     AirReserve(u32),
     // Not said by an officer.
     /// The player's boat lost.
@@ -832,7 +836,24 @@ impl Utterance {
     }
 }
 
-/// A whole compass bearing in degrees from radians (360 reads as 0).
+/// The bearing off the boat's bow (radians clockwise, 0 to a full turn) of what lies at the
+/// compass bearing `bearing`: how the crew reports every contact, and how the optics, the
+/// hydrophone's dial and the guns are turned. Without a player's boat in `snap` the bearing
+/// as it is.
+pub fn off_bow(snap: &Snapshot, bearing: f64) -> f64 {
+    let own = snap.player.as_ref().and_then(|p| snap.unit(p.id));
+    (bearing - own.map_or(0.0, |u| u.heading)).rem_euclid(std::f64::consts::TAU)
+}
+
+/// A sound contact as the sound man reports it: its bearing [`off_bow`].
+pub fn heard_off_bow(snap: &Snapshot, contact: SoundContactView) -> SoundContactView {
+    SoundContactView {
+        bearing: off_bow(snap, contact.bearing),
+        ..contact
+    }
+}
+
+/// Whole degrees from radians (360 reads as 0): a course, or a bearing.
 pub fn whole_degrees(radians: f64) -> u32 {
     compass_degrees(radians).round() as u32 % 360
 }

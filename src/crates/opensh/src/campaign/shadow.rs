@@ -7,10 +7,10 @@ impl PatrolStreamer {
             return;
         };
         let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
-        let me = state.bodies[player.index()].position;
-        let centre = origin.offset(me).wrapped().to_geo();
+        let me = &state.bodies[player.index()];
+        let centre = origin.offset(me.position).wrapped().to_geo();
         let t = self.time_at(state.tick.seconds());
-        self.world.nearest_contact(t, centre);
+        self.world.nearest_contact(t, centre, me.heading);
     }
 
     /// The player's contact report: every enemy group in play of the small size or more

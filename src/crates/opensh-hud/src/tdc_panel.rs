@@ -119,6 +119,7 @@ fn pick<'a>(ctx: &AttackContext<'a>) -> Option<&'a opensh_sim::sensors::ContactV
             periscope::target_under_crosshair(ctx.snap, ctx.view_bearing, half)
         }
         TargetPick::Nearest => periscope::nearest_contact(ctx.snap),
+        TargetPick::Unit(id) => periscope::lockable_view(ctx.snap, id),
     }
 }
 
@@ -143,6 +144,8 @@ pub enum TargetPick {
     Crosshair(Option<f64>),
     /// Nearest by range.
     Nearest,
+    /// This unit, if it can be locked (an officer's choice).
+    Unit(UnitId),
 }
 
 impl TargetPick {

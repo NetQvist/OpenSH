@@ -20,7 +20,6 @@ use opensh_core::angle::{angle_diff, bearing_of};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::SURFACED_MAX_DEPTH;
 use super::library::ElectronicSet;
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{ClassParams, SimState, UnitClass, UnitId, UnitKind};
@@ -454,7 +453,7 @@ pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Opt
             Some((area, dims.height))
         }
         (ClassParams::Submarine(p), UnitKind::Submarine) => {
-            if crate::physics::SubmarineParams::surfaced(body) {
+            if state.on_surface(t) {
                 Some((p.ship.hull.length * BOAT_ECHO_HEIGHT, BOAT_ECHO_HEIGHT))
             } else if state.physics.snorkelling(t) {
                 Some((SNORKEL_ECHO, 1.0))
@@ -482,9 +481,8 @@ fn health(state: &SimState, id: UnitId, family: &RadarFamily) -> f64 {
 /// Where the aerial is (m above the sea), if above it: surfaced boats only (the sets'
 /// `MinSensorHeight` is 1 m in every set).
 fn aerial_height(state: &SimState, id: UnitId) -> Option<f64> {
-    let body = &state.bodies[id.index()];
     match state.units[id.index()].kind {
-        UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => Some(AERIAL_HEIGHT),
+        UnitKind::Submarine if state.on_surface(id) => Some(AERIAL_HEIGHT),
         UnitKind::Ship => Some(AERIAL_HEIGHT),
         _ => None,
     }
@@ -869,7 +867,11 @@ fn scan(
             t,
             crate::rng::Stream::RadarBeam.salt() ^ u64::from(id.0),
         );
-        if draw < set.prob_in_beam.clamp(0.0, 1.0) {
+        // A ship or boat behind other hulls gives the player's set no echo.
+        let hidden = || {
+            state.units[id.index()].player && state.scratch.visual.screens.hide(id, look.aerial, t)
+        };
+        if draw < set.prob_in_beam.clamp(0.0, 1.0) && !hidden() {
             echoes.push((t, tb.position, tb.forward() * tb.speed));
         }
     }
@@ -983,7 +985,7 @@ pub fn enemy_echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<
         (ClassParams::Ship(_), UnitKind::Ship) => true,
         (ClassParams::Submarine(p), UnitKind::Submarine) => {
             let body = &state.bodies[t.index()];
-            crate::physics::SubmarineParams::surfaced(body)
+            state.on_surface(t)
                 || (p.keel_depth(body) <= p.depths.periscope
                     && super::periscope::exposure(state, t).is_some())
         }

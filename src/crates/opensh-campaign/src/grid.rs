@@ -2,21 +2,24 @@
 //! "Careers"): two letters name a large square, each following digit picks one of its 3 × 3
 //! parts in reading order (1 top left, 9 bottom right), so `BE47` is part 7 of part 4 of `BE`.
 //!
-//! The large squares are measured from the stock install's campaign map (a picture in
-//! its documentation folder): the map is a plate carrée whose
-//! drawn coast matches the world relief (registered on it, 91–98 % agreement) and whose grid
-//! lines give each square's edges to about ±0.05°. Its inset shows the reading-order
+//! The large squares' edges and the layout of the irregular ones are *reference* values; the
+//! printed campaign map of the stock install shows the same rows within about 0.1° (a plate
+//! carrée whose drawn coast matches the world relief) and, in its inset, the reading-order
 //! numbering of the parts (`ES1`..`ES9`, `ES31`..`ES39`). Squares are 8.1° of latitude tall;
 //! their width is a multiple of a third of 8.1° (8.1°, 10.8°, 13.5°, about 20.2° in the far
-//! north), so that they keep a similar area. Rows beyond the map (`AP`..`AS`) and squares the
-//! map leaves out (`CL`, `CM`, `GR`) continue the measured rows (*ours*).
+//! north), so that they keep a similar area. Rows beyond the grid (`AA`..`AC`, `AP`..`AS`)
+//! and squares it leaves out (`CL`, `CM`) continue its rows (*ours*).
 //!
-//! The in-game navigation map shows that the large squares of the North
-//! Sea row are not split regularly: `AN` is eleven rows of two-digit squares tall (60.9° to
-//! 51.0° N), its upper rows have wider squares than its lower ones, its edges step, and its
-//! blocks of nine are laid out and numbered as drawn there (`41 42 43 31 32 33` along one
-//! row, `91 92 / 93 94 / … / 99 09` in a column two squares wide). Such squares are listed in
-//! [`IRREGULAR`] row by row; every other square follows [`BANDS`].
+//! The large squares of the northern Atlantic, the North Sea, the Baltic, France and the
+//! western Mediterranean are not split regularly: their edges step, their upper rows can have
+//! wider squares than their lower ones, and their blocks of nine are laid out and numbered
+//! each in its own way (`41 42 43 31 32 33` along one row of `AN`, `91 92 / 93 94 / … / 99 09`
+//! in a column two squares wide). Such squares are listed in [`IRREGULAR`] row by row; every
+//! other square follows [`BANDS`].
+
+mod irregular;
+
+pub use irregular::IRREGULAR;
 
 use opensh_core::coords::GeoPos;
 
@@ -64,64 +67,45 @@ const fn band(
     }
 }
 
-/// The rows of large squares, measured from the printed campaign map (see the module docs
-/// and `notes/content/world/naval-grid.md` for the measurement and the confidence of each row).
-/// [`GridSquare::at`] takes the first row that contains a position, so the Mediterranean
-/// rows come before the `B` row they overlap over the Alps.
+/// The rows of large squares (*reference*; the rows and squares marked *ours* continue them).
 pub const BANDS: &[Band] = &[
-    // Beyond the map's north edge (ours: the old fitted row, on top of the arctic row).
-    band('A', 'P', 'S', 77.27, 69.17, -55.8, 27.97),
-    // Greenland, Iceland and Norwegian seas (AD..AG drawn; AA..AC continue the row west).
-    band('A', 'A', 'G', 69.17, 61.06, -104.66, 20.16),
-    // Labrador Sea and south of Greenland.
-    band('A', 'H', 'J', 59.17, 51.07, -66.89, 13.49),
-    // AK..AO reach up to the arctic row: the printed map draws these squares' outlines up
-    // to 61.06°, the in-game map AN's and AO's top at 60.9° (notes/content/world/naval-grid.md, "The A row").
-    // Mid-Atlantic south of Iceland.
-    band('A', 'K', 'K', 60.97, 52.87, -39.92, 13.49),
-    // West of Ireland (a narrower square on the map).
-    band('A', 'L', 'L', 60.97, 52.87, -26.41, 10.42),
-    // British Isles: the in-game map's lines of 1.5° squares from 16.0° W to AN's west edge
-    // at 2.5° W, top at 60.9° (its lower rows reach 51.0° there: ours keep 8.1°).
-    band('A', 'M', 'M', 60.9, 52.8, -16.0, 13.5),
-    // AN: an irregular square ([`IRREGULAR`]).
-    // The Baltic: the in-game map's lines of 1.5° squares east of AN (9.5° E), 60.9° to
-    // 52.8° N (its upper rows have wider squares and reach 24.0° E: ours keep 13.5°).
-    band('A', 'O', 'O', 60.9, 52.8, 9.5, 13.5),
-    // Gulf of Lion, Tyrrhenian Sea and Adriatic to the Black Sea (CL, CM ours).
-    band('C', 'J', 'M', 45.67, 37.56, 6.6, 10.8),
-    // Central and eastern Mediterranean.
-    band('C', 'N', 'O', 37.56, 29.47, 6.6, 10.8),
-    // Newfoundland to the Bay of Biscay, France and Germany.
-    band('B', 'A', 'H', 51.07, 42.97, -78.86, 13.48),
+    // Beyond the grid's north edge (ours, on top of the arctic row).
+    band('A', 'P', 'S', 77.1, 69.0, -55.8, 27.97),
+    // Labrador and Greenland (ours: the arctic row continued west of AD).
+    band('A', 'A', 'C', 69.0, 60.9, -105.1, 20.2),
+    // Iceland and Norwegian seas.
+    band('A', 'E', 'G', 69.0, 60.9, -24.2, 20.2),
+    // Greece and the Aegean (CL, CM ours).
+    band('C', 'K', 'M', 45.6, 37.5, 17.5, 10.8),
+    // Eastern Mediterranean.
+    band('C', 'O', 'O', 37.5, 29.4, 17.5, 10.8),
+    // Newfoundland to the Bay of Biscay.
+    band('B', 'A', 'E', 51.0, 42.9, -79.0, 13.5),
     // US east coast to the Azores.
-    band('C', 'A', 'E', 42.97, 34.86, -78.56, 10.8),
-    // East of the Azores (a narrower square on the map).
-    band('C', 'F', 'F', 42.97, 34.86, -24.56, 9.62),
-    // Off Portugal, Gibraltar and the western Mediterranean.
-    band('C', 'G', 'H', 42.97, 34.86, -14.94, 10.75),
+    band('C', 'A', 'E', 42.9, 34.8, -78.7, 10.8),
+    // Off Portugal and Gibraltar.
+    band('C', 'G', 'G', 42.9, 34.8, -15.1, 10.8),
     // Gulf of Mexico to Madeira.
-    band('D', 'A', 'J', 34.86, 26.76, -98.93, 10.8),
+    band('D', 'A', 'J', 34.8, 26.7, -99.1, 10.8),
     // Gulf of Mexico, Bahamas, mid-Atlantic to the Canaries.
-    band('D', 'K', 'U', 26.76, 18.66, -100.73, 8.1),
-    // Pacific off Mexico (one square on the map).
-    band('P', 'A', 'A', 18.66, 10.56, -100.73, 8.1),
+    band('D', 'K', 'U', 26.7, 18.6, -100.9, 8.1),
+    // Pacific off Mexico.
+    band('P', 'A', 'A', 18.6, 10.5, -100.9, 8.1),
     // Caribbean, mid-Atlantic, Cape Verde.
-    band('E', 'A', 'K', 18.66, 10.56, -92.63, 8.1),
-    // Panama to the Gulf of Guinea, with the two Pacific squares PB and PC west of it
-    // (seen on the in-game world map, labels only; the row is the Pacific side of EL).
-    band('P', 'B', 'C', 10.56, 2.45, -100.73, 8.1),
-    band('E', 'L', 'W', 10.56, 2.45, -84.54, 8.1),
+    band('E', 'A', 'K', 18.6, 10.5, -92.8, 8.1),
+    // Panama to the Gulf of Guinea, with the two Pacific squares PB and PC west of it.
+    band('P', 'B', 'C', 10.5, 2.4, -100.9, 8.1),
+    band('E', 'L', 'W', 10.5, 2.4, -84.7, 8.1),
     // Equator, off Brazil to the Gulf of Guinea.
-    band('F', 'A', 'H', 2.45, -5.65, -52.15, 8.1),
+    band('F', 'A', 'H', 2.4, -5.7, -52.3, 8.1),
     // Off Pernambuco to Angola.
-    band('F', 'J', 'P', -5.65, -13.75, -42.27, 8.1),
+    band('F', 'J', 'P', -5.7, -13.8, -42.4, 8.1),
     // Off Bahia to Angola.
-    band('F', 'Q', 'W', -13.75, -21.85, -42.27, 8.1),
+    band('F', 'Q', 'W', -13.8, -21.9, -42.4, 8.1),
     // Off Rio to Walvis Bay.
-    band('G', 'A', 'J', -21.85, -29.95, -52.15, 8.1),
-    // Off the River Plate to the Cape (GR ours).
-    band('G', 'K', 'R', -29.95, -38.06, -63.82, 10.8),
+    band('G', 'A', 'J', -21.9, -30.0, -52.3, 8.1),
+    // Off the River Plate to the Cape.
+    band('G', 'K', 'R', -30.0, -38.1, -64.0, 10.8),
 ];
 
 /// Named sea areas that the mods' patrol pools use instead of grid squares (Indian Ocean,
@@ -151,9 +135,9 @@ pub const NAMED_AREAS: &[(&str, f64, f64, f64, f64)] = &[
     ("WEST", 45.0, 42.0, 28.5, 34.0),
 ];
 
-/// One row of two-digit squares of an irregular large square: its north and south edges,
-/// the west edge of its first square and the squares' width (degrees), and the squares'
-/// two-digit labels from west to east.
+/// One row of two-digit squares of an irregular large square: its edges and the squares'
+/// width (degrees), and the squares' two-digit labels from west to east. The last square
+/// ends at the row's east edge, where the next large square begins.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IrregularRow {
     /// North edge (latitude).
@@ -162,10 +146,34 @@ pub struct IrregularRow {
     pub south: f64,
     /// West edge of the first square (longitude).
     pub west: f64,
-    /// Width of each square (degrees of longitude).
+    /// Width of each square but the last (degrees of longitude).
     pub width: f64,
-    /// Two-digit labels, west to east.
-    pub labels: &'static [&'static str],
+    /// East edge of the last square (longitude).
+    pub east: f64,
+    /// Two-digit labels, west to east, parted by blanks.
+    pub labels: &'static str,
+}
+
+impl IrregularRow {
+    /// The squares of the large square `name` in this row, west to east.
+    fn cells(&self, name: &str) -> impl Iterator<Item = GridSquare> {
+        let row = *self;
+        let last = row.labels.split(' ').count() - 1;
+        row.labels.split(' ').enumerate().map(move |(i, label)| {
+            let west = row.west + i as f64 * row.width;
+            GridSquare {
+                name: format!("{name}{label}"),
+                north: row.north,
+                south: row.south,
+                west,
+                east: if i == last {
+                    row.east
+                } else {
+                    west + row.width
+                },
+            }
+        })
+    }
 }
 
 /// A large square whose two-digit squares are listed one by one ([`IrregularRow`]), as the
@@ -174,122 +182,11 @@ pub struct IrregularRow {
 pub struct Irregular {
     /// The two letters.
     pub name: &'static str,
-    /// Where the in-game map writes the two letters (longitude, latitude).
+    /// Where the map writes the two letters (longitude, latitude).
     pub label_at: (f64, f64),
     /// The rows of two-digit squares, north to south.
     pub rows: &'static [IrregularRow],
 }
-
-const fn row(
-    north: f64,
-    south: f64,
-    west: f64,
-    width: f64,
-    labels: &'static [&'static str],
-) -> IrregularRow {
-    IrregularRow {
-        north,
-        south,
-        west,
-        width,
-        labels,
-    }
-}
-
-/// Width of `AN`'s upper squares: eight across its 14.5° from 5.0° W to 9.5° E.
-const AN_UPPER: f64 = 14.5 / 8.0;
-
-/// The irregular large squares.
-///
-/// `AN` (North Sea), as drawn on the in-game navigation map (`notes/content/world/naval-grid.md`
-/// "The A row"): eleven rows of 0.9° from 60.9° down to 51.0° N; the upper five rows have squares
-/// of 1.8125° from 5.0° W (seven to 7.69° E in the top two rows, eight to 9.5° E below),
-/// the lower six 1.5° squares from 2.5° W (the sixth row from 4.0° W, the last row only six
-/// squares). Labels: rows three to five from 1.375° W (`41`..`39`), rows six to ten
-/// from 1.0° W, the bottom row's `78`, `87`, `88`, `89`. *Ours* (Low): the
-/// squares west of them (`51`, `54`, `57`, `71`, `74`, `77`, `79`; the block of `1x` two
-/// squares wide and five rows deep, the `2x` block five wide and two deep, numbered in
-/// reading order like the `9x` block, the tenth place of a block written `0` and
-/// the block's digit like `09`; the extra square at 4.0° W written `05`). This
-/// numbering fits the patrol pools: the squares they never use (`AN17`, `AN19`,
-/// `AN25`, `AN32`, `AN33`, `AN57`, `AN71`, `AN72`, `AN85`) lie on land.
-pub const IRREGULAR: &[Irregular] = &[Irregular {
-    name: "AN",
-    label_at: (3.1, 56.2),
-    rows: &[
-        row(
-            60.9,
-            60.0,
-            -5.0,
-            AN_UPPER,
-            &["11", "12", "21", "22", "23", "24", "25"],
-        ),
-        row(
-            60.0,
-            59.1,
-            -5.0,
-            AN_UPPER,
-            &["13", "14", "26", "27", "28", "29", "02"],
-        ),
-        row(
-            59.1,
-            58.2,
-            -5.0,
-            AN_UPPER,
-            &["15", "16", "41", "42", "43", "31", "32", "33"],
-        ),
-        row(
-            58.2,
-            57.3,
-            -5.0,
-            AN_UPPER,
-            &["17", "18", "44", "45", "46", "34", "35", "36"],
-        ),
-        row(
-            57.3,
-            56.4,
-            -5.0,
-            AN_UPPER,
-            &["19", "01", "47", "48", "49", "37", "38", "39"],
-        ),
-        row(
-            56.4,
-            55.5,
-            -4.0,
-            1.5,
-            &["05", "51", "52", "53", "61", "62", "63", "91", "92"],
-        ),
-        row(
-            55.5,
-            54.6,
-            -2.5,
-            1.5,
-            &["54", "55", "56", "64", "65", "66", "93", "94"],
-        ),
-        row(
-            54.6,
-            53.7,
-            -2.5,
-            1.5,
-            &["57", "58", "59", "67", "68", "69", "95", "96"],
-        ),
-        row(
-            53.7,
-            52.8,
-            -2.5,
-            1.5,
-            &["71", "72", "73", "81", "82", "83", "97", "98"],
-        ),
-        row(
-            52.8,
-            51.9,
-            -2.5,
-            1.5,
-            &["74", "75", "76", "84", "85", "86", "99", "09"],
-        ),
-        row(51.9, 51.0, -2.5, 1.5, &["77", "78", "79", "87", "88", "89"]),
-    ],
-}];
 
 impl Irregular {
     /// The irregular square named by the first two letters of `name`.
@@ -300,18 +197,7 @@ impl Irregular {
 
     /// Every two-digit square, north-west first.
     pub fn cells(&self) -> impl Iterator<Item = GridSquare> + '_ {
-        self.rows.iter().flat_map(move |r| {
-            r.labels.iter().enumerate().map(move |(i, label)| {
-                let west = r.west + i as f64 * r.width;
-                GridSquare {
-                    name: format!("{}{label}", self.name),
-                    north: r.north,
-                    south: r.south,
-                    west,
-                    east: west + r.width,
-                }
-            })
-        })
+        self.rows.iter().flat_map(|r| r.cells(self.name))
     }
 
     /// The block (first digit) a two-digit label belongs to: its first digit, or for a
@@ -393,26 +279,18 @@ impl Irregular {
 
     /// The square with `digits` digits that contains `pos`, if this square does.
     fn at(&self, pos: GeoPos, digits: usize) -> Option<GridSquare> {
-        let r = self
+        let cell = self
             .rows
             .iter()
-            .find(|r| pos.lat <= r.north && pos.lat > r.south)?;
-        let i = ((pos.lon - r.west) / r.width).floor();
-        if i < 0.0 {
-            return None;
-        }
-        let label = *r.labels.get(i as usize)?;
-        let west = r.west + i * r.width;
-        let cell = GridSquare {
-            name: format!("{}{label}", self.name),
-            north: r.north,
-            south: r.south,
-            west,
-            east: west + r.width,
-        };
+            .filter(|r| pos.lat <= r.north && pos.lat > r.south)
+            .flat_map(|r| r.cells(self.name))
+            .find(|c| c.contains(pos))?;
         match digits {
             0 => Some(self.bounds()),
-            1 => self.parse_digits(&Self::block_of(label)?.to_string()),
+            1 => {
+                let block = Self::block_of(&cell.name[self.name.len()..])?;
+                self.parse_digits(&block.to_string())
+            }
             n => Some(cell.refine(pos, n - 2)),
         }
     }

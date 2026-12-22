@@ -73,9 +73,10 @@ stand upright and point the right way.
   diffuse RGB at material offset 9. Texture lookup: see the material section.
 - Decode TGA honouring the origin bit; UV (0,0) = top-left of the displayed image, repeat
   addressing (except texture-flag bit 5, likely clamp).
-- Treat the texture alpha as a cut-out mask only when texture-flag bit 1 is set and bit 15 is
-  clear; otherwise draw opaque (alpha with bit 15 is a gloss mask). Blending for flag
-  nibble 5/9 materials is not yet worked out.
+- Draw a surface solid unless its texture flags give it holes (`records.md`, "Texture-flag
+  bits"): colour keyed (bit 6), or blended (bit 0, or a lowered opacity). OpenSH cuts the
+  two-sided blended ones without a gloss alpha (bit 15) out by their alpha instead of
+  blending them. Bit 1 draws both sides.
 
 Verification renders (throw-away tools, not in the repository): a Type VIIC (1941 tower and
 deck gun mounted), the KGV battleship, the Flower corvette and a dive bomber, textured and

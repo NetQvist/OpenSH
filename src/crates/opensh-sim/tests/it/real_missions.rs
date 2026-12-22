@@ -749,7 +749,8 @@ fn real_missions_academy_convoy_sunk() {
             .ids()
             .filter(|&id| {
                 let u = &s.state.units[id.index()];
-                u.kind == UnitKind::Ship && u.side == Side::Allies && !u.player
+                // Neutral where the course is dated before the war.
+                u.kind == UnitKind::Ship && u.side != Side::Axis && !u.player
             })
             .collect();
         // Every ship hit at once, every 20 s, until all are down or 30 minutes pass.
@@ -966,8 +967,9 @@ fn real_missions_slow_keys_explained() {
     });
 }
 
-/// Every mission of the three sets: the AI units carry their `CfgDate` as their fit date
-/// (unless `EvolveFromEntryDate`), the player's boat never; the wingmen of air groups
+/// Every mission of the three sets: the AI units carry their `CfgDate` as their fit date,
+/// brought up to at most 180 days before the start, the player's boat never; the wingmen of
+/// air groups
 /// (`Category=1`) without waypoints of their own fly their leader's route
 /// (`documentation/simulation/missions.md`, "Fit date" and "Air groups").
 #[test]
@@ -984,6 +986,13 @@ fn real_missions_slow_fit_dates_and_air_groups() {
                 .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
             let st = &s.state;
             let date = f.header.year as u32 * 10_000 + f.header.month * 100 + f.header.day;
+            let day = |d: u32| {
+                opensh_core::calendar::days_from_civil(
+                    i64::from(d / 10_000),
+                    d / 100 % 100,
+                    d % 100,
+                )
+            };
             for id in st.ids() {
                 let u = &st.units[id.index()];
                 if u.player {
@@ -991,13 +1000,21 @@ fn real_missions_slow_fit_dates_and_air_groups() {
                     continue;
                 }
                 ai += 1;
-                let Some(d) = u.fit_date else { continue };
-                dated += 1;
+                let d = u.fit_date.expect("every AI unit's fit is dated");
+                let own = f
+                    .all_units()
+                    .any(|m| m.name == u.name && m.cfg_date == Some(d));
+                dated += usize::from(own);
                 earlier += usize::from(d < date);
                 assert!(
-                    f.all_units()
-                        .any(|m| m.name == u.name && m.fit_date() == Some(d)),
-                    "{label} {path}: {} fitted for {d} without that CfgDate",
+                    own || (d >= 19_380_101 && (0..=180).contains(&(day(date) - day(d)))),
+                    "{label} {path}: {} fitted for {d}, neither its CfgDate nor in the half \
+                     year before the start",
+                    u.name
+                );
+                assert!(
+                    day(date) - day(d) <= 180,
+                    "{label} {path}: {} fitted for {d}",
                     u.name
                 );
             }
@@ -1031,11 +1048,10 @@ fn real_missions_slow_fit_dates_and_air_groups() {
             flying += m[4];
         }
         println!(
-            "{label}: {dated}/{ai} AI units spawned with a CfgDate fit ({earlier} before the \
-             mission date); air-group wingmen without waypoints: {flying}/{wingmen} fly the \
+            "{label}: of {ai} AI units {dated} are fitted for their own CfgDate, the rest for a \
+             day of the half year before the start ({earlier} before the start day); air-group wingmen without waypoints: {flying}/{wingmen} fly the \
              leader's route"
         );
-        assert!(dated * 2 > ai, "{label}: most AI units carry a CfgDate");
         assert_eq!(flying, wingmen, "{label}: a wingman left without a route");
     });
 }
@@ -1302,5 +1318,70 @@ fn real_missions_day_crossing_time_trigger() {
             "{label}: {path} '{trigger}' ({minutes} min) fired at {:02}:{:02} the next day; '{event}' ran",
             at.hour, at.minute
         );
+    });
+}
+
+/// Every mission of the three sets: the units, the player's boat included, are on their
+/// countries' sides of the start date (`documentation/simulation/missions.md`, "Sides");
+/// only the academy's courses are dated before the war with a boat of a warring side, and
+/// they keep their files' sides. Prints the missions that start without an enemy.
+#[test]
+#[ignore]
+fn real_missions_slow_sides_follow_the_countries() {
+    use opensh_sim::Side;
+    use opensh_sim::sides::{SideTable, side_of_code};
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let table = SideTable::load(vfs);
+        let paths = every_mission(vfs);
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
+            let s = mission::load_mission_with(vfs, &catalog, path, 1)
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+            let st = &s.state;
+            let date = u32::try_from(f.header.date_code()).unwrap();
+            let boat = st.player().expect("a player");
+            let own = f.all_units().find(|u| u.commander).expect("a boat").side;
+            let exercise = date < 19_390_901 && own != 0;
+            assert!(
+                !exercise || path.to_ascii_lowercase().contains("navalacademy"),
+                "{path}"
+            );
+            assert_eq!(st.sides.is_none(), exercise, "{label} {path}");
+            let mut changed = 0;
+            for id in st.ids() {
+                let u = &st.units[id.index()];
+                let country = u.country.as_deref().unwrap_or_default();
+                let file = f
+                    .all_units()
+                    .find(|m| m.name == u.name && m.origin == country)
+                    .map(|m| side_of_code(m.side));
+                let dated = table.code(country, date).filter(|_| !exercise);
+                match dated.map(side_of_code) {
+                    Some(side) => assert_eq!(u.side, side, "{label} {path}: {}", u.name),
+                    None => assert_eq!(Some(u.side), file, "{label} {path}: {}", u.name),
+                }
+                changed += usize::from(file.is_some_and(|f| f != u.side));
+            }
+            let side = st.units[boat.index()].side;
+            let peace = date < 19_390_901 && !exercise;
+            assert_eq!(side == Side::Neutral, peace, "{label} {path}");
+            let foes = st
+                .ids()
+                .filter(|&o| opensh_sim::asw::hostile_units(st, boat, o))
+                .count();
+            (changed, foes, date)
+        });
+        let with = per_mission.iter().filter(|m| m.0 > 0).count();
+        let units: usize = per_mission.iter().map(|m| m.0).sum();
+        println!(
+            "{label}: {units} units of {with} of {} missions are on another side than their file's",
+            paths.len()
+        );
+        for (path, (_, foes, date)) in paths.iter().zip(&per_mission) {
+            if *foes == 0 {
+                println!("{label}: {path} ({date}) starts without an enemy");
+            }
+        }
     });
 }

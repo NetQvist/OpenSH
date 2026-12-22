@@ -523,13 +523,14 @@ pub fn fill(
 ) -> Vec<(usize, f64)> {
     let mut out = Vec::new();
     for (i, (b, w)) in plan.boxes.iter().zip(zones.iter_mut()).enumerate() {
-        let Some(z) = plan.zone(i) else { continue };
-        let holds = plan.holds(i);
-        if holds <= 0.0 || w.fill >= 1.0 {
+        // The box's own state first: nearly every box is whole.
+        let open = w.opening();
+        if open <= 0.0 || w.fill >= 1.0 {
             continue;
         }
-        let open = w.opening();
-        if open <= 0.0 || open < z.threshold || !wet(b) {
+        let Some(z) = plan.zone(i) else { continue };
+        let holds = plan.holds(i);
+        if holds <= 0.0 || open < z.threshold || !wet(b) {
             continue;
         }
         let before = w.fill;
@@ -547,6 +548,7 @@ pub fn held(plan: &FloatPlan, zones: &[ZoneWater]) -> f64 {
     zones
         .iter()
         .enumerate()
+        .filter(|(_, w)| w.fill != 0.0)
         .map(|(i, w)| w.fill * plan.holds(i))
         .sum()
 }

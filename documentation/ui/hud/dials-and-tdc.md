@@ -14,7 +14,7 @@ Each `cfg/Dials.cfg` record is bound by its `Type` alone, never by its name
 | 8 | `ClockHour` | HUD clock hours + minutes / 60 (`clock`; OAE, GWX) |
 | 9 | `ClockMinute` | HUD clock minutes + seconds / 60; the seconds hand is a type-9 record whose `DialVal=0,21600` turns it once a minute (OAE, GWX) |
 | 12 | `Compass` | heading (the card), the ordered course |
-| 13, 14 | `ChronoSec`, `ChronoMin` | the chronometer |
+| 13, 14 | `ChronoSec`, `ChronoMin` | the chronometer; the minute hand turns once in 12 minutes (the small face's figures 0, 3, 6, 9), as the run time's (type 41) |
 | 15–19 | salvo switch, torpedo depth, speed scale, speed setting, pistol | the TDC |
 | 20–23 | straight run, second gyro, leg, pattern angle | the FaT/LuT pattern |
 | 24–33 | bearing (and units), range, AOB, target speed, gyro (and units), tube, salvo preset, spread | the TDC |
@@ -34,7 +34,8 @@ Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
 step (the four astern steps on the four red segments on the right, emergency astern the
 outermost; the same dial definition in all three sets, so the small HUD telegraph and the
-station's big one alike), the current needle (`CrtVal`) at the answered step, the second needle
+station's big one alike; a press in the gap past the ends of a circular dial counts for the
+nearer end: just past flank ahead is flank), the current needle (`CrtVal`) at the answered step, the second needle
 (`NewVal`) at the order; speed (1) in m/s (face in knots); rudder (5) positive = port, the
 second needle at the ordered rudder;
 compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;

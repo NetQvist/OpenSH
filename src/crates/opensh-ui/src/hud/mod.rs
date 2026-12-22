@@ -64,8 +64,8 @@ pub use model::{
     DamageCommand, DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand,
     HudModel, HydrophoneNotes, LogLine, Officer, OrdersModel, PageCommand, PatternModel,
     RecognitionEntry, RecognitionModel, SharedList, SlotWork, SlotWorkKind, StadimeterModel,
-    Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, WeaponsModel,
-    WeaponsTube,
+    Station, TargetCard, TargetMark, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
+    WeaponsModel, WeaponsTube,
 };
 pub use model::{
     LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,

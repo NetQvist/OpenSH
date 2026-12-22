@@ -25,6 +25,8 @@ impl DynamicWeather {
             forced: Vec::new(),
             sea_built: (now.sea_wind_speed, now.sea_wind_heading_deg),
             applied: (f64::NAN, f64::NAN),
+            port_near: None,
+            forced_target: false,
             last_update: None,
             held: None,
         };
@@ -208,6 +210,7 @@ impl DynamicWeather {
             changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
             held: self.held,
             night: crate::sensors::factors::NightLook::NONE,
+            season: 0.0,
         }
     }
 

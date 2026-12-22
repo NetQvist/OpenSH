@@ -280,8 +280,46 @@ fn synthetic_battle_is_deterministic_and_has_the_pieces() {
     );
 }
 
+/// A battle dated before the war is fought with the sides of the war's first month: its units
+/// carry no country, so the mission loader leaves them on those sides. In the war they carry
+/// theirs.
+#[test]
+fn a_battle_dated_before_the_war_keeps_its_enemies() {
+    let group = convoy(
+        1,
+        "Test convoy",
+        (19_380_101, 19_451_231),
+        (0.0, 0.0),
+        &[(400_000.0, 0.0)],
+    );
+    let campaign = campaign_of(&group, 19_400_601);
+    let cover = cover_with_base(0.0, 100_000.0, 5, 400_000.0);
+    for (year_month, at_war) in [(193_901, false), (194_206, true)] {
+        let c = BattleChoices {
+            year_month,
+            ..air_choices()
+        };
+        for composition in COMPOSITIONS {
+            let b = battle_of(&campaign, Some(&cover), None, composition, &c, 2).unwrap();
+            assert_eq!(b.date >= 19_400_601, at_war, "{}", b.date);
+            let file = opensh_sim::mission::mis::parse(b.mis_text.as_bytes()).unwrap();
+            for u in file.all_units() {
+                let (country, side) = if u.commander {
+                    ("German", 2)
+                } else {
+                    ("British", 1)
+                };
+                assert_eq!(u.side, side, "{}", u.name);
+                assert_eq!(u.origin, if at_war { country } else { "" }, "{}", u.name);
+            }
+        }
+    }
+}
+
 /// The preset writes what OpenSH's generator wrote before the search came: the FNV-1a of
-/// 108 battles (three covers, four seeds, three target types, 1, 3 and 8 seats).
+/// 108 battles (three covers, four seeds, three target types, 1, 3 and 8 seats), but for the
+/// countries a battle dated before the war leaves out
+/// ([`a_battle_dated_before_the_war_keeps_its_enemies`]).
 #[test]
 fn the_preset_reproduces_its_battles_byte_for_byte() {
     let campaign = preset_campaign();
@@ -314,7 +352,13 @@ fn the_preset_reproduces_its_battles_byte_for_byte() {
                         &c,
                         seats,
                     ) {
-                        Ok(b) => format!("{:016x}", fnv(b.mis_text.as_bytes())),
+                        Ok(b) => {
+                            let text = b
+                                .mis_text
+                                .replace("Origin=\nSide=1", "Origin=British\nSide=1")
+                                .replace("Origin=\nSide=2", "Origin=German\nSide=2");
+                            format!("{:016x}", fnv(text.as_bytes()))
+                        }
                         Err(_) => "err".to_string(),
                     };
                     out.push_str(&format!("{ci} {seed} {tt} {seats} {line}\n"));

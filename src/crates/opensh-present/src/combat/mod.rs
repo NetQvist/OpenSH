@@ -148,6 +148,8 @@ pub struct CombatView {
     /// The sea is too rough for the player's crew to man the guns
     /// (`opensh_sim::guns::guns_too_rough`; the contact dialog does not open then).
     pub guns_too_rough: bool,
+    /// The crews' range rules (the officers' recommended targets).
+    pub crew: opensh_sim::guns::CrewGunnery,
     /// Rounds in flight.
     pub shells: Vec<ShellView>,
     /// Stores falling.

@@ -133,6 +133,8 @@ pub struct SavedUnit {
     name: String,
     kind: UnitKind,
     side: Side,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    country: Option<String>,
     class: ClassId,
     #[serde(default)]
     player: bool,
@@ -187,6 +189,7 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
             name: u.name.clone(),
             kind: u.kind,
             side: u.side,
+            country: u.country.as_deref().map(str::to_string),
             class: u.class,
             player: u.player,
             alive: u.alive,
@@ -305,6 +308,9 @@ pub fn restore_in_step(
     load_subsystems(state, sim)?;
     check_row_counts(state, &rows)?;
     release_loaded(state);
+    // The sides of the day the save was made on (a save from before the units followed
+    // their countries holds others).
+    crate::sides::settle(state);
     Ok(())
 }
 
@@ -604,6 +610,9 @@ fn restore_classes(
         };
         debug_assert_eq!(id.0 as usize, i);
     }
+    if let Some(data) = data {
+        crate::mission::script_class_figures(data.vfs, data.catalog, state);
+    }
     Ok(())
 }
 
@@ -661,6 +670,8 @@ fn restore_units(
     }
     let first_new = state.units.len();
     let mut fitted = Vec::new();
+    // Units of the rebuilt scenario the save has with a fit of another date.
+    let mut refitted = Vec::new();
     for (i, u) in saved.iter().enumerate() {
         if u.class.0 as usize >= state.classes.len() {
             return Err(SaveError::Bad {
@@ -676,6 +687,10 @@ fn restore_units(
                     state.classes[u.class.0 as usize].name,
                     state.classes[state.units[i].class.0 as usize].name
                 )));
+            }
+            if state.units[i].fit_date != u.fit_date {
+                state.units[i].fit_date = u.fit_date;
+                refitted.push(UnitId(i as u32));
             }
         } else {
             let id = state.spawn(u.name.clone(), u.kind, u.side, u.class, u.player, u.body);
@@ -706,11 +721,24 @@ fn restore_units(
         crate::collision::hull::equip_units(data.vfs, state, &fitted);
         crate::deck_cargo::equip_units(data.vfs, state, data.date, &fitted);
     }
+    if !refitted.is_empty()
+        && let Some(data) = data
+    {
+        crate::guns::equip_units(data.vfs, state, data.date, &refitted);
+        crate::asw::equip_units(data.vfs, state, data.date, &refitted);
+        crate::air::equip_units(data.vfs, state, data.date, &refitted);
+        crate::weapons::dated::refit_units(data.vfs, state, data.date, &refitted);
+        crate::sensors::periscope::equip_snorkels(data.vfs, state, data.date, &refitted);
+    }
     for (i, u) in saved.iter().enumerate() {
         let unit = &mut state.units[i];
         unit.name.clone_from(&u.name);
         unit.kind = u.kind;
         unit.side = u.side;
+        // A save from before the countries were kept: the rebuilt unit's.
+        if let Some(c) = &u.country {
+            unit.country = Some(c.as_str().into());
+        }
         unit.player = u.player;
         unit.alive = u.alive;
         unit.spawned = u.spawned;

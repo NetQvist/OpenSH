@@ -24,6 +24,8 @@ use crate::tree::Rect;
 mod barracks;
 mod dockyard;
 mod logs;
+#[cfg(test)]
+mod tests;
 mod towers;
 mod view;
 
@@ -52,7 +54,7 @@ fn title(cx: &ScreenCtx<'_>, string: u32) -> String {
 }
 
 /// Tells the player why.
-fn refuse(cx: &mut ScreenCtx<'_>, said: &Said) -> Nav {
+pub(super) fn refuse(cx: &mut ScreenCtx<'_>, said: &Said) -> Nav {
     let text = said.show(cx);
     cx.emit(Action::NotAvailable("career: refused"));
     tracing::info!("career: refused: {text}");

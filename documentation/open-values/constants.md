@@ -4,8 +4,8 @@ Values an asset file carries that the code still holds as a constant (the rule: 
 at load, `instructions/code-conventions.md`, "Layering and boundaries"). Values already
 read at load keep their constant only as the fallback for a set without the key (named
 where the constant is documented): the torpedo effect scale (`Torpedo.zon`,
-`damage::EffectScale`), the aircraft's visual range (`AI_Sensors.dat` `AI_Visual`
-`MaxRange`, `VisualConfig::aircraft_range`), the star-shell range (`Sim.cfg [AI Cannons]`),
+`damage::EffectScale`), the visual range of an aircraft without a record of its own
+(`AI_Sensors.dat` `AI_Visual` `MaxRange`, `VisualConfig::aircraft_range`), the star-shell range (`Sim.cfg [AI Cannons]`),
 the time-compression caps (`Main.cfg`), the patrol weather interval (the campaign layers'
 `WeatherRndInterval`), the land sites' sight, the tube door's hold after a shot
 (`weapons::EJECT_SECONDS`: each boat's `wpn_SubTorpedoSys` `eject_time`, OAE 1.271 s on

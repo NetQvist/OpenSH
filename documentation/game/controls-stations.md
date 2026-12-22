@@ -79,6 +79,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | Delete (only where the set's file binds it to no command) | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in any set; Delete lowers the observation periscope wherever the file says so) |
 | Right mouse button | return to the previous view: the view shown goes to the view its command's `GoBack=` line names (each set's file; the packs differ from stock); a view with no such line goes back to the station shown before (`window/go_back.rs`) | yes (the help page: "Return to Previous View") |
 | NumPad Del | hide / show the interface | yes (the help page) |
+| Ctrl+NumPad Del | the mark on the sea over the own dived boat off / on (`rendering/effects/surface-mark.md`); in no command file and on no help page | yes (*reference*) |
 | Ctrl+F11 / Ctrl+F8 | take a screenshot / show the frame rate (the performance overlay, also Ctrl+Shift+F12); Print Screen takes a screenshot as well | yes (the help page) |
 | Escape | the options menu (closes an open page first) | yes (the help page) |
 | Del / Shift+Del (navigation map open) | Del removes the selected waypoint; Shift+Del, with the plot tool in hand, clears the route (the boat's start stays) | yes (the data's help page: "Delete Object", "Delete all objects for selected tool"; no command-table entry) |
@@ -140,8 +141,11 @@ as she goes under.
 
 Enter fires through the TDC (`simulation/tdc.md`, "TDC"): the fire control's tube, running
 depth and speed setting go to the TDC (also whenever `Y`, Home/End or Insert change them),
-then, unless the TDC is locked, the view's compass bearing as the optic bearing (in the
-external view: the direction the camera looks), then the fire order. Unlocked with no
+then, unless the TDC is locked or its optic input is off (the input switch on manual: the
+bearing set by hand stands), the view's compass bearing as the optic bearing (in the
+external view: the direction the camera looks), then the fire order. The tube, depth and
+speed setting start as the TDC stands, in a new game and a loaded one
+(`FireControl::of_player`). Unlocked with no
 target data the torpedo runs along the view bearing; after `L` the TDC gets the
 contact's data (without manual targeting) and leads the target. The HUD's `TDC:` line
 shows the lock, bearing, range, AOB (S/P = starboard/port), speed, the gyro angle and run

@@ -26,7 +26,6 @@ use super::{Compartment, Crew, CrewMember, CrewRefusal, CrewType, System};
 use crate::command::{Command, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::{FireMode, GunCommand, GunStation};
-use crate::physics::SubmarineParams;
 use crate::state::ClassParams;
 use crate::state::SimState;
 
@@ -239,7 +238,7 @@ fn engineer_refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
     let body = &state.bodies[unit.index()];
     match order.command {
         Command::Propulsion { recharge: true }
-            if !SubmarineParams::surfaced(body) && !state.physics.snorkelling(unit) =>
+            if !state.on_surface(unit) && !state.physics.snorkelling(unit) =>
         {
             Some(CrewRefusal::RechargeSubmerged)
         }

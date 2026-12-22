@@ -28,14 +28,17 @@ fn save(img: &RgbaImage, path: &Path) {
 #[ignore]
 fn real_storm_data() {
     for (label, vfs) in data_sets() {
-        // The wind's follow rates of the sky scene's `EnvSim` (0.01 in every set).
-        let (speed, heading) =
-            opensh_world::environment::wind_change_speeds(&vfs).expect("wind rates");
-        println!("[{label}] wind change speeds {speed} m/s, {heading} deg per second");
+        // How fast the weather follows a change: in every set's sky scene.
+        let s = opensh_world::environment::ChangeSpeeds::load(&vfs);
+        println!("[{label}] change speeds {s:?}");
+        let near = |v: Option<f64>, want: f64| v.is_some_and(|v| (v - want).abs() < 1e-6);
+        let rain = if label == "stock" { 0.01 } else { 0.017 };
+        let fog = if label == "gwx" { 0.001 } else { 1.0 };
         assert!(
-            (speed - 0.01).abs() < 1e-6 && (heading - 0.01).abs() < 1e-6,
-            "[{label}] {speed} {heading}"
+            near(s.wind, 0.01) && near(s.heading, 0.01) && near(s.fog, fog),
+            "[{label}] {s:?}"
         );
+        assert!(near(s.rain, rain), "[{label}] {s:?}");
         let rain = RainData::load(&vfs).expect("rain");
         assert_eq!(rain.drops, Some(2000), "[{label}] {rain:?}");
         assert!(

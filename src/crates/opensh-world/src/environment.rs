@@ -303,22 +303,43 @@ pub struct UnderwaterConstants {
     pub down_light: (Vec3, f32),
 }
 
-/// How fast the actual wind follows the wind aimed at, from the sky scene's `EnvSim`:
-/// `Wind.WindSpeedChangeSpeed` (m/s) and `Wind.WindHeadingChangeSpeed` (degrees), per second
-/// of game time (`documentation/simulation/sensors-light-weather.md`; 0.01 and 0.01 in every
-/// set). `None` when the scene or either value is missing (the built-in rate holds then).
-pub fn wind_change_speeds(vfs: &Vfs) -> Option<(f64, f64)> {
-    let sim = find_tree(vfs, SKY_SCENE_PATH, "EnvSim").ok()?;
-    wind_change_speeds_of(&sim)
+/// How fast the weather follows a change, from the sky scene, per second of game time
+/// (`documentation/simulation/sensors-light-weather.md`). `None`: a value the scene lacks (the
+/// built-in rate holds then).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ChangeSpeeds {
+    /// `EnvSim` `Wind.WindSpeedChangeSpeed` (m/s; 0.01 in every set).
+    pub wind: Option<f64>,
+    /// `EnvSim` `Wind.WindHeadingChangeSpeed` (degrees; 0.01 in every set).
+    pub heading: Option<f64>,
+    /// `EnvSim` `Fog.FogChangeSpeed` (share of the change; stock and OAE 1, GWX 0.001).
+    pub fog: Option<f64>,
+    /// The `Rain` controller's `RainIntensityChangeSpeed` (intensity 0..1; stock 0.01, OAE
+    /// and GWX 0.017).
+    pub rain: Option<f64>,
 }
 
-/// [`wind_change_speeds`] from a decoded `EnvSim` tree.
-pub fn wind_change_speeds_of(sim: &PropertyTree) -> Option<(f64, f64)> {
-    let f = |p: &str| sim.get(p).and_then(Value::as_f32).map(f64::from);
-    Some((
-        f("Wind.WindSpeedChangeSpeed")?,
-        f("Wind.WindHeadingChangeSpeed")?,
-    ))
+impl ChangeSpeeds {
+    /// Reads the sky scene's values.
+    pub fn load(vfs: &Vfs) -> Self {
+        let tree = |name: &str| find_tree(vfs, SKY_SCENE_PATH, name).ok();
+        Self::from_trees(tree("EnvSim").as_ref(), tree("Rain").as_ref())
+    }
+
+    /// From the decoded `EnvSim` and `Rain` trees.
+    pub fn from_trees(sim: Option<&PropertyTree>, rain: Option<&PropertyTree>) -> Self {
+        let f = |t: Option<&PropertyTree>, p: &str| {
+            t.and_then(|t| t.get(p))
+                .and_then(Value::as_f32)
+                .map(f64::from)
+        };
+        Self {
+            wind: f(sim, "Wind.WindSpeedChangeSpeed"),
+            heading: f(sim, "Wind.WindHeadingChangeSpeed"),
+            fog: f(sim, "Fog.FogChangeSpeed"),
+            rain: f(rain, "RainIntensityChangeSpeed"),
+        }
+    }
 }
 
 impl SeaConstants {

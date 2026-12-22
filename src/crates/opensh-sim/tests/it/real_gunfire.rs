@@ -402,6 +402,16 @@ fn real_gunfire_crew_ranges_from_data() {
             sel.0,
             "{label} long range order: the selection range"
         );
+        let recommended = match label {
+            "stock" => (2000.0, 2000.0),
+            "oae" => (5000.0, 10_000.0),
+            _ => (5000.0, 15_000.0),
+        };
+        assert_eq!(
+            (g.torpedo_recommended, g.deck_recommended),
+            recommended,
+            "{label} recommended targets"
+        );
     }
 }
 

@@ -32,7 +32,7 @@
 use glam::DVec2;
 use opensh_sim::crew::{Compartment, EfficiencyLevel};
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Side, SimState, TICKS_PER_SECOND, UnitId};
+use opensh_sim::{SimState, TICKS_PER_SECOND, UnitId};
 
 use crate::profile::CompressionLimits;
 
@@ -133,24 +133,20 @@ pub fn prayed_on(state: &SimState) -> bool {
     let Some(player) = state.player() else {
         return false;
     };
-    let side = state.units[player.index()].side;
+    let hostile = |id: UnitId| opensh_sim::asw::hostile_units(state, id, player);
     let p = state.bodies[player.index()].position;
     let hunting = state.units.iter().enumerate().any(|(i, u)| {
+        let id = UnitId(i as u32);
         u.alive
             && !u.removed
-            && u.side != side
-            && u.side != Side::Neutral
-            && state.asw.escort(UnitId(i as u32)).is_some_and(|e| {
+            && hostile(id)
+            && state.asw.escort(id).is_some_and(|e| {
                 e.target == Some(player) && e.mode != opensh_sim::asw::EscortMode::Patrol
             })
     });
     hunting
         || state.asw.charges().iter().any(|c| {
-            state
-                .units
-                .get(c.escort.index())
-                .is_some_and(|u| u.side != side)
-                && (c.position.x - p.x).hypot(c.position.z - p.z) <= CHARGE_RANGE
+            hostile(c.escort) && (c.position.x - p.x).hypot(c.position.z - p.z) <= CHARGE_RANGE
         })
 }
 

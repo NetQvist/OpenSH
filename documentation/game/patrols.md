@@ -61,7 +61,7 @@ wounded to hospital, the dead struck off). A save loaded for a patrol is complet
 system bought on the U-boat page between them, carried by the second patrol's boat).
 
 The end writes the save: the patrol record, renown, the date after the base days, the
-re-equipped boat, the torpedo load and the next orders. The window shows the objectives on
+torpedo load, the recruits and torpedoes on sale and the next orders. The window shows the objectives on
 the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio page and in
 the message log. When the patrol ends it goes back to the menus with the report.
 `board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).
@@ -165,7 +165,7 @@ so their warning reads as their data has it.
 
 Detected (`opensh_sim::attention::player_detected`, read-only, published with every snapshot
 as `Published::player_detected` and given to the pause menu as `FrontEndData::detected` when
-it opens): a live unit of the other side (not neutral) holds the boat on its sensors (sight,
+it opens): a live unit hostile to her (the other side, or a neutral once she has hit one) holds the boat on its sensors (sight,
 radar, sonar, hydrophone), an escort hunts it (`EscortView::target`, not on patrol) or an
 aircraft attacks it or holds it on radar (*ours*: the enemy
 having detected the boat decides). A career patrol left at sea records nothing in the career

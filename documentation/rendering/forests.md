@@ -42,18 +42,21 @@ The data says only which patch a type carries.
   (as a harbour area, `Renderer::step_scene_upload`). The GPU holds the kit once (28 tree
   and bush models in stock).
 - Leaves: the kit's leaf textures keep no alpha (16-bit pictures, which decode opaque:
-  their one alpha bit is ignored, `ui/pipeline.md`, "Textures") but stand on a flat
-  background colour. A cut-out material whose texture's alpha carries nothing (a 16-bit
-  picture, or an alpha the same in every pixel and under half, which would cut it away
-  whole) gets a copy cut out by that colour (the colour of most corners, at least two,
-  covering at least 10 % of the picture; `opensh_assets::textures::colour_key`), so the
-  trees have their foliage. An evenly opaque 24- or 32-bit texture is drawn
-  as stored: the packs' helmets, emblems, gun and glass textures on cut-out materials have
-  flat corners too and lost faces when keyed; the kit's one 24-bit winter leaf texture is
-  drawn as a card with them (open). The rule
-  is in the shared material loading (`ModelBuilder`, `keyed_cut_out`: once per texture of
-  the process, decided by the texture, no name list), so every model with such a material
-  has it: the harbour placements' trees too, not only this kit.
+  their one alpha bit is ignored, `ui/pipeline.md`, "Textures"; one winter tree is a 24-bit
+  picture) but stand on a flat background colour. Their materials are flagged as colour
+  keyed (texture-flag bit 6, *data*): such a material gets a copy of its texture with the
+  background cut away, every other pixel keeping its alpha
+  (`opensh_assets::textures::colour_key`). The background is the colour of the picture's
+  first stored pixel (*reference*), or of at least two corners where something is painted
+  over that pixel (one palm; *ours*); a colour that covers under 10 % of the picture is no
+  background, and the picture is drawn as stored (the harbour cranes). The rule is in the
+  shared material loading (`ModelBuilder`, `keyed_cut_out`: once per texture of the process,
+  no name list), so every flagged material has it: the harbour placements' trees too.
+- Any other surface has holes only when its material is two-sided and blended (by flag or
+  opacity) and its alpha is no gloss mask: panes, nets, propeller discs, cut out by their
+  alpha (`Material::alpha_cutout`). The rest is solid whatever the alpha holds, so small
+  craft and merchants keep their rigging, stays and railings. Two-sided materials are drawn
+  from both sides (`Material::two_sided`).
 - The map is cut into 2 km blocks (`FOREST_BLOCK`). Blocks within the draw range plus one
   block of the eye are stamped on the worker; blocks beyond the range plus two blocks are
   dropped. A stamped tree is CPU data only (position, rotation, kind, rank).

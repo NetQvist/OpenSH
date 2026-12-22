@@ -11,32 +11,27 @@
   his roster entry's start compartment (`RosterEntry::start_compartment`: the tier-1 rosters'
   electric-room men in the bow torpedo room; a stern-torpedo man of a boat without that room in
   the quarters of his roster slot, else not aboard) and the gun
-  crews in the bow quarters (in port; also at sea, `simulation/crew.md`). A IIA of 1939 so starts with 4 officers, 6 petty
-  officers and 13 sailors, its bow torpedo room manned. The recruits (`refresh_recruits`): 3 per
-  group from the boat type's tier-2 roster, one in 12 from the tier-3 roster
-  (`RECRUIT_TIER3_ONE_IN`), chosen with the career's seed, each at the rank
-  his roster experience reaches (`Rosters::grade_for`: the IX tier-2 officers, filed as grade 8
-  with experience 400, are lieutenants jr., as on the 1943 IXC) and named from the
-  rosters' first names and surnames recombined, not borne by another man (the names mix the
-  rosters'; the draw *ours*); officers so lieutenants jr. (400) and now and then a lieutenant sr.
-  (500), holding exactly the qualifications their rank gives (2 and 3; never radioman;
-  training can add up to three in all); petty officers and sailors the same tiers (*ours*). Group sizes are `[SUBMARINE<n>]
+  crews on the bridge's empty places, else in the bow quarters (`start_compartments`; in port,
+  also at sea, `simulation/crew.md`). A IIA of 1939 so starts with 4 officers, 6 petty
+  officers and 13 sailors, its bow torpedo room manned. The men who can be enlisted: "Recruits" below. Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
   `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]` and the wound badge (`Medal::Wound`,
   string 338: only for a man wounded on the last patrol, else refused with the data's 1760;
   one earned per man so wounded, *ours*). `Career::enlist`
-  (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
+  (price: "Recruits"), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
   compartment for the simulation's crew), `qualify` (once per patrol; seamen none, a petty
   officer one only while his list is empty, an officer up to three in all whatever his rank
   (an officer holding three is refused before anything else is asked), each added
-  at the end of the list, no repeats, never radioman: `Crewman::max_qualifications`; the recruits' own counts by rank, 2 and 3, are
+  at the end of the list, no repeats, never radioman: `Crewman::max_qualifications`; the recruits' own counts by rank, 1 to 3, are
   `rank_qualifications`; refusals with the data's strings 1772..1776), `promote` (changes only
   the rank: the qualification list is kept as it was, never replaced or cut), `award` (the
   Iron Cross 2nd, 1st, German Cross and Knight's Cross are a ladder, each needing the one
   below; the clasp, the badge and the wound badge once each in any order; the wound badge by
-  the last patrol's wounds; the Oak Leaves grades never awarded). Every decoration adds
-  `[MEDALS_CREW] HpStep` hit points, `HpStep1stClass` for the first-class ones (5 / 10 in every set,
-  *data*), to the man's `Crewman::hp_bonus`; the bonus stays his through placement changes,
+  the last patrol's wounds; the Oak Leaves grades never awarded). The Iron Cross
+  first class adds `[MEDALS_CREW] HpStep1stClass` hit points and the front clasp `HpStep` (10 / 5 in
+  every set, *data*; which decoration gives which: *reference*) to the man's `Crewman::hp_bonus`; the
+  Iron Cross second class multiplies the experience he has by `Experience` (1.25, *data*) once, on
+  its award (*reference*; test `medals_in_order_with_their_effects`); the bonus stays his through placement changes,
   patrols and saves, and reaches the patrol crew (`Crewman::roster_entry`: his hit points and
   his ceiling aboard are the rank's `Hp` plus the bonus, `CrewMember::hp_bonus`), where the
   bunks heal him back to it (`simulation/crew.md`, "Wounded"; test
@@ -64,3 +59,25 @@
   1766) and earn a wound badge each, the wounded come back from hospital (`crew_returned`, from the simulation's crew health), the dead
   are struck off and replaced from the recruits. In port every man is rested
   (`opensh/src/campaign/outfit.rs` `career_crew`).
+- **Recruits** (`barracks/recruits.rs`, `Barracks::refresh_recruits`): the men in base for a
+  stay, drawn with the career's seed when the boat comes in and when the captain buys a boat of
+  another type. 4 to 7 officers, 10 to 19 petty officers and 10 to 19 seamen (*reference*), by rank
+  (*reference*): the first officer a lieutenant jr. or, about every second time, a lieutenant
+  sr., the next two lieutenants jr., the others sub-lieutenants; two petty officers of the
+  highest grade, about a quarter of the middle one, the rest of the lowest; about a quarter of
+  the seamen one grade up, the rest of the lowest. A man has his rank's `[CREW_<n>] Experience`
+  (*data*). His price in renown is that experience, nothing for the lowest rank of each group
+  (*reference*; `Crewman::value`: lieutenant jr. 400, lieutenant sr. 500 in every set). When the
+  crew lacks more men for the boat's `NrMin*` than the pool has free ones, as many free men are
+  added (*ours*), so a captain without renown can always man his boat
+  (`Barracks::can_be_manned`); an older save whose recruits cannot gets new ones on load. Each man
+  comes from the boat type's rosters, one of his own rank when there is one, named from the rosters' first names
+  and surnames recombined, not borne by another man (*ours*); officers hold exactly the
+  qualifications their rank gives (1 to 3; never radioman). Tests
+  `the_men_in_base_by_group_and_rank`, `a_lost_crew_can_be_replaced_for_nothing`,
+  `real_career_start_recruits`.
+- **Leaving base** (`Career::crew_can_sail`, *reference*): the patrol starts only with a crew of
+  the boat type's `NrMin*` to `NrMax*` men in each group (*data*). Start on the orders page else
+  answers with the data's string (417 to 419 not enough officers, petty officers, sailors, then
+  420 to 422 too many; `CareerDesk::may_sail`) and the boat stays in base. Tests
+  `a_boat_sails_only_with_a_crew_of_her_size`, `start_is_refused_while_the_crew_is_too_small`.

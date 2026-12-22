@@ -94,6 +94,12 @@ pub struct HullStrips {
     /// The boat classes looked at so far: their hull bubble nodes
     /// (`opensh_fxdata::hull_bubbles`), `None` without any.
     bubbles: HashMap<String, Option<std::sync::Arc<opensh_fxdata::hull_bubbles::BubbleSet>>>,
+    /// The boat classes looked at so far: the mark on the sea over them
+    /// (`opensh_fxdata::surface_mark`), `None` without one.
+    marks: HashMap<String, Option<opensh_fxdata::surface_mark::MarkData>>,
+    /// The marks' picture from the first class that names one, until the renderer has it
+    /// ([`Self::apply_sprays`]; every boat of the three sets names the same).
+    mark_picture: Option<opensh_render::TextureData>,
 }
 
 impl HullStrips {
@@ -137,12 +143,32 @@ impl HullStrips {
                 .flatten()
                 .map(std::sync::Arc::new);
             self.bubbles.insert(class.to_owned(), bubbles);
+            let mark = (kind == UnitKind::Submarine)
+                .then(|| opensh_fxdata::surface_mark::read(vfs, model))
+                .flatten();
+            if let Some(m) = &mark
+                && !self.marks.values().any(Option::is_some)
+            {
+                self.mark_picture = opensh_fxdata::surface_mark::picture(vfs, m);
+            }
+            self.marks.insert(class.to_owned(), mark);
         }
     }
 
     /// The hull bubble nodes of boat class `class`, if read and in the data.
     pub fn bubble_set(&self, class: &str) -> Option<&opensh_fxdata::hull_bubbles::BubbleSet> {
         self.bubbles.get(class).and_then(Option::as_deref)
+    }
+
+    /// The mark on the sea over boat class `class`, if read and in the data.
+    pub fn mark(&self, class: &str) -> Option<&opensh_fxdata::surface_mark::MarkData> {
+        self.marks.get(class).and_then(Option::as_ref)
+    }
+
+    /// Sets the mark of boat class `class` (tests).
+    #[cfg(test)]
+    pub(super) fn insert_mark(&mut self, class: &str, mark: opensh_fxdata::surface_mark::MarkData) {
+        self.marks.insert(class.to_owned(), Some(mark));
     }
 
     /// The stream set of boat class `class`, if read and in the data.
@@ -159,8 +185,11 @@ impl HullStrips {
     }
 
     /// Hands the classes' hull sprays to `renderer` when classes were added since the last
-    /// call (and the first time).
+    /// call (and the first time), and the surface marks' picture.
     pub fn apply_sprays(&mut self, renderer: &mut opensh_render::Renderer) {
+        if self.applied.is_none() || self.mark_picture.is_some() {
+            renderer.set_surface_mark_picture(self.mark_picture.take().as_ref());
+        }
         if self.applied != Some(self.sprays.version) {
             self.sprays.apply(renderer);
             self.applied = Some(self.sprays.version);

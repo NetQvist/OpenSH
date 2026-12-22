@@ -292,6 +292,7 @@ fn sensor_heights(state: &SimState, o: usize) -> [Option<f64>; 4] {
         info.kind,
         body,
         dims.height,
+        state.on_surface(id),
         super::periscope::eye(state, id),
     );
     let keel = body.position.y - dims.draft;

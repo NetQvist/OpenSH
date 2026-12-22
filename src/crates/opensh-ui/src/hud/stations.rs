@@ -29,6 +29,7 @@ use crate::tree::{NodeIndex, Rect, UiTree};
 
 mod gun;
 mod optic;
+mod target_mark;
 mod tdc;
 mod uzo;
 
@@ -87,6 +88,8 @@ pub(crate) struct StationView {
     scope_reticle: Option<super::scope::ScopeReticle>,
     /// The optic page's bearing strip (`Compass`) when the UZO's own look does not draw it.
     bearing_strip: Option<ItemId>,
+    /// A periscope's or the UZO's page: it shows the locked target's mark.
+    marks_target: bool,
     guns: Vec<GunPage>,
     tdc: Option<Tdc>,
     attack_map: Option<AttackMap>,
@@ -130,6 +133,7 @@ impl StationView {
                 | "page uzo"
                 | "page binocular" => {
                     v.optic = Some(Optic::bind(&ui.vfs, tree, p, hot));
+                    v.marks_target = name != "page binocular";
                     if name == "page uzo" {
                         v.uzo = UzoPage::bind(tree, p);
                     }
@@ -308,6 +312,12 @@ impl StationView {
         }
         if let (Some(id), Some(look)) = (self.bearing_strip, model.optic_look) {
             scroll_bearing_strip(ui, placed, id, look, StripInk::Layout, out);
+        }
+        if let (Some(mark), true) = (model.target_mark, self.marks_target)
+            && let Some(area) = self.view_area(ui, placed)
+        {
+            let scale = placed.last().map_or(1.0, |p| p.scale);
+            target_mark::draw(mark, &area, scale, out);
         }
         let Some(gun) = model.gun.as_ref() else {
             return;

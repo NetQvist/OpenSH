@@ -102,6 +102,10 @@ one-off drops (above) stay as they are on top.
 | Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
 | Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 
+**Supplies running out.** The compression drops to ×1 once as the battery, the fuel, the HP air
+or the breathing air falls to 10 %, and again as it is gone at 5 % (*reference*;
+`opensh::supply_cut`, looked at every second); nothing is held.
+
 **Transit levels.** With the extra `transit_compression` (`fidelity.md`; on in OpenSH+) the
 compression may go above the data's `Maximum` up to ×8192 on the navigation map
 (`game/threads.md`, "Time compression"). They are free only while nothing calls for
@@ -139,7 +143,7 @@ the effects' state still advances). `3DRender` keeps the 3D views at or below it
 (`game/data-profile.md`).
 
 `attention::player_detected(state)` (read-only, not an attention event) answers whether an
-enemy has the player's boat detected now: a live unit of the other side holds her on its
+enemy has the player's boat detected now: a live unit hostile to her (`asw::hostile_units`) holds her on its
 sensors, an escort hunts her, or an aircraft attacks her or holds her on radar. The game
 publishes it with every snapshot; leaving the mission then surrenders the boat
 (`game/patrols.md`, "Leaving a mission").

@@ -29,13 +29,22 @@ macro_rules! preload_parts {
     };
 }
 
+/// The texts the prelude reads: the messages, the recognition manual, the map and the
+/// classes' display names.
+type Texts = (
+    Messages,
+    RecognitionBook,
+    MapState,
+    opensh_ui::recognition::ClassNames,
+);
+
 /// What [`Game::new`] needs that depends only on the data, the text language and the
 /// mission's place and date, made on workers from the moment the scenario is read: the
 /// log's messages, the recognition manual and the map; the ground textures of the season;
 /// the boat's rooms (`crate::preload`). Its parts made the loading screen's longest frame
 /// (`documentation/game/load-benchmark/README.md`).
 pub(super) struct Prelude {
-    texts: std::thread::JoinHandle<(Messages, RecognitionBook, MapState)>,
+    texts: std::thread::JoinHandle<Texts>,
     ground: Option<
         std::thread::JoinHandle<Result<Option<opensh_render::terrain::PreparedTerrainLook>>>,
     >,
@@ -77,7 +86,8 @@ impl Prelude {
                     let map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
                         MapState::new(&info, Some(&vfs), messages.clone())
                     });
-                    (messages, book, map)
+                    let names = opensh_ui::recognition::ClassNames::load(&vfs, &lang);
+                    (messages, book, map, names)
                 })
                 .context("starting the game's texts")?
         };
@@ -187,6 +197,7 @@ struct SimStart<'a> {
 struct SimParts {
     sim: SimThread,
     board: Option<crate::campaign::career::BoardReader>,
+    radio: Option<crate::campaign::mission_world::RadioReader>,
     orders: Option<OrdersModel>,
     player_course: Vec<glam::DVec3>,
     effects: EffectsTracker,
@@ -203,10 +214,13 @@ struct Assembly {
     ghud: Option<GameHud>,
     orders: Option<OrdersModel>,
     log: EventLog,
+    mission_log: sea_log::MissionLog,
     view: View,
     map: MapState,
     book: RecognitionBook,
     board: Option<crate::campaign::career::BoardReader>,
+    radio: Option<crate::campaign::mission_world::RadioReader>,
+    fire: FireControl,
 }
 
 /// What the scene of a mission is built from ([`Game::build_scene`]).
@@ -260,11 +274,19 @@ impl Game {
             replay.keeps_start(),
         )?;
         let info = cond.info;
+        let boat = scenario.state.player().map(|p| {
+            let i = p.index();
+            let state = &scenario.state;
+            (state.units[i].name.clone(), state.bodies[i].position)
+        });
+        // The torpedo settings as the boat's TDC stands (a loaded save's too).
+        let fire = FireControl::of_player(&scenario.state);
         let (view, compression, script) = start_options(args, rules, &scenario)?;
         probe.at("weather and view");
         let SimParts {
             sim,
             board,
+            radio,
             orders,
             player_course,
             effects,
@@ -284,7 +306,7 @@ impl Game {
                 replay,
             },
         )?;
-        let (log, map, book) = Self::texts_ready(
+        let (log, map, book, mission_log) = Self::texts_ready(
             prelude.texts,
             rules,
             cond.visibility,
@@ -319,12 +341,18 @@ impl Game {
                 ghud,
                 orders,
                 log,
+                mission_log,
                 view,
                 map,
                 book,
                 board,
+                radio,
+                fire,
             },
         );
+        if let Some((name, position)) = boat {
+            game.open_captains_log(&name, position);
+        }
         game.enter_station(args, prelude.rooms, &mut probe)?;
         Ok(game)
     }
@@ -353,6 +381,7 @@ impl Game {
             .and_then(|p| p.board())
             .map(crate::campaign::career::BoardReader::new);
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        let radio = patrol.as_ref().and_then(|p| p.radio());
         probe.at("sea worker");
         crate::seabed::install(&mut scenario.state, land);
         probe.at("sea floor");
@@ -367,10 +396,13 @@ impl Game {
             b.send_requests_to(sim.sender());
             b
         });
+        let radio =
+            radio.map(|r| crate::campaign::mission_world::RadioReader::new(r, sim.sender()));
         probe.at("simulation thread");
         Ok(SimParts {
             sim,
             board,
+            radio,
             orders,
             player_course,
             effects,
@@ -382,13 +414,13 @@ impl Game {
     /// Waits for the prelude's texts and makes the event log and the map (course and
     /// goal set); the recognition manual comes along.
     fn texts_ready(
-        texts: std::thread::JoinHandle<(Messages, RecognitionBook, MapState)>,
+        texts: std::thread::JoinHandle<Texts>,
         rules: &crate::profile::SetRules,
         visibility: f64,
         player_course: &[glam::DVec3],
         board: &Option<crate::campaign::career::BoardReader>,
-    ) -> Result<(EventLog, MapState, RecognitionBook)> {
-        let (messages, book, mut map) = texts
+    ) -> Result<(EventLog, MapState, RecognitionBook, sea_log::MissionLog)> {
+        let (messages, book, mut map, names) = texts
             .join()
             .map_err(|_| anyhow::anyhow!("the game's texts failed"))?;
         map.tool_style = rules.map_tools;
@@ -396,7 +428,11 @@ impl Game {
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages, rules.reports.clone());
         log.set_visibility(visibility);
-        Ok((log, map, book))
+        let mission_log = sea_log::MissionLog {
+            names,
+            kills: Some(0),
+        };
+        Ok((log, map, book, mission_log))
     }
 
     /// The game from its made parts and the starting state of everything else.
@@ -409,10 +445,13 @@ impl Game {
             ghud,
             orders,
             log,
+            mission_log,
             view,
             map,
             book,
             board,
+            radio,
+            fire,
         } = parts;
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
@@ -428,7 +467,8 @@ impl Game {
             input: Input::new(keymap, !args.quiet()),
             frame_stats: FrameStats::default(),
             log,
-            fire: FireControl::default(),
+            mission_log,
+            fire,
             view,
             map,
             attack: AttackUi::new(book, attack_messages),
@@ -440,6 +480,7 @@ impl Game {
             last_view_mode: None,
             stations: StationTrail::default(),
             board,
+            radio,
             patrol_end: None,
             mission: None,
             detected: false,

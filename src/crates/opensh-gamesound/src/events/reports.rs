@@ -156,7 +156,7 @@ impl EventLog {
                 if self.player_listening() {
                     Vec::new()
                 } else {
-                    one(Report::SoundContact(*contact))
+                    one(Report::SoundContact(heard_off_bow(snapshot, *contact)))
                 }
             }
             SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
@@ -164,7 +164,7 @@ impl EventLog {
             SimEventKind::RadarContact { observer, contact } if player(*observer) => {
                 if matches!(contact.kind, UnitKind::Ship | UnitKind::Aircraft) {
                     one(Report::RadarContact {
-                        bearing: whole_degrees(contact.bearing),
+                        bearing: whole_degrees(off_bow(snapshot, contact.bearing)),
                         range: self.messages.first_range_class(contact.range),
                     })
                 } else {
@@ -188,7 +188,7 @@ impl EventLog {
                 range,
                 ..
             } if player(*observer) => one(Report::SonarEcho {
-                bearing: whole_degrees(*bearing),
+                bearing: whole_degrees(off_bow(snapshot, *bearing)),
                 // Not rounded: only the watch officer's nearest contact and the weapons
                 // officer's range are.
                 range: range.max(0.0).round() as u32,
@@ -365,7 +365,7 @@ impl EventLog {
         let c = snapshot.contacts.iter().find(|c| c.target == target)?;
         Some(Report::Spotted {
             kind,
-            bearing: whole_degrees(c.bearing),
+            bearing: whole_degrees(off_bow(snapshot, c.bearing)),
             range: self.messages.first_range_class(c.range),
         })
     }

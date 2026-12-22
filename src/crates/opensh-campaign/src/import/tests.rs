@@ -90,8 +90,8 @@ fn a_career_with_an_open_patrol_sails_it_again() {
     assert!(!c.fit.has(Slot::Sonar));
     // The stale aft tube place is dropped (the file's bow reserve has no third place).
     assert_eq!(c.torpedoes, vec![(0, 2), (2, 1)]);
-    // The supply of the flotilla's entry on the date (the 1941 entry has none).
-    assert!(c.supply.is_empty());
+    // The torpedoes on sale are drawn for the date (the 1941 entry has no supply).
+    assert!(c.stock.drawn.is_some() && c.stock.left.is_empty());
     assert_eq!(c.decorations.len(), 1);
     assert_eq!(c.decorations[0].index, 1);
     assert_eq!(
@@ -130,10 +130,10 @@ fn the_crew_file_gives_the_men() {
     assert_eq!((m.grade, m.patrols, m.head), (7, 3, 2));
     assert_eq!(m.qualifications, vec![1]);
     assert_eq!(m.medals, vec![Medal::KnightsCross, Medal::Badge]);
-    // Each medal gives what an award gives: the Knight's Cross the first-class hit points,
-    // the badge the plain step and the morale floor.
+    // Each medal gives what an award gives: the badge the morale floor; neither of the two
+    // gives hit points.
     let mr = &d.crew.medals;
-    assert_eq!(m.hp_bonus, mr.hp_step_first + mr.hp_step);
+    assert_eq!(m.hp_bonus, 0.0);
     assert_eq!(m.morale_bonus, mr.morale);
     assert_eq!(m.fatigue_bonus, 0.0);
     assert!(m.wounded);

@@ -222,6 +222,8 @@ fn the_lattice_thins_without_popping() {
 fn a_convoy_costs_a_few_sprites_a_ship() {
     // The hull layers follow the fixed and data layers (the shader's `HULL_LAYER`).
     assert_eq!(crate::effects::sprites::HULL_LAYER, 49);
+    // And the surface mark after them (the shader's `MARK_LAYER`).
+    assert_eq!(crate::effects::sprites::MARK_LAYER, 73);
     // Forty ships 1–8 km off, slow, and the boat close by at flank.
     let mut wakes: Vec<OwnedWake> = (0..40)
         .map(|i| {

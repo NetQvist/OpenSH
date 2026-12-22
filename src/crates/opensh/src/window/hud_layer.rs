@@ -31,12 +31,15 @@ pub(super) struct HudLayer {
     pub(super) orders: Option<OrdersModel>,
     /// The left button went down on the HUD (its release goes there too).
     pub(super) pressed: bool,
-    /// The captain's log entries the player wrote.
+    /// The captain's log's entries as its page shows them (`super::sea_log`).
     pub(super) captains_log: opensh_ui::hud::SharedList<String>,
     /// Radio messages (the reports sent), newest last.
     pub(super) radio: opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     /// When the HUD layer was last redrawn.
     pub(super) drawn: Option<Instant>,
+    /// Sound-table names of interface sounds the game's own orders ask for (the echo
+    /// sounder), played with the next frame.
+    pub(super) sounds: Vec<&'static str>,
     /// The HUD layer needs a redraw.
     pub(super) dirty: bool,
     /// Panel buttons as last drawn.
@@ -69,6 +72,7 @@ impl HudLayer {
             captains_log: Default::default(),
             radio: Default::default(),
             drawn: None,
+            sounds: Vec::new(),
             dirty: true,
             buttons: Vec::new(),
             crew_buttons: Vec::new(),
@@ -308,7 +312,7 @@ impl Game {
                         Some(f64::from(range)),
                     )))
                 }
-                P::LogEntry(text) => self.hud.captains_log.push(text),
+                P::LogEntry(text) => self.log_note(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.link.latest() else {
                         continue;
@@ -346,10 +350,13 @@ impl Game {
                         category: opensh_ui::hud::model::RadioCategory::Sent,
                     });
                     self.log.push(snap.tick, text);
-                    if c == P::SendContactReport
-                        && let Some(b) = self.board.as_ref()
-                    {
-                        b.request(opensh_hud::game_hud::PatrolRequest::ContactReport);
+                    if c == P::SendContactReport {
+                        use opensh_hud::game_hud::PatrolRequest::ContactReport;
+                        if let Some(b) = self.board.as_ref() {
+                            b.request(ContactReport);
+                        } else if let Some(r) = self.radio.as_ref() {
+                            r.request(ContactReport);
+                        }
                     }
                 }
             }

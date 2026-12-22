@@ -35,11 +35,40 @@
   flotilla. `request_transfer` moves the calendar (the next departure with it) on by
   `[TIME] TransferFlotilla` days (stock 1, OAE 5, GWX 1), then `move_to` (the new
   flotilla's base for the date and its next orders with a newly drawn grid); a disbanded
-  flotilla moves the career at once to the first active one, whatever its service and
-  without the days (`disbanded_to`, string 57).
+  flotilla moves the career at once to the first active one that sails the captain's type of
+  boat, else the first active one, whatever its service and without the days (`disbanded_to`,
+  string 57), at the patrol's end and when days in the yard pass its end (`dockyard.md`, "Yard
+  days across a month").
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,
-  transferred, new boat), shown on the career history page in the data's words
+  transferred, new boat (only in older saves; a boat bought is a purchase)), shown on the career history page in the data's words
   (`opensh/src/campaign/desk.rs` `log_line`: menu strings with their arguments, the
   date as `September 1, 1939` with the month strings 691..702; which string for which
   entry is *ours*, `open-values.md`).
+
+## Captain's log at sea
+
+The captain's log page (K, the command room's desk; `ui/hud/pages.md`) starts with the
+mission's own entry and fills as things happen (`opensh_campaign::career::sea_log`; the words
+are the data's strings, a set without a line gets no entry):
+
+| Entry | When | Strings |
+|-------|------|---------|
+| Patrol started | a career patrol leaves | 4150: number, boat, flotilla, date and time, port; 4155: the grid ordered |
+| Mission started | any other mission starts | 4151: boat, date and time, place |
+| Ship sunk | a ship or boat the player sank | 4180: place, class, tons; the date and time above it |
+| Aircraft shot down | an aircraft the player shot down | 4181: place, class; the date and time above it |
+| The captain's own words | the page's editor closed with OK | the date and time above them |
+| Patrol's results | the patrol ends with the boat afloat | 4160: men wounded and dead (4161, 4162; `0` without), ships and boats sunk, aircraft, tonnage |
+
+A place is its grid square ("Grid" 4272 and the square's name, `GridSquare::name_at`), off the
+grid latitude and longitude. A class has the display name of the text language
+(`data/{Sea,Submarine,Air}/<Language>Names.cfg`, `opensh_ui::recognition::ClassNames`; English
+where the language lacks it, the class id where none names it).
+
+A career patrol keeps its entries on its board (`PatrolBoard::sea_log`, saved with the
+patrol); the window's page shows them as they come (`BoardReader::sync`) and hands the
+captain's words back (`BoardReader::note`). When the patrol ends they go into the career's log
+(`LogEvent::AtSea`), so the career history keeps them, one line an entry. Without a career the
+window writes them itself (`opensh/src/window/sea_log.rs`), the kills from the mission's
+debriefing. A save brings the page back as it was.

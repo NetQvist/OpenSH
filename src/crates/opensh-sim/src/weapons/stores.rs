@@ -36,7 +36,6 @@
 use crate::command::Order;
 use crate::event::{SimEvent, SimEventKind};
 use crate::fidelity::Switch;
-use crate::physics::SubmarineParams;
 use crate::sensors::acoustic::hostile;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::DT;
@@ -690,7 +689,7 @@ impl Launcher {
 /// near ([`DECK_WORK_ENEMY_RANGE`]). Speed never stops the work: the telegraph is capped
 /// instead (`physics::refuse_dives`).
 pub fn deck_work_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferRefusal> {
-    if !SubmarineParams::surfaced(&state.bodies[unit.index()]) {
+    if !state.on_surface(unit) {
         return Err(TransferRefusal::NotSurfaced);
     }
     if state.tuning.external_reload.is_none() {

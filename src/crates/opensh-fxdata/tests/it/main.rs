@@ -10,3 +10,4 @@ mod real_hull_marks;
 mod real_hull_profile;
 mod real_prop_wash;
 mod real_ship_spray;
+mod real_surface_mark;

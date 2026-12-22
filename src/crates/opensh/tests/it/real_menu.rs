@@ -58,7 +58,7 @@ fn real_menu_starts_first_single_mission() {
         "started {} ({}), boat {:?}",
         launch.mission.name, launch.mission.path, launch.boat
     );
-    let loaded = load_launch(&vfs, &launch, 1).unwrap();
+    let loaded = load_launch(&vfs, &opensh::profile::SetRules::detect(&vfs), &launch, 1).unwrap();
     assert_eq!(
         loaded.scenario.state.realism,
         Realism::from_flags(launch.realism)
@@ -295,7 +295,7 @@ fn real_academy_crew_follows_the_course_date() {
         exam: None,
         course: Some(3),
     };
-    let loaded = load_launch(&vfs, &launch, 1).unwrap();
+    let loaded = load_launch(&vfs, &opensh::profile::SetRules::detect(&vfs), &launch, 1).unwrap();
     let state = &loaded.scenario.state;
     let id = state.player().expect("a player boat");
     let class = state.class_of(id).name.clone();
@@ -318,7 +318,8 @@ fn real_academy_crew_follows_the_course_date() {
 
 /// Navigation and the two gunnery courses sail without a torpedo in every set, tubes and
 /// reserves alike; Torpedoes and Convoy Attack have theirs. Every course is one whose
-/// sightings open no box (`academy::is_course`).
+/// sightings open no box (`academy::is_course`) and starts on its mission's own clock, the
+/// boat Axis in the war, on her file's side before it.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_academy_courses_carry_their_torpedoes() {
@@ -328,6 +329,9 @@ fn real_academy_courses_carry_their_torpedoes() {
             let course = academy::load_course(vfs, index, "en", &|_| true);
             let mission = course.mission.expect("the course mission");
             assert!(academy::is_course(&mission.path), "{set}: course {index}");
+            let bytes = vfs.read(&mission.path).unwrap();
+            let header = opensh_sim::mission::mis::parse(&bytes).unwrap().header;
+            let date = mission.date;
             let launch = opensh_ui::screens::MissionLaunch {
                 mission,
                 boat: None,
@@ -335,9 +339,30 @@ fn real_academy_courses_carry_their_torpedoes() {
                 exam: None,
                 course: Some(index),
             };
-            let loaded = load_launch(vfs, &launch, 1).unwrap();
+            let loaded =
+                load_launch(vfs, &opensh::profile::SetRules::detect(vfs), &launch, 1).unwrap();
             let state = &loaded.scenario.state;
             let id = state.player().expect("a player boat");
+            let (_, _, _, hour, minute, _) = loaded.scenario.start_utc;
+            let local = (hour as i32 + loaded.scenario.clock_offset_h).rem_euclid(24) as u32;
+            assert_eq!(
+                (local, minute),
+                (header.hour, header.minute),
+                "{set} {}: the mission's clock",
+                course.folder
+            );
+            let file = opensh_sim::mission::mis::parse(&bytes).unwrap();
+            let own = file.all_units().find(|u| u.commander).unwrap().side;
+            let side = match date >= (1939, 9, 1) {
+                true => opensh_sim::Side::Axis,
+                false => opensh_sim::sides::side_of_code(own),
+            };
+            assert_eq!(
+                state.units[id.index()].side,
+                side,
+                "{set} {}",
+                course.folder
+            );
             let w = &state.weapons;
             let tubes = w.tubes(id).len();
             let ready = (0..tubes as u8)
@@ -351,5 +376,48 @@ fn real_academy_courses_carry_their_torpedoes() {
             let any = ready > 0 || reserves != (0, 0);
             assert_eq!(any, index >= 3, "{set} {}", course.folder);
         }
+    });
+}
+
+/// A single mission whose file holds only the boat sails in the campaign's world: ships of
+/// the campaign are in play at the start, the script knows their classes' figures, and a
+/// save keeps the world.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_menu_single_missions_sail_in_the_campaign() {
+    opensh_testkit::par_sets(|set, vfs| {
+        let rules = SetRules::detect(vfs);
+        let alone = opensh_ui::missions::list_single_missions(vfs, "en")
+            .into_iter()
+            .find(|m| {
+                let file = opensh_sim::mission::mis::parse(&vfs.read(&m.path).unwrap()).unwrap();
+                file.all_units().count() == 1
+            });
+        let Some(mission) = alone else {
+            return;
+        };
+        let source = opensh::saves::Source::Mission(mission.path.clone(), None);
+        let launch = opensh_ui::screens::MissionLaunch {
+            mission,
+            boat: None,
+            realism: [false; opensh_ui::settings::REALISM_OPTIONS],
+            exam: None,
+            course: None,
+        };
+        let loaded = load_launch(vfs, &rules, &launch, 1).unwrap();
+        let state = &loaded.scenario.state;
+        let world = loaded.patrol.expect("the campaign's world");
+        assert!(world.career().is_none(), "{set}: no career");
+        assert!(state.units.len() > 1, "{set}: an empty sea");
+        let script = state.mission.as_deref().expect("a script");
+        assert_eq!(script.class_tonnage.len(), state.classes.len(), "{set}");
+        let profile = opensh_save::SaveProfile::new("test");
+        let body = opensh::saves::capture(state, Some(&world)).unwrap();
+        let text = opensh::saves::compose(&source, "", &body, &profile);
+        let file = opensh::saves::parse(&text, &profile).unwrap();
+        let again = opensh::saves::rebuild(vfs, &rules, None, &file).unwrap();
+        assert!(again.patrol.is_some(), "{set}: the save keeps the world");
+        assert_eq!(again.scenario.state.units.len(), state.units.len(), "{set}");
+        println!("{set} {}: {} units", launch.mission.name, state.units.len());
     });
 }

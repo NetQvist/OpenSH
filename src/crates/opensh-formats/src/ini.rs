@@ -4,7 +4,7 @@
 //! (LF tolerated), `;` comments, `[Section]` headers, `Key=value` lines. Keys and section
 //! names are matched case-insensitively. The parser is lenient (it accepts every file of
 //! the three data sets) and records each deviation from the strict grammar as a
-//! [`Warning`]: duplicate keys (last wins), duplicate sections (merged), keys before the
+//! [`Warning`]: duplicate keys (first wins), duplicate sections (merged), keys before the
 //! first section (section `""`), unparseable lines (ignored) and headers with trailing text.
 
 use std::collections::{HashMap, HashSet};
@@ -42,7 +42,8 @@ pub struct Entry {
     pub line: usize,
 }
 
-/// A section with its entries in file order (duplicates kept; lookups take the last).
+/// A section with its entries in file order (duplicates kept; lookups take the first: in the
+/// data a repeated key is a leftover line below the entry it belongs to).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     /// Section name as first written (`""` for keys before any header).
@@ -52,22 +53,19 @@ pub struct Section {
 }
 
 impl Section {
-    /// The value of `key` (case-insensitive; last occurrence wins).
+    /// The value of `key` (case-insensitive; the first occurrence wins).
     pub fn get(&self, key: &str) -> Option<&str> {
         self.entries
             .iter()
-            .rev()
             .find(|e| e.key.eq_ignore_ascii_case(key))
             .map(|e| e.value.as_str())
     }
 
-    /// Distinct keys in first-appearance order, each with its effective (last) value.
+    /// Distinct keys in first-appearance order, each with its effective (first) value.
     pub fn pairs(&self) -> Vec<(&str, &str)> {
         let mut out: Vec<(&str, &str)> = Vec::new();
         for e in &self.entries {
-            if let Some(slot) = out.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&e.key)) {
-                slot.1 = &e.value;
-            } else {
+            if !out.iter().any(|(k, _)| k.eq_ignore_ascii_case(&e.key)) {
                 out.push((&e.key, &e.value));
             }
         }
@@ -129,7 +127,7 @@ const KEY_SET_FROM: usize = 32;
 /// Kinds of deviation from the strict grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WarningKind {
-    /// A key repeated within a section (the last value wins).
+    /// A key repeated within a section (the first value wins).
     DuplicateKey {
         /// Section name.
         section: String,
@@ -420,7 +418,8 @@ mod tests {
         Text=keep ; this\r\n\
         \r\n\
         [unit]\r\n\
-        classname=Override\r\n\
+        classname=Leftover\r\n\
+        Added=1\r\n\
         [Other]\r\n\
         Empty=\r\n\
         stray line\r\n\
@@ -432,14 +431,15 @@ mod tests {
         let ini = Ini::parse_str(SAMPLE, Comments::Inline);
         let unit = ini.section("UNIT").unwrap();
         assert_eq!(unit.name, "Unit");
-        assert_eq!(unit.get("classname"), Some("Override"));
+        assert_eq!(unit.get("classname"), Some("NDD_Test"));
+        assert_eq!(unit.get("added"), Some("1"), "merged");
         assert_eq!(unit.get_f64("visual range factor"), Some(1.5));
         assert_eq!(unit.get_bool("destructible"), Some(true));
         assert_eq!(unit.get_i64("color"), Some(0x70FF00FF));
         assert_eq!(unit.get("Path"), Some("170,675 300,675"));
         assert_eq!(unit.get("Quote"), Some("\"a;b\",c"));
         assert_eq!(unit.get("Text"), Some("keep ; this"));
-        assert_eq!(unit.pairs()[0], ("ClassName", "Override"));
+        assert_eq!(unit.pairs()[0], ("ClassName", "NDD_Test"));
         assert_eq!(ini.get("other", "empty"), Some(""));
         assert_eq!(ini.sections.len(), 3);
         let kinds: Vec<_> = ini.warnings.iter().map(|w| (w.line, &w.kind)).collect();
@@ -454,9 +454,9 @@ mod tests {
                         key: "classname".into()
                     }
                 ),
-                (15, &WarningKind::BadLine),
-                (16, &WarningKind::HeaderTrailingText),
-                (17, &WarningKind::BadLine),
+                (16, &WarningKind::BadLine),
+                (17, &WarningKind::HeaderTrailingText),
+                (18, &WarningKind::BadLine),
             ]
         );
     }

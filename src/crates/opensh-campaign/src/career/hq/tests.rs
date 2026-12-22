@@ -218,10 +218,10 @@ fn the_answer_is_one_seeded_line_and_the_hull_line_falls_back() {
         Some("BdU: Well done.")
     );
     assert_eq!(
-        stock_status_answer(&t, false).as_deref(),
+        stock_status_answer(&t, StockAnswer::NoTonnage).as_deref(),
         Some("BdU: More!")
     );
-    assert!(stock_status_answer(&WorldTexts::default(), true).is_none());
+    assert!(stock_status_answer(&WorldTexts::default(), StockAnswer::Tonnage).is_none());
 }
 
 #[test]
@@ -318,15 +318,34 @@ fn status_answers_come_from_ten_minutes_and_by_the_hour() {
 fn a_status_report_gets_one_answer_and_one_per_two_hours() {
     let mut s = StatusReplies::default();
     let t0 = CampaignTime(10_000);
-    assert!(s.sent(t0, 7));
+    assert!(s.sent(t0, 7, StockAnswer::Tonnage));
     let due = s.due.unwrap();
     assert!((10..=61).contains(&(due.0 - t0.0)), "{}", due.0 - t0.0);
-    assert!(!s.sent(t0.plus_minutes(5.0), 7), "one answer waits");
+    assert!(
+        !s.sent(t0.plus_minutes(5.0), 7, StockAnswer::Tonnage),
+        "one answer waits"
+    );
     assert!(!s.take_due(t0.plus_minutes(5.0)));
     assert!(s.take_due(due));
     assert!(!s.take_due(due.plus_minutes(1.0)), "exactly one answer");
     // Within two hours of the last report: no new answer.
-    assert!(!s.sent(t0.plus_minutes(119.0), 7));
-    assert!(s.sent(t0.plus_minutes(120.0), 7));
+    assert!(!s.sent(t0.plus_minutes(119.0), 7, StockAnswer::Tonnage));
+    assert!(s.sent(t0.plus_minutes(120.0), 7, StockAnswer::Tonnage));
     assert!(s.due.is_some());
+}
+
+/// Stock's answer is fixed as the report is sent: out of torpedoes she is called home, whatever
+/// she has sunk; else the tonnage decides.
+#[test]
+fn a_boat_without_torpedoes_is_called_home() {
+    assert_eq!(StockAnswer::of(0, true), StockAnswer::NoTorpedoes);
+    assert_eq!(StockAnswer::of(0, false), StockAnswer::NoTorpedoes);
+    assert_eq!(StockAnswer::of(1, true), StockAnswer::Tonnage);
+    assert_eq!(StockAnswer::of(14, false), StockAnswer::NoTonnage);
+    let t0 = CampaignTime(10_000);
+    let mut s = StatusReplies::default();
+    assert!(s.sent(t0, 7, StockAnswer::NoTorpedoes));
+    // A second report before the answer changes nothing.
+    assert!(!s.sent(t0.plus_minutes(1.0), 7, StockAnswer::Tonnage));
+    assert_eq!(s.stock, StockAnswer::NoTorpedoes);
 }

@@ -646,6 +646,12 @@ fn clock_minutes(clock: f64) -> f32 {
     (clock.rem_euclid(3600.0) / 60.0) as f32
 }
 
+/// The stopwatch's minute hands' value at `seconds`, 0..60 round the small face: that face
+/// counts twelve minutes a turn (its figures 0, 3, 6 and 9), five of the value's units each.
+fn chrono_minutes(seconds: f32) -> f32 {
+    (seconds / 12.0).rem_euclid(60.0)
+}
+
 /// (current, ordered) values of a dial from the model; `None` hides the needle.
 fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     let tdc = m.tdc.as_ref();
@@ -679,16 +685,12 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         // A tube the boat does not have hides its indicator.
         DialKind::TubeDoor(n) => (m.tube_doors.get(usize::from(n)).copied(), None),
         DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),
-        DialKind::ChronoMin => (Some((m.chronometer / 60.0).rem_euclid(60.0)), None),
+        DialKind::ChronoMin => (Some(chrono_minutes(m.chronometer)), None),
         DialKind::RunSec => (
             tdc.and_then(|t| t.run_time).map(|s| s.rem_euclid(60.0)),
             None,
         ),
-        DialKind::RunMin => (
-            tdc.and_then(|t| t.run_time)
-                .map(|s| (s / 60.0).rem_euclid(60.0)),
-            None,
-        ),
+        DialKind::RunMin => (tdc.and_then(|t| t.run_time).map(chrono_minutes), None),
         DialKind::SalvoMode => (tdc.map(|t| f32::from(u8::from(t.salvo))), None),
         DialKind::TorpDepth => (tdc.map(|t| t.torpedo_depth), None),
         DialKind::TorpSpeed => (tdc.map(|t| t.torpedo_speed), None),
@@ -909,6 +911,23 @@ mod tests {
         // The hour hand turns twice a day: 13:30:15 stands just past the half hour.
         let a = hours.def.angle(h);
         assert!((a.rem_euclid(360.0) - 45.125).abs() < 0.05, "{a}");
+    }
+
+    #[test]
+    fn the_stopwatch_minute_hands_turn_once_in_twelve_minutes() {
+        let at = |seconds: f32| {
+            let m = HudModel {
+                chronometer: seconds,
+                ..HudModel::default()
+            };
+            let hand = bare(14, (0.0, 60.0), (0.0, 360.0));
+            assert_eq!(hand.kind, DialKind::ChronoMin);
+            hand.def.angle(dial_values(&hand, &m).0.unwrap())
+        };
+        // Three minutes: on the small face's 3.
+        assert!((at(180.0) - 90.0).abs() < 1e-3);
+        assert!((at(9.0 * 60.0) - 270.0).abs() < 1e-3);
+        assert!((at(15.0 * 60.0) - 90.0).abs() < 1e-3);
     }
 
     #[test]

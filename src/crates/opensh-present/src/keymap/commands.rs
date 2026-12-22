@@ -102,10 +102,10 @@ fn op(name: &str) -> Option<KeyOp> {
         "cam_zoom_out" => KeyOp::Zoom(-1),
         "view_to_heading" => KeyOp::ViewToHeading,
         // The weapons officer's own target and solution, as his menu's entries.
-        "wp_target_nearest_merchant"
-        | "wp_target_nearest_warship"
-        | "wp_target_nearest_ship"
-        | "wp_target_recommended" => KeyOp::OfficerSolution,
+        "wp_target_nearest_merchant" => KeyOp::Officer(Officer::Weapons, "Target nearest merchant"),
+        "wp_target_nearest_warship" => KeyOp::Officer(Officer::Weapons, "Target nearest warship"),
+        "wp_target_nearest_ship" => KeyOp::Officer(Officer::Weapons, "Target nearest ship"),
+        "wp_target_recommended" => KeyOp::Officer(Officer::Weapons, "Target recommended"),
         "send_contact_report" => KeyOp::Officer(Officer::Radio, "Send contact report"),
         "send_patrol_report" => KeyOp::Officer(Officer::Radio, "Send patrol report"),
         // The watch officer's targets, as his menu's entries.

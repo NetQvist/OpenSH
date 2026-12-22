@@ -210,7 +210,8 @@ impl AttackUi {
                     out.commands.push(tdc_cmd(TdcCommand::Estimate(target)));
                     out.message = Some(self.messages.text(tx::SENT_TO_TDC).into());
                 } else {
-                    if tdc.is_some_and(|t| t.tdc.lock.is_none()) {
+                    // With the bearing dial set by hand the optic gives no bearing.
+                    if tdc.is_some_and(|t| t.tdc.lock.is_none() && t.tdc.optic_input) {
                         out.commands
                             .push(tdc_cmd(TdcCommand::Bearing(ctx.view_bearing)));
                     }

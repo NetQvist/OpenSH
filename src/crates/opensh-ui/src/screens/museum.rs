@@ -149,10 +149,10 @@ struct UnitFolder {
 }
 
 /// The unit-folder roots the museum shows.
-const ROOTS: [&str; 3] = ["Sea", "Submarine", "Air"];
+pub(crate) const ROOTS: [&str; 3] = ["Sea", "Submarine", "Air"];
 
 /// The names file of `root` for a text language (`en`, `de`, `fr`).
-fn names_file(root: &str, lang: &str) -> String {
+pub(crate) fn names_file(root: &str, lang: &str) -> String {
     let prefix = match lang.to_ascii_lowercase().as_str() {
         "de" | "ge" => "German",
         "fr" => "French",
@@ -162,7 +162,7 @@ fn names_file(root: &str, lang: &str) -> String {
 }
 
 /// `[Names]` of a names file (class name lower case → display name).
-fn read_names(vfs: &Vfs, path: &str) -> BTreeMap<String, String> {
+pub(crate) fn read_names(vfs: &Vfs, path: &str) -> BTreeMap<String, String> {
     let Ok(bytes) = vfs.read(path) else {
         return BTreeMap::new();
     };

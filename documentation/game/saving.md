@@ -60,7 +60,8 @@ with GO TO GAME. An ironman career saves to its one save whatever name is given 
   career patrol's career and run, the maps' drawings and plotted course, the message log,
   radio page and captain's log, the attack notepad and the station and camera, and the
   game resumes paused-free at the saved moment. A career patrol that has ended (back in
-  base) is not saved.
+  base) is not saved. A single mission saved before it had the campaign's world around it
+  (`simulation/missions.md`) goes on without it.
 
 ## Autosaves
 

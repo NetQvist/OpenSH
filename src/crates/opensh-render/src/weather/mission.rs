@@ -92,10 +92,11 @@ impl Weather {
         } else {
             0.0
         };
+        // The heading is where the wind comes from.
         let heading = if m.wind_heading_deg.is_finite() {
-            m.wind_heading_deg.to_radians() as f32
+            (m.wind_heading_deg + 180.0).to_radians() as f32
         } else {
-            0.0
+            std::f32::consts::PI
         };
         Self {
             cloud_cover: cover,

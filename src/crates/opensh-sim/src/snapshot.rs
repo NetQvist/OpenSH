@@ -17,7 +17,7 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use crate::command::EngineOrder;
-use crate::physics::{Depths, SubmarineParams};
+use crate::physics::Depths;
 use crate::realism::Realism;
 use crate::state::{ClassParams, ShipCategory, Side, SimState, UnitId, UnitKind};
 use crate::time::Tick;
@@ -704,9 +704,14 @@ impl Snapshot {
             player,
             contacts,
             depth_charges: state.asw.views(),
-            weather: state.weather.as_ref().map(|w| crate::weather::WeatherView {
-                night: crate::sensors::factors::night_look(state),
-                ..w.view(state.sea.sea_state())
+            weather: state.weather.as_ref().map(|w| {
+                let view = w.view(state.sea.sea_state());
+                let (day, lat) = crate::weather::season_place(state, view.month);
+                crate::weather::WeatherView {
+                    night: crate::sensors::factors::night_look(state),
+                    season: crate::weather::season_share(day, lat),
+                    ..view
+                }
             }),
             sea_scale: std::sync::Arc::new(crate::weather::local_sea::sea_scale_grid_for(
                 state, viewer,
@@ -1014,7 +1019,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         on_bottom: state.seabed.in_contact(id)
             && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
         layer_quiet: crate::sensors::factors::interior_quiet_for(state, id),
-        surfaced: SubmarineParams::surfaced(body),
+        surfaced: state.on_surface(id),
         depths,
         max_speed_surfaced: surfaced_max,
         max_speed_submerged: submerged_max,

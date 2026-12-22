@@ -301,11 +301,36 @@ pub struct WeatherRule {
     /// The least wind everywhere, the far north and south included (m/s; GWX 3); `None`:
     /// the latitude's floor.
     pub least_wind: Option<f64>,
-    /// How fast the actual wind follows the wind aimed at: m/s and degrees per second of
-    /// game time, the environment data's `EnvSim` `Wind.WindSpeedChangeSpeed` and
-    /// `Wind.WindHeadingChangeSpeed` (0.01 and 0.01 in every set, D); `None`: the built-in
-    /// `weather::WIND_RATE` / `HEADING_RATE` (`documentation/simulation/sensors-light-weather.md`).
-    pub wind_rates: Option<(f64, f64)>,
+    /// How fast the weather follows a change (the environment data's).
+    pub rates: ChangeRates,
+}
+
+/// How fast the weather follows a change, per second of game time: the sky scene's values
+/// (`documentation/simulation/sensors-light-weather.md`, "Rates"). `Default`: the built-in ones, for
+/// a value the data does not carry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChangeRates {
+    /// The wind's speed (m/s; `EnvSim` `Wind.WindSpeedChangeSpeed`, 0.01 in every set).
+    pub wind: f64,
+    /// The wind's heading (degrees; `Wind.WindHeadingChangeSpeed`, 0.01 in every set).
+    pub heading: f64,
+    /// Fog (share of the way from the clearest to the thickest level; `Fog.FogChangeSpeed`,
+    /// at most `weather::FOG_RATE`, which is GWX's).
+    pub fog: f64,
+    /// Rain (intensity 0..1; the `Rain` controller's `RainIntensityChangeSpeed`, stock 0.01,
+    /// OAE and GWX 0.017).
+    pub rain: f64,
+}
+
+impl Default for ChangeRates {
+    fn default() -> Self {
+        Self {
+            wind: crate::weather::WIND_RATE,
+            heading: crate::weather::HEADING_RATE,
+            fog: crate::weather::FOG_RATE,
+            rain: crate::weather::PRECIP_RATE,
+        }
+    }
 }
 
 /// A range rounded to steps that grow with the distance (the packs' officers; stock: none).
@@ -564,10 +589,10 @@ impl Tuning {
             Switch::PackCollisionDamage => self.boat_collision_factor = from.boat_collision_factor,
             Switch::PackOxygen => self.air = from.air,
             Switch::PackWeatherRules => {
-                // The wind rates are the environment data's, not the rule's.
-                let wind_rates = self.weather.wind_rates;
+                // The rates are the environment data's, not the rule's.
+                let rates = self.weather.rates;
                 self.weather = WeatherRule {
-                    wind_rates,
+                    rates,
                     ..from.weather
                 };
                 self.polar_wind_floor = from.polar_wind_floor;
@@ -690,6 +715,14 @@ impl StormReload {
 mod tests {
     use super::*;
 
+    /// Rates as a data set's sky scene gives them.
+    const DATA_RATES: ChangeRates = ChangeRates {
+        wind: 0.01,
+        heading: 0.01,
+        fog: 0.001,
+        rain: 0.017,
+    };
+
     #[test]
     fn default_is_stock() {
         let t = Tuning::default();
@@ -737,7 +770,7 @@ mod tests {
                 fixed_interval_h: Some(18.0),
                 random_first: true,
                 storm_end: true,
-                wind_rates: Some((0.01, 0.01)),
+                rates: DATA_RATES,
                 ..WeatherRule::default()
             },
             polar_wind_floor: 5.0,
@@ -801,11 +834,11 @@ mod tests {
             back.pack = all_on.pack.clone();
             assert_eq!(back, all_on, "{s}");
         }
-        // The weather rule off keeps the environment data's wind rates.
+        // The weather rule off keeps the environment data's rates.
         let mut off = Fidelity::default();
         off.set(Switch::PackWeatherRules, false);
         let t = all_on.with_pack_options(&off);
-        assert_eq!(t.weather.wind_rates, Some((0.01, 0.01)));
+        assert_eq!(t.weather.rates, DATA_RATES);
         assert_eq!(t.polar_wind_floor, crate::weather::POLAR_WIND_FLOOR);
         assert_eq!(t.weather.fixed_interval_h, None);
     }

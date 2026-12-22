@@ -72,10 +72,10 @@ camera.
 rain, in the lightning season; 0 otherwise.
 Full overcast: an overcast or storm deck (the mix towards overcast on a broken one) times
 a smoothstep of the cover from 0.7 to 0.85 (`LIGHTNING_COVER`, *our choice*: rain raises the
-cover to at least 0.85). Season (`lightning_season`, from the mission's start date and the
-latitude of its origin, `opensh::sky::MissionSky`): April 1 to October 10, northern
-hemisphere only (`LIGHTNING_MONTHS`; about April to early October, the 10th
-*our reading*).
+cover to at least 0.85). Season: the weather's own season share
+(`opensh_sim::weather::season_share`, `simulation/sensors-light-weather.md`) on today's date
+where the boat is, over 0.5 (`LIGHTNING_SEASON`, *reference*): April to September in the
+north, October to March in the south, all year near the equator.
 
 **Sprites** (`opensh_render::FlashSprite`, drawn by the precipitation pass after the rain):
 the effect's three data sprites with their textures, sizes, lives and opacity curves —

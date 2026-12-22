@@ -18,6 +18,8 @@ pub const CHECK_OFF: &str = "Menu.Check_OFF";
 pub const PERISCOPE_MOVE: &str = "Menu.Periscope.Move";
 /// The stopwatch's tick (a loop, played while the stopwatch runs).
 pub const STOPWATCH_TICK: &str = "Menu.Periscope.Chrono";
+/// The echo sounder's ping, heard aboard as the depth under the keel is asked.
+pub const ECHO_SOUNDER: &str = "Menu.Echolot_ping";
 /// The clock in the boat's rooms (a loop).
 pub const ROOM_CLOCK: &str = "Interior.Clock";
 

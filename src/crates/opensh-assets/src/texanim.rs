@@ -366,6 +366,7 @@ mod tests {
             width: w,
             height: h,
             rgba,
+            ..TextureAsset::default()
         }
     }
 

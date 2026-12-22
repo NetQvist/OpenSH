@@ -43,7 +43,7 @@ fn real_seabed_depths_at_known_places() {
         let data = LandData::open(&vfs).expect("terrain database");
         for (name, lon, lat, (lo, hi)) in PLACES {
             let origin = WorldPos::from_geo(GeoPos::new(lon, lat, 0.0));
-            let floor = WorldSeabed::new(data.db.clone(), origin);
+            let floor = WorldSeabed::new(data.db.clone(), &data.locations, origin);
             let start = Instant::now();
             let d = floor.depth_at(0.0, 0.0).expect("a depth");
             let first = start.elapsed();
@@ -210,7 +210,7 @@ fn real_seabed_academy_navigation_start() {
             .collect();
         println!("  {row}");
     }
-    let floor = WorldSeabed::new(data.db.clone(), origin);
+    let floor = WorldSeabed::new(data.db.clone(), &data.locations, origin);
     let d = floor
         .depth_at(body.position.x, body.position.z)
         .expect("a depth");
@@ -220,9 +220,8 @@ fn real_seabed_academy_navigation_start() {
     step(&mut state, &[], &mut events);
     let keel = opensh_sim::seabed::depth_under_keel(&state, player);
     println!("simulation: water under the keel {keel:.1?} m");
-    // The original: the floor 10-20 m under the surfaced boat's keel (about 6 m down), so
-    // 16-26 m; the course orders periscope depth here (keel about 11 m). Widened for the
-    // 1 km relief and the Low fill depth.
-    assert!((13.0..=30.0).contains(&d), "floor {d} m");
-    assert!(keel.is_some_and(|k| (5.0..=25.0).contains(&k)), "{keel:?}");
+    // Water without bathymetry is 17 m deep, 10-20 m under the surfaced boat's keel; the course
+    // orders periscope depth here (keel about 11 m).
+    assert!((16.0..=18.0).contains(&d), "floor {d} m");
+    assert!(keel.is_some_and(|k| (10.0..=20.0).contains(&k)), "{keel:?}");
 }
