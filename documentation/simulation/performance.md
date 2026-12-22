@@ -128,7 +128,8 @@ lost unchanged (1289/96).
   them; a box that takes no water is passed over before its zone is looked up, and the crush
   check turns her hull once, not once per box. Before → after on a loaded machine
   (`stress_sim_tick_41_units`, stock, µs per tick): 3095–3479 → 497–551, orders 1133–1280 →
-  96–108, damage 426–472 → 47–56; contacts gained and lost unchanged.
+  96–108, damage 426–472 → 47–56; contacts gained and lost unchanged. Run ahead of the other
+  programs (high priority) the step takes 389–391 stock, 289–292 OAE and 292–296 GWX.
 - **Long patrols** (rows kept for every unit ever streamed in, the removed units' rows,
   their per-row work, streaming ahead): `performance-long-patrols.md`.
 - **Hull waves near the player** (Physics → "Sea"): the hulls within 3 km of the player's
