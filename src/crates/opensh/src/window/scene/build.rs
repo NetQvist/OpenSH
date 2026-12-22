@@ -431,6 +431,12 @@ impl Scene3d {
         // the renderer when a class was added).
         self.effects
             .set_player_diesels(snap.player.as_ref().map(|p| (p.id, p.on_diesels)));
+        self.effects.set_mark_hidden(
+            snap.player
+                .as_ref()
+                .filter(|_| input.mark_hidden)
+                .map(|p| p.id),
+        );
         self.effects.apply_hull_sprays(renderer);
         let effects = self.effects.build(&effects_input);
         drop(effects_tag);
@@ -449,5 +455,6 @@ impl Scene3d {
         }));
         renderer.set_hull_streams(&effects.streams, &effects.streamed_hulls);
         renderer.set_hull_bubbles(&effects.bubbles);
+        renderer.set_surface_marks(&effects.marks);
     }
 }

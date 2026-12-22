@@ -59,6 +59,7 @@ fault, or proves one cannot happen, adds its row in its group here with its test
 | The dive alarm rings for a crash dive that is not carried out. | A crash dive ordered at or below crash depth is ignored and rings no bell (`game/sound.md`). | stock, OAE, GWX | `opensh-gamesound` `sound_map::an_ignored_crash_dive_rings_no_bell`; `opensh-sim` `physics::orders::a_crash_dive_at_or_below_crash_depth_is_ignored`; `opensh` `it::real_fixes::real_fixes_an_ignored_crash_dive_rings_no_bell` (*real data*) |
 | The watch officer, the sound man and the radio man give bearings from north, so "bearing 045" points the wrong way. | Every report's bearing is off the bow, as the dials show it (`game/event-log.md`). | stock, OAE, GWX | `opensh-gamesound` `contacts_are_reported_off_the_bow`; `opensh` `window::hud_ops`, `sonar_watch` |
 | In the open ocean the navigator reads out thousands of metres under the keel, and the echo sounder makes no sound. | From 1000 m he says that it is deeper, and the ping is heard (`game/sea-floor-and-hazards.md`). | stock, OAE, GWX | `opensh-gamesound` `the_sounder_finds_no_bottom_from_a_thousand_metres` |
+| The mark on the sea over a dived boat hangs at the height of the mission's highest wave, metres over a sea grown calm. | It lies on the waves of the moment (`rendering/effects/surface-mark.md`). | stock | `opensh-render` `effects::surface_mark::tests::it_lies_on_the_waves_with_its_top_towards_the_bow` |
 
 ## Interface
 

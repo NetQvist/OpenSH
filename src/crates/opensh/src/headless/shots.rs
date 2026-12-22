@@ -122,6 +122,7 @@ pub(super) fn screenshot(
         dt: None,
         hydrophone: &hydrophone,
         world_shown: !world_hidden,
+        mark_hidden: false,
     };
     let built = scene.build(&mut renderer, vfs, &input);
     shot_event_cam(

@@ -142,6 +142,7 @@ impl Game {
                 dt,
                 hydrophone: &self.hydrophone,
                 world_shown: !world_hidden,
+                mark_hidden: self.input.hide_mark,
             },
         );
         if size.width == 0 || size.height == 0 {
@@ -178,6 +179,7 @@ impl Game {
             dt,
             hydrophone: &self.hydrophone,
             world_shown: !world_hidden,
+            mark_hidden: self.input.hide_mark,
         };
         let desc = self.scene.compose(renderer, &input, built);
         // The temporal history (TAA, upscaling, motion blur) follows the render origin and

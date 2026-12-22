@@ -554,6 +554,42 @@ fn a_boat_riding_big_waves_neither_dives_nor_surfaces() {
 }
 
 #[test]
+fn a_boat_carries_the_mark_of_her_class_until_it_is_switched_off() {
+    let mark = opensh_fxdata::surface_mark::MarkData {
+        picture: "mark.tga".into(),
+        size: glam::Vec2::new(4.0, 6.0),
+        depth: 10.0,
+    };
+    let mut strips = HullStrips::default();
+    strips.insert_mark("Boat", mark);
+    let mut tracker = EffectsTracker::default();
+    tracker.set_hull_strips(strips);
+    let class = |mut u: UnitView, class: &str| {
+        u.class = class.into();
+        u
+    };
+    let mut lost = class(unit(4, UnitKind::Submarine, 0.0, -60.0), "Boat");
+    lost.alive = false;
+    let units = [
+        class(unit(1, UnitKind::Submarine, 3.0, -20.0), "Boat"),
+        class(unit(2, UnitKind::Submarine, 3.0, -20.0), "Other"),
+        class(unit(3, UnitKind::Ship, 3.0, 0.0), "Boat"),
+        lost,
+    ];
+    let b = build(&tracker, &units, 10.0);
+    let [m] = b.marks[..] else {
+        panic!("one mark: {:?}", b.marks)
+    };
+    assert_eq!((m.size, m.depth), (glam::Vec2::new(4.0, 6.0), 10.0));
+    assert_eq!(m.position.y, -20.0);
+    // The shape's lowest point is 10 m under its reference point.
+    assert!((m.keel - 30.0).abs() < 1e-4, "{}", m.keel);
+    assert!((m.velocity.length() - 3.0).abs() < 1e-4);
+    tracker.set_mark_hidden(Some(UnitId(1)));
+    assert!(build(&tracker, &units, 11.0).marks.is_empty());
+}
+
+#[test]
 fn trails_sample_and_age() {
     let mut t = EffectsTracker::default();
     let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);

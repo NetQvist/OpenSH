@@ -118,6 +118,8 @@ pub(super) struct Input {
     pub(super) screenshot: bool,
     /// The interface is hidden (NumPad Del, the help page's "Hide/show interface").
     pub(super) hide_interface: bool,
+    /// The mark on the sea over the own dived boat is switched off (Ctrl+NumPad Del).
+    pub(super) hide_mark: bool,
     /// Where the left button went down off the HUD (a release near it is a click).
     pub(super) press_at: Option<PhysicalPosition<f64>>,
     /// The object under the mouse: what a click would do and its tooltip
@@ -149,6 +151,7 @@ impl Input {
             edges: KeyEdges::default(),
             screenshot: false,
             hide_interface: false,
+            hide_mark: false,
             press_at: None,
             hover: None,
             hover_cursor: (false, false),
@@ -499,10 +502,15 @@ impl Game {
         // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
         // The help page's keys outside the key table: NumPad Del hides / shows the
         // interface, Ctrl+F11 takes a screenshot (Ctrl+F8, the frame rate, is the
-        // performance overlay's: `perf.rs`).
+        // performance overlay's: `perf.rs`). Ctrl+NumPad Del, on no page and in no table,
+        // switches the mark on the sea over the own dived boat.
         if code == KeyCode::NumpadDecimal && !self.input.shift && !self.input.ctrl {
             self.input.hide_interface = !self.input.hide_interface;
             self.hud.dirty = true;
+            return GameSignal::None;
+        }
+        if code == KeyCode::NumpadDecimal && self.input.ctrl {
+            self.input.hide_mark = !self.input.hide_mark;
             return GameSignal::None;
         }
         if code == KeyCode::F11 && self.input.ctrl && !self.input.shift {

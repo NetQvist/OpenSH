@@ -13,12 +13,13 @@ pub(crate) const SPRITE_SIZE: u32 = 128;
 pub(crate) const FIXED_LAYERS: u32 = 9;
 /// Sprite layers: the procedural ones, then one per data effect texture
 /// ([`SpriteLayer::Data`], `crate::effects::data_effect::DATA_SPRITES`), then one per hull
-/// spray texture ([`SpriteLayer::Hull`], `crate::effects::hull_spray::HULL_SPRITES`).
-pub(crate) const SPRITE_LAYERS: u32 = FIXED_LAYERS
-    + crate::effects::data_effect::DATA_SPRITES as u32
-    + crate::effects::hull_spray::HULL_SPRITES as u32;
+/// spray texture ([`SpriteLayer::Hull`], `crate::effects::hull_spray::HULL_SPRITES`), then
+/// the surface mark's picture ([`SpriteLayer::Mark`]).
+pub(crate) const SPRITE_LAYERS: u32 = MARK_LAYER + 1;
 /// The first hull spray layer (`shaders/effects.wgsl`, `HULL_LAYER`: lit as white water).
 pub(crate) const HULL_LAYER: u32 = FIXED_LAYERS + crate::effects::data_effect::DATA_SPRITES as u32;
+/// The surface mark's layer (`shaders/effects.wgsl`, `MARK_LAYER`: shown in its own colours).
+pub(crate) const MARK_LAYER: u32 = HULL_LAYER + crate::effects::hull_spray::HULL_SPRITES as u32;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -50,6 +51,9 @@ pub(crate) enum SpriteLayer {
     /// Texture `n` of the hull sprays (`crate::effects::hull_spray`); procedurally a soft
     /// puff. Lit as white water (the sky's light from all round).
     Hull(u8),
+    /// The picture of the mark over a dived boat (`crate::effects::surface_mark`), in its own
+    /// colours; only drawn once the data's picture is there.
+    Mark,
 }
 
 impl SpriteLayer {
@@ -67,6 +71,7 @@ impl SpriteLayer {
             Self::WashC => 8,
             Self::Data(n) => FIXED_LAYERS + u32::from(n),
             Self::Hull(n) => HULL_LAYER + u32::from(n),
+            Self::Mark => MARK_LAYER,
         }
     }
 
@@ -317,6 +322,58 @@ pub(crate) fn sprite_from_texture(
     out
 }
 
+/// Converts a picture (rows top to bottom, sRGB colours) into one sprite layer that keeps
+/// its colours: resampled (bilinear, area-averaged when shrinking) to `SPRITE_SIZE`², linear
+/// colour weighted by the coverage. Where nothing covers, the picture's mean colour stands,
+/// so its edges do not darken in the smaller mip levels.
+pub(crate) fn sprite_from_picture(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let n = SPRITE_SIZE;
+    let (w, h) = (width.max(1) as usize, height.max(1) as usize);
+    // Premultiplied linear colour and coverage.
+    let texel = |x: f32, y: f32| -> glam::Vec4 {
+        let x = (x.max(0.0) as usize).min(w - 1);
+        let y = (y.max(0.0) as usize).min(h - 1);
+        let i = (y * w + x) * 4;
+        rgba.get(i..i + 4).map_or(glam::Vec4::ZERO, |p| {
+            let a = f32::from(p[3]) / 255.0;
+            let c = |v: u8| opensh_core::color::srgb_u8_to_linear(v) * a;
+            glam::Vec4::new(c(p[0]), c(p[1]), c(p[2]), a)
+        })
+    };
+    let bilinear = |x: f32, y: f32| {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        let row = |y: f32| texel(x.floor(), y).lerp(texel(x.floor() + 1.0, y), fx);
+        row(y.floor()).lerp(row(y.floor() + 1.0), fy)
+    };
+    let (sx, sy) = (w as f32 / n as f32, h as f32 / n as f32);
+    let taps = |s: f32| (s.ceil() as usize).clamp(1, 8);
+    let (tx, ty) = (taps(sx), taps(sy));
+    let mut texels = Vec::with_capacity((n * n) as usize);
+    for j in 0..n {
+        for i in 0..n {
+            let mut sum = glam::Vec4::ZERO;
+            for b in 0..ty {
+                for a in 0..tx {
+                    sum += bilinear(
+                        (i as f32 + (a as f32 + 0.5) / tx as f32) * sx,
+                        (j as f32 + (b as f32 + 0.5) / ty as f32) * sy,
+                    );
+                }
+            }
+            texels.push(sum / (tx * ty) as f32);
+        }
+    }
+    let total: glam::Vec4 = texels.iter().sum();
+    let mean = total.truncate() / total.w.max(1e-6);
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for t in texels {
+        let c = if t.w > 1e-3 { t.truncate() / t.w } else { mean };
+        out.extend_from_slice(&[to_u8(c.x), to_u8(c.y), to_u8(c.z), to_u8(t.w)]);
+    }
+    out
+}
+
 /// A seamless foam pattern (`FOAM_SIZE`², RGBA8 linear, white with the pattern in RGB
 /// and alpha 255): bubble cells with bright walls, broken up by noise (sea foam is a
 /// network of bubble walls; after the look of the observed wake foam, not copied).
@@ -346,6 +403,28 @@ pub(crate) fn foam_pattern() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_keeps_its_colours_and_its_edges_do_not_darken() {
+        // Left half orange, right half clear (and black).
+        let mut rgba = Vec::new();
+        for i in 0..16 * 16 {
+            rgba.extend_from_slice(if i % 16 < 8 {
+                &[255, 128, 0, 255]
+            } else {
+                &[0, 0, 0, 0]
+            });
+        }
+        let s = sprite_from_picture(16, 16, &rgba);
+        let n = SPRITE_SIZE as usize;
+        assert_eq!(s.len(), n * n * 4);
+        let px = |i: usize| &s[(n / 2 * n + i) * 4..][..4];
+        assert_eq!(px(10), &[255, 55, 0, 255], "linear orange");
+        assert_eq!(px(n - 10)[3], 0);
+        for i in 0..n {
+            assert!(px(i)[0] >= 254 && px(i)[2] == 0, "column {i}: {:?}", px(i));
+        }
+    }
 
     #[test]
     fn sprites_fade_at_the_edges() {

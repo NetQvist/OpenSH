@@ -98,9 +98,6 @@ Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S
 - **Single missions in the campaign's world** (`simulation/missions.md`, "The world around a
   single mission"): the missions whose targets are the campaign's to be played through in each
   set; multiplayer battles still keep to their own file. S; `opensh`. Open.
-- **Boat's surface mark**: the data's flat picture on the sea above the submerged boat in the
-  outside view (`UnitMark` of the boats' camera files; stock shows it) is not drawn. S;
-  `opensh-render`, `opensh`.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
   grouping thresholds are open; whether finishing a plot with a point other than the
   boat selected starts following. S–M; `opensh-map`, `opensh`. Open.

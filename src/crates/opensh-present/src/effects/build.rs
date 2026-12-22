@@ -253,6 +253,7 @@ impl EffectsTracker {
         self.unit_hull_water(&f, cuts, out);
         self.unit_streams(&f, streams, out);
         self.unit_bubbles(&f, out);
+        self.unit_mark(&f, out);
         self.unit_smoke(&f, out);
     }
 
@@ -517,6 +518,25 @@ impl EffectsTracker {
                     seed: u.id.0.wrapping_mul(2_654_435_761) ^ (i as u32).wrapping_mul(97),
                 });
             }
+        }
+    }
+
+    /// The mark on the sea over a boat whose data has one (the renderer shows it by her
+    /// depth and the eye's place). A lost boat has none (*ours*).
+    fn unit_mark(&self, f: &UnitFrame<'_, '_>, out: &mut EffectsBuffers) {
+        let (u, pose) = (f.u, f.pose);
+        if u.kind != UnitKind::Submarine || !u.alive || self.mark_hidden == Some(u.id) {
+            return;
+        }
+        if let Some(mark) = self.hull_strips.mark(&u.class) {
+            out.marks.push(opensh_render::SurfaceMark {
+                position: (pose.position - f.input.origin).as_vec3(),
+                heading: pose.heading as f32,
+                size: mark.size,
+                keel: f.depth as f32 - f.shape.bottom,
+                depth: mark.depth,
+                velocity: (heading_vector(pose.heading) * u.speed).as_vec3(),
+            });
         }
     }
 

@@ -207,6 +207,7 @@ fn gpu_particles_write_their_motion_where_they_own_the_pixel() {
         &device,
         &mut encoder,
         &cx,
+        r.exposure_pass.state(),
         Some(MotionTargets {
             mask: &mask_view,
             motion: &motion_view,

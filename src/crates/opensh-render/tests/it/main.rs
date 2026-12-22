@@ -21,6 +21,7 @@ mod gpu_room_water;
 mod gpu_screws;
 mod gpu_secondary;
 mod gpu_state_materials;
+mod gpu_surface_mark;
 mod gpu_temporal;
 mod gpu_terrain;
 mod gpu_texanim;

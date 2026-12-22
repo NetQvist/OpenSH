@@ -27,18 +27,25 @@ struct Effects {
     inv_view_proj: mat4x4<f32>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
-    // x, y: output size (pixels), z: camera near distance.
+    // x, y: output size (pixels), z: camera near distance; w: the frame's manual exposure,
+    // negative when the auto-exposure (`exposure_state`) multiplies it.
     viewport: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> fx: Effects;
 @group(1) @binding(1) var scene_depth: DEPTH_TEXTURE_TYPE;
 @group(1) @binding(2) var sprites: texture_2d_array<f32>;
 @group(1) @binding(3) var sprite_samp: sampler;
+// Auto-exposure state (exposure.wgsl) as the frame before left it: x: EV, w: 1 once valid.
+@group(1) @binding(4) var<uniform> exposure_state: vec4<f32>;
 
 const HG_G: f32 = 0.6;
 // First sprite layer of the hull sprays (src/effects/sprites.rs, HULL_LAYER; 9 procedural
 // and 40 data effect layers before it).
 const HULL_LAYER: f32 = 49.0;
+// The surface mark's picture (src/effects/sprites.rs, MARK_LAYER; after the 24 hull sprays).
+const MARK_LAYER: f32 = 73.0;
+// The mark's white before the tone curve (*ours*: its colours come out about as stored).
+const MARK_WHITE: f32 = 1.4;
 
 struct Instance {
     @location(0) center_size: vec4<f32>,
@@ -242,7 +249,20 @@ fn shade(in: VsOut) -> Shaded {
     let e_all = e_sun + e_sky;
     let lit = in.albedo_opacity.rgb / PI * mix(e_all, vec3<f32>(luminance(e_all)), spray) * detail;
     let glow = in.emissive_size.rgb * (0.4 + tex.r);
-    let radiance = lit + glow;
+    var radiance = lit + glow;
+    if in.through_layer.w > MARK_LAYER - 0.5 {
+        // The mark over a dived boat: its picture's own colours, unlit, so it reads the
+        // same by day and by night. The exposure still to come is taken out; before the
+        // meter's first frame it is as bright as a white card lying on the sea.
+        let card = PI * frame.sky_color.rgb + frame.sun_color.rgb * max(l.y, 0.0);
+        var white = luminance(card) / PI;
+        if fx.viewport.w > 0.0 {
+            white = MARK_WHITE / fx.viewport.w;
+        } else if exposure_state.w > 0.5 {
+            white = MARK_WHITE / max(-fx.viewport.w * exp2(exposure_state.x), 1e-9);
+        }
+        radiance = in.albedo_opacity.rgb * tex.rgb * white;
+    }
     var rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
     if frame.water.y > 0.5 && in.world.y < frame.water.z {
         // Under the sea (bubbles, a blast's flash): daylight dimmed by the water above

@@ -29,6 +29,7 @@ pub(crate) mod particles;
 pub use particles::{LENS_DROPS_PER_S, LensSprayReach};
 pub(crate) mod spray;
 pub(crate) mod sprites;
+pub(crate) mod surface_mark;
 pub(crate) mod wake;
 
 pub use wake::WakeFoamLayers;
@@ -38,6 +39,7 @@ use glam::{Vec2, Vec3};
 use crate::refill;
 
 pub use sprites::SpriteAlpha;
+pub use surface_mark::SurfaceMark;
 
 /// A particle sprite that can come from the data ([`crate::Renderer::set_effect_sprite`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

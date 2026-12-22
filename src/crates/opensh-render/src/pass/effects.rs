@@ -207,6 +207,7 @@ impl EffectsPass {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
+        exposure_state: &wgpu::Buffer,
         motion: Option<MotionTargets<'_>>,
         stats: &mut FrameStats,
     ) {
@@ -232,6 +233,10 @@ impl EffectsPass {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: exposure_state.as_entire_binding(),
                 },
             ],
         });
@@ -436,6 +441,7 @@ fn effects_pipeline(
                 count: None,
             },
             super::sampler_entry(3),
+            uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
         ],
     });
     let depth_type = if multisampled {

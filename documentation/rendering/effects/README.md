@@ -77,4 +77,5 @@ Parts of this topic (all under `rendering/effects/`):
 - `particles.md`: particles (water columns, explosions, smoke, fire, storm spray) and their drawing.
 - `data-effect-choices.md`: the data effects' choices by height, their strength scaling and the particle-density flag.
 - `follow-on-effects.md`: the data effects' launchers: a linked effect started after a delay under the same owner (reading, owners, timing).
+- `surface-mark.md`: the mark on the sea over a dived boat (the data's picture, when it shows, its key).
 - `quality-cost.md`: quality settings, cost, screenshots, the suggested game mapping, what is not done yet.
