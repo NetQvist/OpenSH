@@ -11,7 +11,8 @@
   his roster entry's start compartment (`RosterEntry::start_compartment`: the tier-1 rosters'
   electric-room men in the bow torpedo room; a stern-torpedo man of a boat without that room in
   the quarters of his roster slot, else not aboard) and the gun
-  crews in the bow quarters (in port; also at sea, `simulation/crew.md`). A IIA of 1939 so starts with 4 officers, 6 petty
+  crews on the bridge's empty places, else in the bow quarters (`start_compartments`; in port,
+  also at sea, `simulation/crew.md`). A IIA of 1939 so starts with 4 officers, 6 petty
   officers and 13 sailors, its bow torpedo room manned. The men who can be enlisted: "Recruits" below. Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
   `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]` and the wound badge (`Medal::Wound`,

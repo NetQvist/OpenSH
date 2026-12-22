@@ -175,7 +175,8 @@ fn real_sea_slow_heavy_motion() {
         let mut out = String::new();
         let seed = 11;
         // The game's sea (`sea::sea_state`): the observed wind sea.
-        let sea_state = SeaState::observed(wind, wind_direction(180.0));
+        // From the north: a boat heading north meets it.
+        let sea_state = SeaState::observed(wind, wind_direction(0.0));
         let mut state = SimState::new(seed);
         state.sea = Sea::new(sea_state, seed, config);
         let field = WaveField::new(OceanParams::new(sea_state), seed).expect("field");
@@ -417,11 +418,7 @@ fn real_sea_storm_slowing() {
         let seed = 5;
         let mut state = SimState::new(seed);
         state.tuning.wind_cuts_orders = true;
-        state.sea = Sea::new(
-            SeaState::observed(wind, wind_direction(180.0)),
-            seed,
-            config,
-        );
+        state.sea = Sea::new(SeaState::observed(wind, wind_direction(0.0)), seed, config);
         let mut ids = Vec::new();
         for (k, class) in ships.iter().enumerate() {
             let c = state.add_class(class.clone());

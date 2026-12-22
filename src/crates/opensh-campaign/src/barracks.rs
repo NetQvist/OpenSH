@@ -12,7 +12,7 @@
 //! (`documentation/saves.md`, "Career").
 
 use opensh_formats::ini::Ini;
-use opensh_sim::crew::data::{BoatLayout, CrewRules, RosterEntry};
+use opensh_sim::crew::data::{BoatLayout, CrewRules, RosterEntry, start_compartments};
 use opensh_sim::crew::{Compartment, CrewType, Health, Qualification};
 
 use crate::rng::{Purpose, Roll};
@@ -590,8 +590,8 @@ impl Rosters {
 impl Barracks {
     /// The starting crew of a boat type: the men aboard in the tier's roster, in roster
     /// order, up to the boat's maximum per group, each in his start compartment
-    /// ([`RosterEntry::start_compartment`]), gun crews in the bow quarters (in port; observed
-    /// on the barracks page at career start).
+    /// ([`start_compartments`]), gun crews on the bridge's empty places, else in the bow
+    /// quarters (in port; observed on the barracks page at career start).
     pub fn new_crew(
         rosters: &Rosters,
         rules: &BarracksRules,
@@ -604,8 +604,8 @@ impl Barracks {
 
     /// A crew from roster entries (a data roster, or an imported career's crew file in the
     /// same form, `crate::import`): the men aboard in entry order, up to the boat's maximum
-    /// per group, each in his start compartment, gun crews in the bow quarters; `extra`
-    /// completes each man from his entry.
+    /// per group, each in his start compartment ([`start_compartments`]); `extra` completes
+    /// each man from his entry.
     pub fn from_entries(
         entries: &[RosterEntry],
         rules: &BarracksRules,
@@ -618,9 +618,8 @@ impl Barracks {
             ..Barracks::default()
         };
         let layout = BoatLayout::full(boat_type);
-        for e in entries {
-            // Gun crews start in the bow quarters (`start_compartment`).
-            let Some(place) = e.start_compartment(&layout) else {
+        for (e, place) in entries.iter().zip(start_compartments(entries, &layout)) {
+            let Some(place) = place else {
                 continue;
             };
             let g = match e.member.crew_type {

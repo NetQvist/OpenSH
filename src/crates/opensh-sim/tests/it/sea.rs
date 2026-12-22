@@ -53,7 +53,7 @@ fn class(name: &str, params: ClassParams) -> UnitClass {
 fn sea_state(wind: f64, towards_deg: f64, seed: u64) -> SimState {
     let mut state = SimState::new(seed);
     state.sea = Sea::new(
-        SeaState::wind(wind, wind_direction(towards_deg)),
+        SeaState::wind(wind, wind_direction(towards_deg + 180.0)),
         seed,
         WaveConfig::default(),
     );

@@ -186,7 +186,7 @@ no roster in the three sets files anyone else under 4. Type II and XXI rosters p
 `Comp8` is the flak, id 10); XXI rosters keep the deck-gun slots empty (no deck gun).
 
 OpenSH: `RosterEntry::start_compartment` (the sim's crew loading and the career's start crew;
-gun crews in the bow quarters, the stern quarters when the bow quarters are full: OAE's slice
+gun crews on the bridge's empty places (`start_compartments`), then in the bow quarters, the stern quarters when the bow quarters are full: OAE's slice
 VIIC roster holds more men for them than the bow quarters seat, *ours*). The `[CREW_MEMBER_n]` slot number is a fixed pool
 position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 30-32 command, 33-52
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a

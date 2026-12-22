@@ -51,10 +51,11 @@ fn real_assets_type_viic_unit() {
         names.iter().any(|n| n.starts_with("turm7c")),
         "tower mounted"
     );
+    assert!(!names.iter().any(|n| n.starts_with("shd_")), "shadow parts");
+    // In 1941 the casing's cover lies where the snorkel comes later.
     assert!(
-        !names
-            .iter()
-            .any(|n| n.starts_with("shd_") || n.contains("snk"))
+        names.iter().any(|n| n.ends_with("snk_mask")),
+        "casing cover"
     );
     assert!(cache.textures.missing().is_empty());
 }
